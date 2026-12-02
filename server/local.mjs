@@ -56,8 +56,8 @@ const staticFiles = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/guide.html': ['guide.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  ...Object.fromEntries(['fight-1', 'fight-2', 'fight-3', 'win-1', 'win-2', 'win-3'].map(id =>
-    ['/voices/' + id + '.mp3', ['voices/' + id + '.mp3', 'audio/mpeg']])),
+  ...Object.fromEntries(['fight', 'victory'].map(id =>
+    ['/sounds/' + id + '.mp3', ['sounds/' + id + '.mp3', 'audio/mpeg']])),
   ...Object.fromEntries(['engine', 'view', 'audio', 'game', 'online'].map(name =>
     ['/' + name + '.js', [name + '.js', 'text/javascript; charset=utf-8']]))
 };
