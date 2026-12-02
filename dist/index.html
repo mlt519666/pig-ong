@@ -13,17 +13,17 @@
   <script defer src="online.js"></script>
 </head>
 <body>
-  <header class="top">
+  <header class="top" id="game-top" inert>
     <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
     <div class="top-actions">
       <button id="sound" class="icon-button" type="button" aria-pressed="true">音效 开</button>
       <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
       <button id="ranking" class="icon-button" type="button">排行榜</button>
       <button id="online-button" class="icon-button online-action" type="button">好友联机</button>
-      <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">说明书</a>
+      <button id="guide-button" class="icon-button" type="button">说明书</button>
     </div>
   </header>
-  <main>
+  <main id="arena-screen" hidden inert>
     <section class="game" aria-label="猪猪竞技场">
       <div class="game-head">
         <div><div class="eyebrow">PIG BUTT CLUB</div><h1>屁股竞技场<span>！</span></h1></div>
@@ -54,12 +54,7 @@
         </div>
       </div>
       <div class="match-options">
-        <label for="practice-mode">对战规模</label>
-        <select id="practice-mode" aria-label="对战规模">
-          <option value="duel">1v1</option><option value="solo">个人混战 · 4–10 只</option>
-          <option value="2v2">2v2</option><option value="4v4">4v4</option>
-          <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
-        </select>
+        <button id="change-mode" class="icon-button" type="button">更换规模</button>
         <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
         <button id="skill-layout" class="icon-button" type="button" aria-pressed="false">调整技能键</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
@@ -80,6 +75,32 @@
       </div>
     </div>
   </div>
+  <dialog id="guide-dialog" aria-labelledby="guide-title">
+    <div class="panel-head"><h2 id="guide-title">新猪上场指南</h2><span class="pill">玩法说明</span></div>
+    <p>用屁股把对手 Ong 出圈，留在擂台上的猪猪或队伍获胜。</p>
+    <ul class="quick-guide">
+      <li>拖动擂台，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
+      <li>长按「螺旋冲」，或按空格冲刺。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
+      <li>登录后选对战规模。想和朋友打，在「好友联机」里加好友、建房和发邀请。</li>
+    </ul>
+    <div class="side-actions">
+      <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">完整说明书 ↗</a>
+      <button id="guide-continue" class="primary" type="button">继续</button>
+    </div>
+  </dialog>
+  <dialog id="mode-dialog" aria-labelledby="mode-title">
+    <form id="mode-form">
+      <div class="panel-head"><h2 id="mode-title">选择对战规模</h2><span class="pill">赛前准备</span></div>
+      <p>选好规模后，就能在擂台开练习赛或 Ong 大赛。</p>
+      <label class="input-label">对战规模<select id="practice-mode" required>
+        <option value="" disabled selected>请选择</option>
+        <option value="duel">1v1</option><option value="solo">个人混战 · 4–10 只</option>
+        <option value="2v2">2v2</option><option value="4v4">4v4</option>
+        <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
+      </select></label>
+      <button class="primary full" type="submit">进入擂台</button>
+    </form>
+  </dialog>
   <dialog id="pig-dialog">
         <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
         <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
@@ -88,16 +109,19 @@
           <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
           <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
         </div>
-        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button><button id="profile-button" class="secondary" type="button">领取猪猪</button></div>
+        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
   </dialog>
   <dialog id="rank-dialog">
-        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">本机</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-        <div class="rank-head"><span>猪猪</span><span>Ong 出圈</span></div>
+        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+        <p class="dialog-tip">统计所有账号在好友联机中 Ong 出对手的次数。</p>
+        <p id="rank-status" role="status"></p>
+        <div class="rank-head"><span>猪猪</span><span>联机出圈</span></div>
         <ol id="ranks"></ol>
+        <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="online-dialog">
-    <div class="panel-head"><h2>好友联机</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭" hidden>×</button></div>
     <p id="online-status" role="status"></p>
     <a id="online-top-link" href="https://pig-ong-arena.inquisitivefjord5.chatgpt.site/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
@@ -141,14 +165,6 @@
         </section>
       </div>
     </div>
-  </dialog>
-  <dialog id="profile-dialog">
-    <form id="profile-form">
-      <div class="panel-head"><h2>领取本机猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-      <p>首次使用昵称会领取一只猪猪。用同一个昵称可以切回本机存档。</p>
-      <label class="input-label">昵称<input id="nickname" required maxlength="12" placeholder="比如：糯米团"></label>
-      <button class="primary full" type="submit">领取 / 切换</button>
-    </form>
   </dialog>
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>

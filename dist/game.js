@@ -142,7 +142,6 @@
   }
 
   function renderProfile() {
-    $('profile-button').textContent = profile.id === guest ? '领取猪猪' : profile.name;
     $('player-name').textContent = profile.name;
     $('energy-stat').textContent = OngEngine.stats(profile).stamina + ' 点';
     $('mass-stat').textContent = OngEngine.weight(profile).toFixed(2);
@@ -151,22 +150,6 @@
     $('feed-stat').textContent = profile.feed;
     $('pig-level').textContent = 'LV. ' + Math.max(profile.stamina, profile.mass);
     OngView.portrait($('portrait'), profile.shape);
-    const ranking = [...data.profiles].sort((a, b) => b.rings - a.rings || b.crowns - a.crowns || a.name.localeCompare(b.name));
-    $('ranks').replaceChildren();
-    ranking.forEach((p, i) => {
-      if (i >= 5 && p !== profile) return;
-      const li = document.createElement('li');
-      if (p === profile) li.className = 'is-player';
-      const name = document.createElement('span');
-      const n = document.createElement('span');
-      n.className = 'rank-n';
-      n.textContent = String(i + 1).padStart(2, '0');
-      name.append(n, p.name + (p === profile ? ' · 你' : ''));
-      const score = document.createElement('b');
-      score.textContent = p.rings;
-      li.append(name, score);
-      $('ranks').append(li);
-    });
   }
 
   function resetInput() {
@@ -177,7 +160,7 @@
   }
 
   function setAvailability(playing) {
-    for (const id of ['profile-button', 'practice-mode', 'customize', 'feed', 'online-button']) $(id).disabled = playing;
+    for (const id of ['change-mode', 'customize', 'feed', 'online-button']) $(id).disabled = playing;
     $('spin').disabled = $('fart').disabled = !playing && !editingSkills;
   }
 
@@ -463,7 +446,8 @@
 
   const moves = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyF']);
   window.addEventListener('keydown', (e) => {
-    if (phase !== 'active' || game.player.out || editingSkills || !moves.has(e.code)) return;
+    if (phase !== 'active' || game.player.out || editingSkills || !moves.has(e.code) ||
+      document.querySelector('dialog[open]')) return;
     if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
     e.preventDefault();
     pressed.add(e.code);
@@ -565,29 +549,19 @@
   $('ranking').onclick = () => {
     if (cupActive && phase !== 'paused') toggleCupPause();
     $('rank-dialog').showModal();
+    window.dispatchEvent(new Event('ong-rank-open'));
   };
-  $('profile-button').onclick = () => {
-    $('nickname').value = profile.id === guest ? '' : profile.name;
-    $('profile-dialog').showModal();
-  };
-  $('profile-form').onsubmit = (e) => {
-    e.preventDefault();
-    const name = $('nickname').value.trim().normalize('NFC');
-    if (!name) return say('请填一个昵称。');
-    const id = name.toLocaleLowerCase();
-    if (id === guest) return say('请用另一个昵称。');
+  function useAccount(account) {
+    const id = 'account:' + account.id;
     profile = data.profiles.find(p => p.id === id);
     if (!profile) {
-      profile = { id, ...newPig(name) };
+      profile = { id, ...newPig(account.name), shape: copyShape(account.shape) };
       data.profiles.push(profile);
     }
+    profile.name = account.name;
     data.active = profile.id;
     save();
-    renderProfile();
-    showIdle();
-    $('profile-dialog').close();
-    say('已进入 ' + profile.name + ' 的本机存档。');
-  };
+  }
   function showIdle() {
     OngAudio.stopCheer();
     cupActive = false;
@@ -597,7 +571,8 @@
     game.arena = fitArena(game.arena);
     renderProfile();
     $('arena-name').textContent = game.arena.name;
-    $('round-state').textContent = '人机 · 练习赛';
+    const selected = OngEngine.MODES[$('practice-mode').value];
+    $('round-state').textContent = selected ? '人机 · ' + selected.label : '人机 · 练习赛';
     $('bot-name').textContent = names[0];
     showFighterColors();
     $('timer').textContent = '00:40';
@@ -743,6 +718,7 @@
   globalThis.OngGame = {
     onlineUpdate,
     readInput,
+    useAccount,
     onlineConnecting: () => setAvailability(true),
     localShape: () => copyShape(profile.shape),
     endOnline: showIdle,

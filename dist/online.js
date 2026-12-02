@@ -5,8 +5,10 @@
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
-  let authMode = 'login';
+  let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0;
   const detached = new Map();
+  const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
+  const rankDialog = $('rank-dialog');
 
   function status(text) {
     $('online-status').textContent = text;
@@ -54,12 +56,119 @@
     const registering = mode === 'register';
     const password = forms.auth.elements.password;
     password.autocomplete = registering ? 'new-password' : 'current-password';
-    password.minLength = registering ? 10 : 1;
+    password.minLength = registering ? 6 : 1;
     $('auth-submit').textContent = registering ? '注册并登录' : '登录';
     $('auth-toggle').textContent = registering ? '已有账号，去登录' : '注册新账号';
-    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 10 个字符。' : '用已注册的用户名和密码登录。';
+    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。' : '用已注册的用户名和密码登录。';
     status(registering ? '注册一个联机账号' : '登录联机账号');
   }
+
+  function chooseMode(clear = false) {
+    arena.hidden = arena.inert = top.inert = true;
+    if (clear) $('practice-mode').selectedIndex = 0;
+    modeDialog.showModal();
+  }
+
+  function requireLogin(message) {
+    me = hall = roomId = null;
+    inside = false;
+    arena.hidden = arena.inert = top.inert = true;
+    $('online-close').hidden = true;
+    $('online-title').textContent = '登录猪猪俱乐部';
+    $('online-top-link').hidden = true;
+    $('room-details').hidden = true;
+    showLogin();
+    if (message) status(message);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function enterAccount() {
+    OngGame.useAccount(me);
+    if (dialog.open) dialog.close();
+    chooseMode(true);
+  }
+
+  $('guide-button').onclick = () => guide.showModal();
+  $('guide-continue').onclick = async () => {
+    guide.close();
+    if (inside) return;
+    requireLogin('正在检查登录状态…');
+    forms.auth.hidden = true;
+    try {
+      ({ me } = await request('me'));
+      if (me) enterAccount();
+      else showLogin();
+    } catch (error) {
+      showLogin();
+      status(error.message);
+    }
+  };
+  for (const gate of [guide, dialog, modeDialog]) {
+    gate.addEventListener('cancel', event => {
+      if (!inside || gate === modeDialog) event.preventDefault();
+    });
+  }
+  $('mode-form').onsubmit = event => {
+    event.preventDefault();
+    if (!me || !Object.hasOwn(modes, $('practice-mode').value)) return;
+    forms.room.elements.mode.value = $('practice-mode').value;
+    inside = true;
+    arena.hidden = arena.inert = top.inert = false;
+    modeDialog.close();
+    OngGame.endOnline();
+    $('start').focus({ preventScroll: true });
+  };
+  $('change-mode').onclick = () => chooseMode();
+  guide.showModal();
+
+  async function loadRanks(page) {
+    const current = ++rankLoad;
+    const prev = $('rank-prev'), next = $('rank-next');
+    const note = $('rank-status');
+    const ranks = $('ranks');
+    prev.disabled = next.disabled = true;
+    note.textContent = '正在读取排行榜…';
+    try {
+      const result = await request('leaderboard?page=' + page);
+      if (current !== rankLoad || !rankDialog.open) return;
+      rankPage = result.page;
+      $('rank-page').textContent = '第 ' + rankPage + ' 页';
+      ranks.replaceChildren(...result.players.map(player => {
+        const item = document.createElement('li');
+        if (player.self) item.className = 'is-player';
+        const name = document.createElement('span');
+        const position = document.createElement('span');
+        position.className = 'rank-n';
+        position.textContent = String(player.rank).padStart(2, '0');
+        name.append(position, player.name + (player.self ? ' · 你' : ''));
+        const score = document.createElement('b');
+        score.textContent = player.rings;
+        item.append(name, score);
+        return item;
+      }));
+      note.textContent = result.players.length ? '' : '这一页暂时没有玩家。';
+      prev.disabled = rankPage <= 1;
+      next.disabled = !result.hasNext;
+    } catch (error) {
+      if (current !== rankLoad || !rankDialog.open) return;
+      if (error.status === 401) {
+        rankDialog.close();
+        requireLogin('登录已过期，请重新登录。');
+        return;
+      }
+      note.textContent = error.message;
+      prev.disabled = rankPage <= 1;
+      next.disabled = page !== rankPage + 1;
+    }
+  }
+  window.addEventListener('ong-rank-open', () => {
+    $('ranks').replaceChildren();
+    $('rank-page').textContent = '';
+    rankPage = 1;
+    loadRanks(1);
+  });
+  $('rank-prev').onclick = () => loadRanks(rankPage - 1);
+  $('rank-next').onclick = () => loadRanks(rankPage + 1);
 
   function row(text, action, label) {
     const item = document.createElement('li');
@@ -163,9 +272,7 @@
       if (roomId) await enter(roomId);
     } catch (error) {
       if (error.status === 401) {
-        me = null;
-        roomId = null;
-        showLogin();
+        requireLogin('登录已过期，请重新登录。');
       } else status(error.message);
     } finally {
       refreshPending = false;
@@ -225,16 +332,17 @@
     OngAudio.unlock();
     OngGame.endOnline();
     $('online-top-link').hidden = true;
-    me = null;
     forms.auth.hidden = $('online-lobby').hidden = true;
     status('正在连接联机服务…');
+    $('online-title').textContent = '好友联机';
+    $('online-close').hidden = false;
     dialog.showModal();
     const { me: account } = await request('me');
     me = account;
     if (me) {
       status('和好友打一局。空位由陪练猪补齐。');
       await refresh();
-    } else showLogin();
+    } else requireLogin('请先登录。');
   });
   forms.auth.onsubmit = e => {
     e.preventDefault();
@@ -254,8 +362,7 @@
         }
         forms.auth.reset();
         roomId = null;
-        status(mode === 'register' ? '已注册并领取你的联机猪猪。' : '已登录。');
-        await refresh();
+        enterAccount();
       } finally {
         $('auth-toggle').disabled = false;
       }
@@ -264,10 +371,8 @@
   $('auth-toggle').onclick = () => showLogin(authMode === 'login' ? 'register' : 'login');
   $('online-logout').onclick = () => actionWith($('online-logout'), async () => {
     await request('logout', {});
-    me = hall = roomId = null;
     detached.clear();
-    $('room-details').hidden = true;
-    showLogin();
+    requireLogin('已退出登录。');
   });
   forms.friend.onsubmit = e => {
     e.preventDefault();
