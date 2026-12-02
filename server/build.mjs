@@ -1,0 +1,45 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+
+const root = new URL('../', import.meta.url);
+const read = path => readFile(new URL(path, root), 'utf8');
+const scripts = ['engine', 'view', 'audio', 'game', 'online'];
+const files = [
+  ['/index.html', 'text/html; charset=utf-8'],
+  ['/guide.html', 'text/html; charset=utf-8'],
+  ['/style.css', 'text/css; charset=utf-8'],
+  ...['fight-1', 'fight-2', 'fight-3', 'win-1', 'win-2', 'win-3'].map(id =>
+    ['/voices/' + id + '.mp3', 'audio/mpeg']),
+  ...scripts.map(name => ['/' + name + '.js', 'text/javascript; charset=utf-8'])
+];
+const assets = Object.fromEntries(await Promise.all(files.map(async ([path, type]) => {
+  const binary = type === 'audio/mpeg';
+  const content = binary ? (await readFile(new URL('dist' + path, root))).toString('base64') : await read('dist' + path);
+  return [path, { type, content, binary }];
+})));
+const engine = await read('dist/engine.js');
+const api = await read('server/api.mjs');
+
+await mkdir(new URL('dist/server/', root), { recursive: true });
+await writeFile(new URL('dist/server/index.js', root), `${engine}
+${api}
+const assets = ${JSON.stringify(assets)};
+const api = createApi(globalThis.OngEngine, { iterations: 100000, requirePepper: true });
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/api/')) return api(request, env.DB, env.ONG_PASSWORD_PEPPER);
+    const key = path === '/' ? '/index.html' : path;
+    const asset = Object.hasOwn(assets, key) && assets[key];
+    if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 });
+    const body = request.method === 'HEAD' ? null : asset.binary
+      ? Uint8Array.from(atob(asset.content), character => character.charCodeAt(0))
+      : asset.content;
+    return new Response(body, { headers: {
+      'Content-Type': asset.type,
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    } });
+  }
+};
+`);

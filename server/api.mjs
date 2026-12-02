@@ -1,0 +1,341 @@
+const ONLINE_SESSION = 'ong_session';
+const ROOM_LIFE = 90 * 60 * 1000;
+const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
+const WIN_FEED = 2;
+const encoder = new TextEncoder();
+const hex = (bytes) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+const randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
+const digest = async value => hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const matchId = /^[a-f0-9]{24}$/;
+
+function response(value, status = 200, headers = {}) {
+  return Response.json(value, { status, headers: { 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', ...headers } });
+}
+
+function inputText(value) {
+  return typeof value === 'string' ? value.trim().normalize('NFKC') : '';
+}
+
+function profile(row) {
+  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings,
+    stamina: 1, mass: 1, energy: 100, balance: 100 };
+}
+
+function safeShape(input, E) {
+  const num = (value, lo, hi) => Number.isFinite(value) ? E.clamp(value, lo, hi) : 1;
+  const shape = {
+    length: num(input?.length, .8, 1.45), width: num(input?.width, .8, 1.38),
+    curl: num(input?.curl, .5, 2.3),
+    color: typeof input?.color === 'string' && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : E.DEFAULT_SHAPE.color
+  };
+  if (Array.isArray(input?.clay) && input.clay.length === E.SCULPT_POINTS) {
+    shape.clay = input.clay.map(value => Number.isFinite(value) ? E.clamp(value, -10, 17) : 0);
+  }
+  return shape;
+}
+
+async function passwordHash(password, salt, iterations, pepper) {
+  const material = pepper
+    ? await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', encoder.encode(pepper),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), encoder.encode(password))
+    : encoder.encode(password);
+  const key = await crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256',
+    salt: encoder.encode(salt), iterations }, key, 256));
+}
+
+function equalHash(actual, expected) {
+  if (actual.length !== expected.length) return false;
+  let difference = 0;
+  for (let i = 0; i < actual.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return difference === 0;
+}
+
+function sessionCookie(request, value, age) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return ONLINE_SESSION + '=' + value + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age + secure;
+}
+
+function sanitizeInput(input) {
+  const unit = (v) => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
+  return { x: unit(input?.x), y: unit(input?.y), spin: input?.spin === true,
+    fart: input?.fart === true, boost: input?.boost === true };
+}
+
+function publicMatch(game) {
+  return { fighters: game.fighters.map(({ lastHit, ...pig }) => pig), arena: game.arena, time: game.time,
+    duration: game.duration, result: game.result, effects: game.effects, modeKey: game.modeKey };
+}
+
+export function createApi(engine, options = {}) {
+  const E = engine;
+  const defaultIterations = options.iterations ?? 600_000;
+  return async function api(request, db, pepper = '') {
+    const url = new URL(request.url);
+    const route = url.pathname.slice(5).split('/');
+    const method = request.method;
+    const now = Date.now();
+    const statement = (sql, ...args) => db.prepare(sql).bind(...args);
+    const one = (sql, ...args) => statement(sql, ...args).first();
+    const all = async (sql, ...args) => (await statement(sql, ...args).all()).results;
+    const run = (sql, ...args) => statement(sql, ...args).run();
+    const cookie = (request.headers.get('cookie') || '').split(';').map(part => part.trim())
+      .find(part => part.startsWith(ONLINE_SESSION + '='))?.split('=')[1];
+    async function limit(bucket, max, windowMs) {
+      const slot = Math.floor(now / windowMs);
+      const current = await one(`INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1)
+        ON CONFLICT(bucket) DO UPDATE SET slot=excluded.slot,
+        attempts=CASE WHEN auth_limits.slot=excluded.slot THEN auth_limits.attempts+1 ELSE 1 END
+        RETURNING attempts`, bucket, slot);
+      if (current.attempts > max) fail(429, '操作太频繁，请稍后再试。');
+    }
+    async function user() {
+      if (!/^[a-f0-9]{64}$/.test(cookie || '')) return null;
+      return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
+        WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
+    }
+    async function login(body, register) {
+      const name = inputText(body.username);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(name) || password.length > 128 ||
+          (register ? password.length < 10 : !password)) {
+        fail(400, '用户名需为 2–20 个字母、汉字、数字、下划线或短横线。密码至少 10 个字符。');
+      }
+      const handle = name.toLowerCase();
+      const ip = request.headers.get('cf-connecting-ip') || 'local';
+      await limit('ip:' + await digest(ip), register ? 20 : 55, 15 * 60_000);
+      await limit('name:' + await digest(handle), 10, 15 * 60_000);
+      let account = await one('SELECT * FROM accounts WHERE handle=?', handle);
+      if (register) {
+        if (account) fail(409, '这个用户名已被使用。');
+        const id = randomHex(12), salt = randomHex(16);
+        const hash = await passwordHash(password, salt, defaultIterations, pepper);
+        account = await one(`INSERT INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape)
+          VALUES (?,?,?,?,?,?,?) ON CONFLICT(handle) DO NOTHING RETURNING *`,
+        id, handle, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE));
+        if (!account) fail(409, '这个用户名已被使用。');
+      } else {
+        const hash = await passwordHash(password, account?.salt || '00000000000000000000000000000000',
+          account?.iterations || defaultIterations, pepper);
+        if (!account || !equalHash(hash, account.password_hash)) fail(401, '用户名或密码不正确。');
+      }
+      const token = randomHex(32);
+      await run('INSERT INTO sessions VALUES (?,?,?)', await digest(token), account.id, now + SESSION_LIFE);
+      return response({ me: profile(account) }, register ? 201 : 200,
+        { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
+    }
+    async function lobby(me) {
+      const [friends, invites, rooms] = await Promise.all([
+        all(`SELECT a.id,a.display_name AS name,f.accepted,(f.recipient=?) AS incoming
+          FROM friendships f JOIN accounts a ON a.id=CASE WHEN f.requester=? THEN f.recipient ELSE f.requester END
+          WHERE f.requester=? OR f.recipient=? ORDER BY a.display_name LIMIT 100`, me.id, me.id, me.id, me.id),
+        all(`SELECT r.id,r.mode,a.display_name AS name FROM room_invites i
+          JOIN rooms r ON r.id=i.room_id JOIN accounts a ON a.id=r.host
+          WHERE i.account_id=? AND r.status='waiting' AND r.created_at>?
+          AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.room_id=r.id AND m.account_id=i.account_id)
+          ORDER BY r.created_at DESC LIMIT 30`,
+        me.id, now - ROOM_LIFE),
+        all(`SELECT r.id,r.host,r.mode,r.status,a.display_name AS name FROM room_members m
+          JOIN rooms r ON r.id=m.room_id JOIN accounts a ON a.id=r.host
+          WHERE m.account_id=? AND r.status<>'done' AND r.created_at>? ORDER BY r.created_at DESC LIMIT 12`,
+        me.id, now - ROOM_LIFE)
+      ]);
+      return { me: profile(me), friends, invites, rooms };
+    }
+    async function members(room) {
+      return all(`SELECT a.*,m.team FROM room_members m JOIN accounts a ON a.id=m.account_id
+        WHERE m.room_id=? ORDER BY m.joined_at, a.id`, room.id);
+    }
+    function roomSummary(room, accounts) {
+      return { id: room.id, mode: room.mode, status: room.status, host: room.host,
+        members: accounts.map(a => ({ id: a.id, name: a.display_name, team: a.team })) };
+    }
+    async function battle(room, me, input) {
+      const control = sanitizeInput(input);
+      for (let attempt = 0; attempt < 7; attempt++) {
+        const state = JSON.parse(room.state);
+        if (room.status === 'done') return response({
+          game: publicMatch(state.game), reward: state.rewards[me.id] || 0
+        });
+        const previous = state.inputs[me.id];
+        const clock = Math.max(now, state.clock);
+        const elapsed = Math.min(.28, (clock - state.clock) / 1000);
+        // The command received now applies to the next interval. Edges survive zero-step requests.
+        const inputs = Object.fromEntries(Object.entries(state.inputs)
+          .filter(([, saved]) => clock - saved.at < 480)
+          .map(([id, saved]) => [id, saved.control]));
+        state.acc = Math.min(.32, state.acc + elapsed);
+        let advanced = false;
+        while (state.acc >= 1 / 60 && !state.game.result) {
+          E.updateMatch(state.game, inputs, 1 / 60);
+          state.acc -= 1 / 60;
+          if (!advanced) {
+            for (const saved of Object.values(state.inputs)) {
+              saved.control.fart = saved.control.boost = false;
+            }
+          }
+          advanced = true;
+        }
+        control.fart ||= !advanced && previous?.control.fart === true;
+        control.boost ||= !advanced && previous?.control.boost === true;
+        state.inputs[me.id] = { at: clock, control };
+        state.clock = clock;
+        const game = state.game;
+        if (!game.result && clock - state.started > (game.duration + 8) * 1000) {
+          game.result = { team: null, winner: 'draw', reason: 'time' };
+        }
+        if (game.result) {
+          const humans = game.fighters.filter(p => !p.bot);
+          state.rewards = Object.fromEntries(humans.filter(p => p.team === game.result.team)
+            .map(p => [p.id, WIN_FEED]));
+          const settlement = humans.map(p => statement(`INSERT OR IGNORE INTO payouts(room_id,account_id,feed,rings)
+            SELECT id,?,?,? FROM rooms WHERE id=? AND revision=? AND status='active'`,
+          p.id, state.rewards[p.id] || 0, p.ko, room.id, room.revision));
+          const results = await db.batch([...settlement, statement(`UPDATE rooms SET state=?,status='done',revision=revision+1
+            WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision)]);
+          if (results.at(-1).meta.changes) return response({ game: publicMatch(game), reward: state.rewards[me.id] || 0 });
+        } else {
+          const saved = await run(`UPDATE rooms SET state=?,revision=revision+1
+            WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision);
+          if (saved.meta.changes) return response({ game: publicMatch(game) });
+        }
+        room = await one('SELECT * FROM rooms WHERE id=?', room.id);
+      }
+      fail(409, '对局状态正在同步，请重试。');
+    }
+    async function roomsHandler(me, body) {
+      if (route.length === 1 && method === 'POST') {
+        if (!Object.hasOwn(E.MODES, body.mode)) fail(400, '请选择有效的对局模式。');
+        await limit('rooms:' + me.id, 12, 15 * 60_000);
+        const id = randomHex(12);
+        await db.batch([
+          statement('INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)', id, me.id, body.mode, now),
+          statement('INSERT INTO room_members(room_id,account_id,joined_at) VALUES (?,?,?)', id, me.id, now)
+        ]);
+        return response({ id }, 201);
+      }
+      const [, id, action] = route;
+      if (!matchId.test(id || '')) fail(404, '房间不存在。');
+      const room = await one('SELECT * FROM rooms WHERE id=? AND created_at>?', id, now - ROOM_LIFE);
+      if (!room) fail(404, '房间不存在或已过期。');
+      const membership = await one('SELECT 1 FROM room_members WHERE room_id=? AND account_id=?', id, me.id);
+      const host = room.host === me.id;
+      const mode = E.MODES[room.mode];
+      const max = mode.slots, teamSize = mode.teams ? max / mode.teams : max;
+      if (action === 'join' && method === 'POST') {
+        if (membership) return response({ id });
+        const joined = await run(`INSERT OR IGNORE INTO room_members
+          SELECT r.id,i.account_id,?,i.team FROM room_invites i JOIN rooms r ON r.id=i.room_id
+          WHERE i.room_id=? AND i.account_id=? AND r.status='waiting'
+          AND (SELECT count(*) FROM room_members m WHERE m.room_id=r.id)<?
+          AND (SELECT count(*) FROM room_members m WHERE m.room_id=r.id AND m.team=i.team)<?`,
+        now, id, me.id, max, teamSize);
+        if (!joined.meta.changes) fail(409, '邀请已失效，房间已满或比赛已开始。');
+        return response({ id });
+      }
+      if (!membership) fail(403, '你尚未加入这个房间。');
+      if (route.length === 2 && method === 'GET') return response(roomSummary(room, await members(room)));
+      if (action === 'input' && method === 'POST') {
+        if (room.status === 'waiting') fail(409, '比赛还未开始。');
+        return battle(room, me, body);
+      }
+      if (room.status !== 'waiting' || !host) fail(403, '只有房主能在等候阶段操作。');
+      if (action === 'invite' && method === 'POST') {
+        if (!matchId.test(body.friend || '')) fail(400, '请选择好友。');
+        const friend = await one(`SELECT 1 FROM friendships WHERE accepted=1
+          AND ((requester=? AND recipient=?) OR (requester=? AND recipient=?))`,
+        me.id, body.friend, body.friend, me.id);
+        if (!friend) fail(403, '只能邀请已接受好友申请的用户。');
+        const team = room.mode === 'duel' ? 1 : room.mode === 'solo' ? 0 : body.team;
+        if (!Number.isInteger(team) || team < 0 || team >= Math.max(1, mode.teams)) fail(400, '请选择队伍。');
+        const count = await one('SELECT count(*) AS count FROM room_members WHERE room_id=? AND team=?', id, team);
+        if (count.count >= teamSize) fail(409, '这支队伍已经满了。');
+        await run(`INSERT INTO room_invites VALUES (?,?,?) ON CONFLICT(room_id,account_id)
+          DO UPDATE SET team=excluded.team`, id, body.friend, team);
+        return response({ ok: true });
+      }
+      if (action === 'start' && method === 'POST') {
+        const accounts = await members(room);
+        if (accounts.length < 2) fail(409, '至少需要两位真人，再由陪练猪补位。');
+        const roster = accounts.sort((a, b) => Number(b.id === room.host) - Number(a.id === room.host))
+          .map(a => ({ id: a.id, name: a.display_name, profile: profile(a), team: a.team }));
+        const game = E.createMatch(roster, room.mode, E.nextArena());
+        const state = { game, clock: now, started: now, acc: 0, inputs: {}, rewards: {} };
+        const saved = await run(`UPDATE rooms SET status='active',state=?,revision=revision+1 WHERE id=?
+          AND status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=?)=?`,
+        JSON.stringify(state), id, id, accounts.length);
+        if (!saved.meta.changes) fail(409, '房间有新成员或已经开局，请刷新房间。');
+        return response({ id });
+      }
+      fail(404, '没有这个房间操作。');
+    }
+    try {
+      if (!db || (options.requirePepper && !pepper)) {
+        return response({ available: false, error: '联机服务尚未配置。' }, 503);
+      }
+      const origin = request.headers.get('origin');
+      if (method === 'POST' && origin && origin !== url.origin) fail(403, '请求来源无效。');
+      const body = method === 'POST' ? await readJson(request) : {};
+      if (method === 'POST' && route.length === 1 && ['register', 'login'].includes(route[0])) {
+        return await login(body, route[0] === 'register');
+      }
+      const me = await user();
+      if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null });
+      if (method === 'POST' && route[0] === 'logout') {
+        if (me) await run('DELETE FROM sessions WHERE token_hash=?', await digest(cookie));
+        return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
+      }
+      if (!me) fail(401, '请先登录。');
+      if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
+      if (route[0] === 'rooms') return await roomsHandler(me, body);
+      if (route[0] === 'shape' && method === 'POST') {
+        const shape = safeShape(body.shape, E);
+        await run('UPDATE accounts SET shape=? WHERE id=?', JSON.stringify(shape), me.id);
+        return response({ shape });
+      }
+      if (route[0] === 'friends' && method === 'POST') {
+        if (route[1] === 'accept') {
+          if (!matchId.test(body.id || '')) fail(400, '请选择好友申请。');
+          const changed = await run('UPDATE friendships SET accepted=1 WHERE requester=? AND recipient=?', body.id, me.id);
+          if (!changed.meta.changes) fail(404, '没有这条好友申请。');
+        } else {
+          await limit('friends:' + me.id, 24, 15 * 60_000);
+          const friend = await one('SELECT id FROM accounts WHERE handle=?', inputText(body.username).toLowerCase());
+          if (!friend || friend.id === me.id) fail(404, '找不到这个用户名，或对方是你自己。');
+          await run('INSERT OR IGNORE INTO friendships VALUES (?,?,0)', me.id, friend.id);
+        }
+        return response({ ok: true });
+      }
+      fail(404, '接口不存在。');
+    } catch (error) {
+      if (!error.status) console.error('Ong API request failed', error.name, error.message);
+      return response({ error: error.status ? error.message : '联机服务暂时不可用。' }, error.status || 500);
+    }
+  };
+}
+
+async function readJson(request) {
+  const type = request.headers.get('content-type') || '';
+  if (!type.startsWith('application/json')) fail(415, '请发送 JSON。');
+  const reader = request.body?.getReader();
+  if (!reader) return {};
+  const decoder = new TextDecoder();
+  let text = '', length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > 8192) {
+      await reader.cancel();
+      fail(413, '请求太大。');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  try {
+    const data = JSON.parse(text + decoder.decode());
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+  } catch { /* Handled as invalid JSON below. */ }
+  fail(400, '数据格式错误。');
+}
