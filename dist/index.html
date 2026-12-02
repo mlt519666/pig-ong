@@ -139,12 +139,11 @@
       <fieldset id="register-recovery" hidden disabled>
         <legend>设置密码找回</legend>
         <label class="input-label">校验问题<input name="question" required minlength="4" maxlength="100" autocomplete="off"></label>
-        <label class="input-label">校验答案<input name="answer" type="password" required minlength="12" maxlength="128" autocomplete="off"></label>
-        <p class="dialog-tip">问题可被查看。请设一个只有你知道、至少 12 字的答案。</p>
+        <label class="input-label">校验答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
+        <p class="dialog-tip">问题可被查看。请填写至少 1 个字符的私密答案。</p>
       </fieldset>
       <div class="auth-options">
-        <label><input id="remember-name" type="checkbox"> 记住用户名</label>
-        <label><input id="save-password" type="checkbox"> 保存到密码管理器</label>
+        <label><input id="remember-login" type="checkbox"> 记住登录信息</label>
       </div>
       <p id="auth-hint">已注册的玩家可以直接登录。</p>
       <div class="auth-actions">
@@ -158,7 +157,7 @@
       <button id="recovery-question" class="secondary" type="button">查看校验问题</button>
       <p id="recovery-prompt" role="status"></p>
       <fieldset id="reset-fields" hidden disabled>
-        <label class="input-label">校验答案<input name="answer" type="password" required minlength="12" maxlength="128" autocomplete="off"></label>
+        <label class="input-label">校验答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
         <label class="input-label">新密码<input name="password" type="password" required minlength="6" maxlength="128" autocomplete="new-password"></label>
         <button id="reset-submit" class="primary" type="submit">重设密码</button>
       </fieldset>
@@ -169,9 +168,9 @@
       <details id="recovery-settings">
         <summary>设置密码找回</summary>
         <form id="recovery-form">
-          <p class="dialog-tip">问题会向输入你用户名的人展示。请使用别人猜不到的私密答案，至少 12 字。</p>
+          <p class="dialog-tip">问题可被查看。请填写至少 1 个字符的私密答案。</p>
           <label class="input-label">自定义问题<input name="question" required minlength="4" maxlength="100"></label>
-          <label class="input-label">私密答案<input name="answer" type="password" required minlength="12" maxlength="128" autocomplete="off"></label>
+          <label class="input-label">私密答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
           <label class="input-label">当前密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
           <button class="primary" type="submit">保存校验问题</button>
         </form>

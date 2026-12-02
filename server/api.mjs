@@ -21,9 +21,9 @@ function inputText(value) {
 
 function recoveryFields(body, password) {
   const question = inputText(body.question), answer = inputText(body.answer);
-  if (question.length < 4 || question.length > 100 || answer.length < 12 || answer.length > 128 ||
+  if (question.length < 4 || question.length > 100 || !answer || answer.length > 128 ||
     !password || password.length > 128 || answer === inputText(password) || question.includes(answer))
-    fail(400, '请填写 4–100 字的提示，以及与密码不同且至少 12 字的私密答案。');
+    fail(400, '请填写 4–100 字的问题，以及与密码不同且至少 1 个字符的私密答案。');
   return { question, answer };
 }
 
@@ -118,7 +118,7 @@ export function createApi(engine, options = {}) {
       if (route === 'question') return response({ question: me?.question || '请输入你设定的找回答案。' });
       const answer = inputText(body.answer);
       const password = typeof body.password === 'string' ? body.password : '';
-      if (answer.length < 12 || answer.length > 128 || password.length < 6 || password.length > 128)
+      if (!answer || answer.length > 128 || password.length < 6 || password.length > 128)
         fail(400, '请填写有效的找回答案和新密码。');
       const checked = await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
         me?.iterations || defaultIterations, pepper);

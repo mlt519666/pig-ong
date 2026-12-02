@@ -12,10 +12,13 @@
   const resetForm = $('reset-form');
   const resetFields = $('reset-fields');
   const recoveryForm = $('recovery-form');
-  const rememberedName = 'pig-ong-remembered-name';
+  const rememberedLogin = 'pig-ong-remembered-login';
+  const legacyName = 'pig-ong-remembered-name';
+  const rememberLogin = $('remember-login');
   try {
-    const savedName = localStorage.getItem(rememberedName);
-    $('remember-name').checked = !!savedName;
+    const savedLogin = localStorage.getItem(rememberedLogin);
+    const savedName = savedLogin || localStorage.getItem(legacyName);
+    rememberLogin.checked = !!savedLogin;
     if (savedName) forms.auth.elements.username.value = savedName;
   } catch { /* Remembering the name is optional. */ }
 
@@ -26,9 +29,12 @@
     $('peek-password').setAttribute('aria-pressed', String(visible));
   }
   $('peek-password').onclick = () => showPassword(forms.auth.elements.password.type === 'password');
-  $('remember-name').onchange = () => {
-    if (!$('remember-name').checked) {
-      try { localStorage.removeItem(rememberedName); } catch { /* Optional. */ }
+  rememberLogin.onchange = () => {
+    if (!rememberLogin.checked) {
+      try {
+        localStorage.removeItem(rememberedLogin);
+        localStorage.removeItem(legacyName);
+      } catch { /* Optional. */ }
     }
   };
 
@@ -434,9 +440,6 @@
       status(mode === 'register' ? '正在注册…' : '正在登录…');
       try {
         await request(mode, fields);
-        if ($('remember-name').checked) {
-          try { localStorage.setItem(rememberedName, fields.username.trim()); } catch { /* Optional. */ }
-        }
         forms.auth.elements.password.value = '';
         ({ me } = await request('me'));
         if (!me) {
@@ -444,14 +447,20 @@
           if (mode === 'register') showLogin();
           throw new Error('账号操作成功，但浏览器拦住了登录状态。请在独立试玩页重新登录。');
         }
-        if ($('save-password').checked && typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
+        if (rememberLogin.checked) {
           try {
-            await navigator.credentials.store(new PasswordCredential({ id: me.name, password: fields.password }));
-          } catch { /* The browser controls password saving and can decline. */ }
+            localStorage.setItem(rememberedLogin, me.name);
+            localStorage.removeItem(legacyName);
+          } catch { /* Optional. */ }
+          if (typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
+            try {
+              await navigator.credentials.store(new PasswordCredential({ id: me.name, password: fields.password }));
+            } catch { /* The browser controls password saving and can decline. */ }
+          }
         }
         forms.auth.elements.answer.value = '';
         forms.auth.elements.question.value = '';
-        if (!$('remember-name').checked) forms.auth.elements.username.value = '';
+        if (!rememberLogin.checked) forms.auth.elements.username.value = '';
         showPassword(false);
         roomId = null;
         enterAccount();
