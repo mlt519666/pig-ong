@@ -16,11 +16,16 @@ if (databasePath !== ':memory:') await mkdir(dirname(databasePath), { recursive:
 const sqlite = new DatabaseSync(databasePath);
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
 const migration = await readFile(resolve(root, 'drizzle', '0000_online.sql'), 'utf8');
+const recoveryMigration = await readFile(resolve(root, 'drizzle', '0001_recovery.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
     sqlite.exec(migration);
     sqlite.exec('PRAGMA user_version=1');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 2) {
+    sqlite.exec(recoveryMigration);
+    sqlite.exec('PRAGMA user_version=2');
   }
   sqlite.exec('COMMIT');
 } catch (error) {

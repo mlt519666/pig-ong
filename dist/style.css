@@ -72,6 +72,9 @@ body:has(#arena-screen[hidden]) #rotate-screen { display: none; }
 .rotate-card p { margin: 10px 0 14px; color: var(--muted); }
 #online-top-link { display: inline-block; margin-bottom: 10px; color: var(--purple); font-weight: 750; }
 #auth-hint { margin-top: -5px; font-size: 14px; }
+#forgot-password, #reset-back { margin-top: 12px; }
+#reset-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#recovery-settings { margin: 12px 0; }
 .online-action { background: #e2f3d5; }
 .guide-link { display: inline-flex; align-items: center; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .guide-link:hover { background: #eee2ff; }

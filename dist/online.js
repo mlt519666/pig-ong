@@ -9,6 +9,29 @@
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
   const rankDialog = $('rank-dialog');
+  const resetForm = $('reset-form');
+  const resetFields = $('reset-fields');
+  const recoveryForm = $('recovery-form');
+  const rememberedName = 'pig-ong-remembered-name';
+  try {
+    const savedName = localStorage.getItem(rememberedName);
+    $('remember-name').checked = !!savedName;
+    if (savedName) forms.auth.elements.username.value = savedName;
+  } catch { /* Remembering the name is optional. */ }
+
+  function showPassword(visible) {
+    forms.auth.elements.password.type = visible ? 'text' : 'password';
+    const label = visible ? '隐藏密码' : '显示密码';
+    $('peek-password').textContent = '◉ ' + label;
+    $('peek-password').setAttribute('aria-label', label);
+    $('peek-password').setAttribute('aria-pressed', String(visible));
+  }
+  $('peek-password').onclick = () => showPassword(forms.auth.elements.password.type === 'password');
+  $('remember-name').onchange = () => {
+    if (!$('remember-name').checked) {
+      try { localStorage.removeItem(rememberedName); } catch { /* Optional. */ }
+    }
+  };
 
   function status(text) {
     $('online-status').textContent = text;
@@ -53,6 +76,8 @@
     authMode = mode;
     $('online-lobby').hidden = true;
     forms.auth.hidden = false;
+    resetForm.hidden = true;
+    showPassword(false);
     const registering = mode === 'register';
     const password = forms.auth.elements.password;
     password.autocomplete = registering ? 'new-password' : 'current-password';
@@ -89,6 +114,55 @@
   }
 
   $('guide-button').onclick = () => guide.showModal();
+  $('forgot-password').onclick = () => {
+    resetForm.reset();
+    resetForm.elements.username.value = forms.auth.elements.username.value;
+    resetFields.hidden = resetFields.disabled = true;
+    $('recovery-prompt').textContent = '';
+    forms.auth.elements.password.value = '';
+    showPassword(false);
+    forms.auth.hidden = true;
+    resetForm.hidden = false;
+    status('先查看校验问题，再填写答案和新密码。');
+    resetForm.elements.username.focus();
+  };
+  $('reset-back').onclick = () => { resetForm.reset(); showLogin(); };
+  resetForm.elements.username.oninput = () => {
+    resetFields.hidden = resetFields.disabled = true;
+    resetForm.elements.answer.value = '';
+    resetForm.elements.password.value = '';
+    $('recovery-prompt').textContent = '';
+  };
+  $('recovery-question').onclick = () => actionWith($('recovery-question'), async () => {
+    const input = resetForm.elements.username;
+    if (!input.reportValidity()) return;
+    const username = input.value;
+    const { question } = await request('recovery/question', { username });
+    if (resetForm.hidden || input.value !== username) return;
+    $('recovery-prompt').textContent = question;
+    resetFields.hidden = resetFields.disabled = false;
+    resetForm.elements.answer.focus();
+  });
+  resetForm.onsubmit = e => {
+    e.preventDefault();
+    if (resetFields.disabled) return;
+    actionWith($('reset-submit'), async () => {
+      await request('recovery/reset', Object.fromEntries(new FormData(resetForm)));
+      forms.auth.elements.username.value = resetForm.elements.username.value;
+      resetForm.reset();
+      showLogin();
+      status('密码已重设，请用新密码登录。');
+    });
+  };
+  recoveryForm.onsubmit = e => {
+    e.preventDefault();
+    actionWith(e.submitter, async () => {
+      await request('recovery/setup', Object.fromEntries(new FormData(recoveryForm)));
+      recoveryForm.reset();
+      $('recovery-settings').open = false;
+      status('校验问题已保存。');
+    });
+  };
   $('guide-continue').onclick = async () => {
     guide.close();
     if (inside) return;
@@ -353,6 +427,9 @@
       status(mode === 'register' ? '正在注册…' : '正在登录…');
       try {
         await request(mode, fields);
+        if ($('remember-name').checked) {
+          try { localStorage.setItem(rememberedName, fields.username.trim()); } catch { /* Optional. */ }
+        }
         forms.auth.elements.password.value = '';
         ({ me } = await request('me'));
         if (!me) {
@@ -360,7 +437,8 @@
           if (mode === 'register') showLogin();
           throw new Error('账号操作成功，但浏览器拦住了登录状态。请在独立试玩页重新登录。');
         }
-        forms.auth.reset();
+        if (!$('remember-name').checked) forms.auth.elements.username.value = '';
+        showPassword(false);
         roomId = null;
         enterAccount();
       } finally {

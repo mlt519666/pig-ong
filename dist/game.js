@@ -582,7 +582,7 @@
     $('match-info').textContent = '原地休息可回体力，耗尽时仍能转屁股。';
     setAvailability(false);
     renderCupControls();
-    overlay('READY TO ONG?', '屁股准备好了吗？', '在擂台内拖动，屁股朝前顶！', '开打！', beginPractice);
+    overlay('READY TO ONG?', '屁股准备好了吗？', '拖动猪猪屁股，朝对手顶过去！', '开打！', beginPractice);
   }
 
   const fields = ['length', 'width', 'curl', 'color'];

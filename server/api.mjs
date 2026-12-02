@@ -100,6 +100,33 @@ export function createApi(engine, options = {}) {
       return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
     }
+    async function recovery(route, body) {
+      const name = inputText(body.username).toLowerCase();
+      const ip = request.headers.get('cf-connecting-ip') || 'local';
+      await limit('recovery-ip:' + await digest(ip), 18, 15 * 60_000);
+      await limit('recovery-name:' + await digest(name), 5, 15 * 60_000);
+      const me = await one(`SELECT a.id,a.password_hash,r.question,r.salt,r.answer_hash,r.iterations
+        FROM accounts a JOIN account_recovery r ON r.account_id=a.id WHERE a.handle=?`, name);
+      if (route === 'question') return response({ question: me?.question || '请输入你设定的找回答案。' });
+      const answer = inputText(body.answer);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (answer.length < 12 || answer.length > 128 || password.length < 6 || password.length > 128)
+        fail(400, '请填写有效的找回答案和新密码。');
+      const checked = await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
+        me?.iterations || defaultIterations, pepper);
+      if (!me || !equalHash(checked, me.answer_hash)) fail(401, '校验未通过，或账号未设置找回。');
+      const salt = randomHex(16);
+      const hash = await passwordHash(password, salt, defaultIterations, pepper);
+      const [changed] = await db.batch([
+        statement(`UPDATE accounts SET salt=?,password_hash=?,iterations=? WHERE id=? AND password_hash=?
+          AND EXISTS(SELECT 1 FROM account_recovery WHERE account_id=? AND answer_hash=?)`,
+        salt, hash, defaultIterations, me.id, me.password_hash, me.id, me.answer_hash),
+        statement('DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)',
+          me.id, me.id, hash)
+      ]);
+      if (!changed.meta.changes) fail(409, '账号设置已变化，请重试。');
+      return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
+    }
     async function login(body, register) {
       const name = inputText(body.username);
       const password = typeof body.password === 'string' ? body.password : '';
@@ -125,7 +152,9 @@ export function createApi(engine, options = {}) {
         if (!account || !equalHash(hash, account.password_hash)) fail(401, '用户名或密码不正确。');
       }
       const token = randomHex(32);
-      await run('INSERT INTO sessions VALUES (?,?,?)', await digest(token), account.id, now + SESSION_LIFE);
+      const session = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
+        await digest(token), now + SESSION_LIFE, account.id, account.password_hash);
+      if (!session.meta.changes) fail(409, '账号设置已变化，请重新登录。');
       return response({ me: profile(account) }, register ? 201 : 200,
         { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
     }
@@ -284,6 +313,8 @@ export function createApi(engine, options = {}) {
       if (method === 'POST' && route.length === 1 && ['register', 'login'].includes(route[0])) {
         return await login(body, route[0] === 'register');
       }
+      if (method === 'POST' && route.length === 2 && route[0] === 'recovery' && ['question', 'reset'].includes(route[1]))
+        return await recovery(route[1], body);
       const me = await user();
       if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null });
       if (method === 'POST' && route[0] === 'logout') {
@@ -293,6 +324,25 @@ export function createApi(engine, options = {}) {
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
       }
       if (!me) fail(401, '请先登录。');
+      if (route.length === 2 && route[0] === 'recovery' && route[1] === 'setup' && method === 'POST') {
+        const question = inputText(body.question), answer = inputText(body.answer);
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (question.length < 4 || question.length > 100 || answer.length < 12 || answer.length > 128 ||
+          !password || password.length > 128 || answer === inputText(password) || question.includes(answer))
+          fail(400, '请填写 4–100 字的提示，以及与密码不同且至少 12 字的私密答案。');
+        await limit('recovery-setup:' + me.id, 5, 15 * 60_000);
+        if (!equalHash(await passwordHash(password, me.salt, me.iterations, pepper), me.password_hash))
+          fail(401, '当前密码不正确。');
+        const salt = randomHex(16);
+        const hash = await passwordHash(answer, salt, defaultIterations, pepper);
+        const saved = await run(`INSERT INTO account_recovery(account_id,question,salt,answer_hash,iterations)
+          SELECT id,?,?,?,? FROM accounts WHERE id=? AND password_hash=?
+          ON CONFLICT(account_id) DO UPDATE SET question=excluded.question,salt=excluded.salt,
+            answer_hash=excluded.answer_hash,iterations=excluded.iterations`,
+        question, salt, hash, defaultIterations, me.id, me.password_hash);
+        if (!saved.meta.changes) fail(409, '账号设置已变化，请重试。');
+        return response({ ok: true });
+      }
       if (route.length === 1 && route[0] === 'leaderboard' && method === 'GET') {
         const page = url.searchParams.get('page') ?? '1';
         if (!/^[1-9]\d{0,8}$/.test(page)) fail(400, '页码无效。');
