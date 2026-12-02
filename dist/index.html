@@ -10,13 +10,17 @@
   <script defer src="view.js"></script>
   <script defer src="audio.js"></script>
   <script defer src="game.js"></script>
+  <script defer src="online.js"></script>
 </head>
 <body>
   <header class="top">
     <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
     <div class="top-actions">
       <button id="sound" class="icon-button" type="button" aria-pressed="true">音效 开</button>
-      <button id="profile-button" class="icon-button" type="button">领取猪猪</button>
+      <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
+      <button id="ranking" class="icon-button" type="button">排行榜</button>
+      <button id="online-button" class="icon-button online-action" type="button">好友联机</button>
+      <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">说明书</a>
     </div>
   </header>
   <main>
@@ -32,6 +36,7 @@
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
+        <div id="cheer-caption" class="cheer-caption" lang="yue" role="status" hidden></div>
         <div id="overlay" class="overlay">
           <div class="overlay-card">
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
@@ -49,29 +54,84 @@
         <button id="spin" class="skill" type="button"><span class="skill-icon">↻</span><span><b>螺旋冲</b><small>Space / 长按</small></span></button>
         <button id="fart" class="skill stinky" type="button" title="每局一次，命中后眩晕 1 秒"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
       </div>
+      <div class="match-options">
+        <label for="practice-mode">本机模式</label>
+        <select id="practice-mode">
+          <option value="duel">1v1</option><option value="solo">个人混战 · 4–10 只</option>
+          <option value="2v2">2v2</option><option value="4v4">4v4</option>
+          <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
+        </select>
+        <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
+        <div id="cup-controls" class="cup-controls" hidden>
+          <button id="cup-pause" class="icon-button" type="button">暂停</button>
+          <button id="cup-exit" class="icon-button" type="button">退出大赛</button>
+        </div>
+      </div>
     </section>
-    <aside class="sidebar">
-      <section class="panel pig-panel">
-        <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span></div>
+  </main>
+  <dialog id="pig-dialog">
+        <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
         <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
         <div class="stat-grid">
           <div><span>体力</span><strong id="energy-stat">100%</strong><small id="energy-level">上限 Lv. 1</small></div>
           <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
           <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
         </div>
-        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
-      </section>
-      <section class="panel rank-panel">
-        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">本机</span></div>
+        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button><button id="profile-button" class="secondary" type="button">领取猪猪</button></div>
+  </dialog>
+  <dialog id="rank-dialog">
+        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">本机</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
         <div class="rank-head"><span>猪猪</span><span>Ong 出圈</span></div>
         <ol id="ranks"></ol>
-      </section>
-    </aside>
-  </main>
+  </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="online-dialog">
+    <div class="panel-head"><h2>好友联机</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <p id="online-status" role="status"></p>
+    <form id="auth-form" hidden>
+      <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
+      <label class="input-label">密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+      <div class="side-actions">
+        <button type="submit" class="primary" value="login">登录</button>
+        <button type="submit" class="secondary" value="register">注册新账号</button>
+      </div>
+    </form>
+    <div id="online-lobby" hidden>
+      <div class="online-profile"><strong id="online-me"></strong><button id="online-logout" type="button" class="icon-button">退出登录</button></div>
+      <div class="lobby-grid">
+        <section>
+          <h3>好友</h3>
+          <form id="friend-form" class="inline-form">
+            <input name="username" maxlength="20" aria-label="好友用户名" placeholder="好友用户名" required>
+            <button class="secondary">添加</button>
+          </form>
+          <ul id="online-friends" class="online-list"></ul>
+          <h3>收到的邀请</h3>
+          <ul id="online-invites" class="online-list"></ul>
+        </section>
+        <section>
+          <h3>房间</h3>
+          <form id="room-form" class="inline-form">
+            <select name="mode" aria-label="在线房间模式"></select>
+            <button class="primary">创建房间</button>
+          </form>
+          <ul id="online-rooms" class="online-list"></ul>
+          <div id="room-details" hidden>
+            <p id="room-members"></p>
+            <form id="invite-form" class="inline-form" hidden>
+              <select name="friend" aria-label="邀请好友"></select>
+              <select name="team" aria-label="分配队伍" hidden></select>
+              <button class="secondary">邀请</button>
+            </form>
+            <button id="room-start" type="button" class="primary full" hidden>房主开赛</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
   <dialog id="profile-dialog">
     <form id="profile-form">
-      <div class="panel-head"><h2>领取你的猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+      <div class="panel-head"><h2>领取本机猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
       <p>首次使用昵称会领取一只猪猪。用同一个昵称可以切回本机存档。</p>
       <label class="input-label">昵称<input id="nickname" required maxlength="12" placeholder="比如：糯米团"></label>
       <button class="primary full" type="submit">领取 / 切换</button>

@@ -57,6 +57,11 @@
     const offset = rearOffset(p.shape);
     const color = p.shape.color;
     const j = Math.sin(time * 35) * p.wobble;
+    const speed = Math.hypot(p.vx || 0, p.vy || 0);
+    const motion = Math.min(1, speed / 115);
+    const stride = Math.sin(p.gait || 0) * motion;
+    const impact = p.impact || 0;
+    const squish = 1 - .075 * impact;
     c.save();
     c.translate(p.x + 3, p.y + 7);
     c.rotate(p.a);
@@ -65,9 +70,11 @@
     c.save();
     c.translate(p.x, p.y);
     c.rotate(p.a);
+    c.scale(squish, 1 + .035 * impact);
     oval(c, 2, 0, 28, 27, color, ink);
     for (const side of [-1, 1]) {
-      oval(c, 8, side * 23, 8, 5, '#703553', ink, 2, side * .35);
+      oval(c, 8 + side * stride * 8, side * (23 - Math.max(0, side * stride) * 2.6),
+        8, 5, '#703553', ink, 2, side * (.35 + stride * .24));
     }
     const rump = 25 * p.shape.width;
     rearPath(c, rearContour(p.shape), offset, j);
@@ -96,9 +103,11 @@
     c.restore();
     oval(c, 24, 0, 20, 20, color, ink);
     for (const side of [-1, 1]) {
-      oval(c, 18, side * 13, 8, 6, color, ink, 2.1, side * .55);
-      oval(c, 18, side * 13, 4, 2, '#7a355d55', null, 0, side * .55);
-      oval(c, 29, side * 9, 2.2, 2.9, ink);
+      const earAngle = side * (.55 + stride * .22 + impact * .3);
+      oval(c, 18, side * 13, 8, 6, color, ink, 2.1, earAngle);
+      oval(c, 18, side * 13, 4, 2, '#7a355d55', null, 0, earAngle);
+      const blink = !editing && (time + p.x * .018) % 4.6 > 4.47;
+      oval(c, 29, side * 9, 2.2, blink || impact > .72 ? .9 : 2.9, ink);
       oval(c, 26, side * 13, 3.5, 2.4, '#f26c945e');
     }
     oval(c, 38, 0, 8, 9, '#ffe4e6', ink, 2);
@@ -109,6 +118,8 @@
         const a = time * 6 + i * TAU / 3;
         label(c, '✦', p.x + Math.cos(a) * 25, p.y - 37 + Math.sin(a) * 7, 21, '#ffdd57', ink);
       }
+    } else if (p.exhausted && !p.out) {
+      oval(c, p.x + 24, p.y - 28 - Math.sin(time * 4) * 3, 3, 5, '#a9e0ff', '#4488a5', 1.15, .38);
     }
   }
 
@@ -129,7 +140,7 @@
     }
   }
 
-  function arena(canvas, game, time, idle = true) {
+  function arena(canvas, game, time, idle = true, resultAge = 0) {
     const rect = canvas.getBoundingClientRect();
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(rect.width * ratio));
@@ -146,32 +157,47 @@
     for (let x = 12; x < w; x += 22) {
       for (let y = 12; y < h; y += 22) oval(c, x, y, 1.2, 1.2, '#6e43a23a');
     }
-    const scale = Math.min(w / 622, h / 618);
+    const arenaSize = game.arena.size || 1;
+    const scale = Math.min(w / 622, h / 618) / arenaSize;
     c.translate(w / 2, h / 2 - 3);
     c.scale(scale, scale);
     const points = game.arena.points;
-    ring(c, points, 1.035, '#50316954', null, 0, 11);
-    ring(c, points, 1.035, '#f4aeca', ink, 4);
-    ring(c, points, 1, '#fbdfaa', '#fff1cf', 5);
+    ring(c, points, 1.035 * arenaSize, '#50316954', null, 0, 11);
+    ring(c, points, 1.035 * arenaSize, '#f4aeca', ink, 4);
+    ring(c, points, arenaSize, '#fbdfaa', '#fff1cf', 5);
     c.save();
     c.setLineDash([9, 9]);
-    ring(c, points, .94, '#f8deac', '#a36a583e');
+    ring(c, points, .94 * arenaSize, '#f8deac', '#a36a583e');
     c.restore();
-    oval(c, 0, 0, 174, 174, '#f7d79b', '#ad6c4a39', 2);
+    oval(c, 0, 0, 174 * arenaSize, 174 * arenaSize, '#f7d79b', '#ad6c4a39', 2);
     oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
     oval(c, 0, 0, 34, 23, '#eead7a8f');
     for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#b77d5780');
     points.filter((_, i) => i % Math.max(1, Math.floor(points.length / 12)) === 0)
-      .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84, y * .84,
+      .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize, y * .84 * arenaSize,
         i % 3 === 0 ? 25 : 20, '#ae735a77'));
-    for (const p of [game.player, game.bot]) {
+    for (const p of game.fighters) {
+      const outAge = p.out ? game.time - p.outAt + resultAge : 0;
+      if (p.out && outAge > .5) continue;
       p.trail.forEach((point, i) => {
         c.globalAlpha = (i + 1) / p.trail.length * .3;
         oval(c, point.x, point.y, 22, 22, '#965cdf');
       });
-      c.globalAlpha = 1;
+      c.globalAlpha = p.out ? Math.max(0, 1 - outAge * 2) : 1;
       if (idle) drawPig(c, { ...p, x: p.x * 1.24, y: -120, wobble: .28 }, time);
-      else drawPig(c, p, time);
+      else {
+        if (p.color) oval(c, p.x, p.y + 9, 43, 28, '#fff7e370', p.color, p.id === game.self ? 7 : 4);
+        const pose = p.out ? { ...p, x: p.x + p.vx * outAge * .86,
+          y: p.y + p.vy * outAge * .86 - Math.sin(outAge * Math.PI * 2) * 22,
+          a: p.a + outAge * 7 } : p;
+        drawPig(c, pose, time);
+        if (p.color && !p.out) {
+          const size = Math.max(15, 9 / scale);
+          label(c, p.id === game.self ? '你' : Array.from(p.name).slice(0, 12).join(''),
+            p.x, p.y + 41, size, p.color, '#fff4e0');
+        }
+      }
+      c.globalAlpha = 1;
     }
     for (const e of game.effects) {
       const progress = 1 - e.life / e.max;

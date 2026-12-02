@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="猪猪 ONG！的玩法、耐力赛、各模式和好友联机说明。">
+  <title>猪猪 ONG！玩家说明书</title>
+  <style>
+    :root { color: #281c38; background: #faf4eb; font: 17px/1.65 system-ui, "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 50px; }
+    main { max-width: 760px; margin: auto; }
+    header { padding: clamp(18px, 5vw, 36px); background: #ede0ff; border: 2px solid; border-radius: 22px; box-shadow: 0 5px; }
+    h1, h2 { line-height: 1.2; }
+    h1 { margin: 9px 0; font-size: clamp(30px, 7vw, 52px); letter-spacing: -.04em; }
+    h2 { margin: 0 0 10px; font-size: 23px; }
+    p { margin: 0 0 10px; }
+    p:last-child { margin-bottom: 0; }
+    section { margin-top: 18px; background: #fffaf5; border: 1px solid #d9bedf; border-radius: 16px; padding: 18px; }
+    .play { display: inline-block; margin-top: 6px; background: #b99af9; border: 1.5px solid; border-radius: 10px; padding: 6px 15px; font-weight: 800; color: inherit; text-decoration: none; }
+    .brand { font-weight: 900; color: #7241ac; }
+    ul, ol { margin: 8px 0 0; padding-left: 1.5em; }
+    li + li { margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #e8d8ea; vertical-align: top; }
+    th:first-child, td:first-child { white-space: nowrap; }
+    footer { padding: 13px 4px; color: #665674; }
+    @media print {
+      :root, section { background: #fff; color: #222; }
+      body { padding: 0; }
+      header { box-shadow: none; background: #fff; }
+      section { break-inside: avoid; }
+      .play { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">🐽 猪猪 ONG！</div>
+      <h1>玩家说明书</h1>
+      <p>用屁股把对手顶出圈。体力不够时先站稳，瞄好屁股的方向，再找机会回击。</p>
+      <a class="play" href="index.html">打开游戏</a>
+    </header>
+    <section>
+      <h2>马上开打</h2>
+      <ul>
+        <li><strong>走位</strong> 在擂台内拖动，或按 WASD / 方向键。屁股会朝移动方向转，让身体中心留在擂台内。</li>
+        <li><strong>螺旋冲</strong> 按住 Space 或「螺旋冲」可转屁股。用方向键配合走位，触屏也可在擂台内快速划圈触发短冲。</li>
+        <li><strong>臭屁</strong> 按 F 或点「臭屁」。每局一次，屁股方向近距离命中会让对手眩晕 1 秒。放空也会用掉这次机会。</li>
+        <li><strong>回体力</strong> 停在原地约 0.7 秒后开始恢复。耗尽时仍能原地转屁股，约 2.4 秒后重新能走动。挨撞时仍会被推开。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>1v1 Ong 大赛</h2>
+      <p>大赛显示已用时间，局内没有倒计时。体力归零时继续打，可以原地转屁股并等体力恢复。</p>
+      <p>对手出圈即赢，自己出圈即输，同时出圈为平局。自己的重量耗光也会结束。结算后可点「再挑战一局」，新一局会重新准备体力，重量磨损会保留。</p>
+      <p>每次有效 Ong 都会随机扣重量。前 30 局每次扣 <strong>0.05–0.10</strong>，从第 31 局起每次扣 <strong>0.05–0.25</strong>。每三连胜奖励 5 袋饲料。对局中可暂停、继续或直接退出。</p>
+    </section>
+    <section>
+      <h2>擂台模式</h2>
+      <table>
+        <thead><tr><th scope="col">模式</th><th scope="col">玩法</th></tr></thead>
+        <tbody>
+          <tr><td>1v1</td><td>两位选手单挑。</td></tr>
+          <tr><td>个人混战</td><td>随机 4–10 只猪，最后留下的猪获胜。</td></tr>
+          <tr><td>2v2 / 4v4</td><td>粉队和蓝队对抗。</td></tr>
+          <tr><td>2v2v2 / 3v3v3</td><td>粉队、蓝队和绿队对抗，最后存活的队伍获胜。</td></tr>
+        </tbody>
+      </table>
+      <p>圆台、方台、六角台和波浪台会随机出现。队友之间会碰撞，但不会彼此触发 Ong 击退或臭屁眩晕。好友联机的获胜队员各得 2 袋联机饲料，已经出圈的队友也能领。</p>
+    </section>
+    <section>
+      <h2>和好友一起玩</h2>
+      <ol>
+        <li>两人打开同一个在线试玩链接，点右上角「好友联机」，用用户名和密码注册。</li>
+        <li>输入对方用户名发出申请，再由对方点「接受」。</li>
+        <li>一人创建房间并邀请好友。组队模式可以给好友选队，空位由陪练猪补齐。</li>
+        <li>对方加入后，房主点「房主开赛」。两边会进入同一个对局。</li>
+      </ol>
+    </section>
+    <section>
+      <h2>捏猪、养成和音效</h2>
+      <ul>
+        <li>在「我的猪猪」打开「捏猪猪」，直接拖动紫色轮廓拉出凸起或推成凹窝。也可以用滑杆调长宽、尾巴和颜色。保存后下局上场。</li>
+        <li>在「喂食 / 升级」领取每日饲料，恢复大赛重量，或提高体力与重量上限。联机饲料在好友大厅查看。</li>
+        <li>「音效」控制战斗音效和粤语助威。场边会轮流喊「出力呀！」等粤语台词，赢了还会送上粤语喝彩。台词同时显示在擂台上方。</li>
+        <li>右上角「排行榜」查看本机出圈战绩。好友大厅显示个人联机出圈数。</li>
+      </ul>
+    </section>
+    <footer>适用于 v0.4 · 可以用浏览器的打印功能将本页另存为 PDF。</footer>
+  </main>
+</body>
+</html>

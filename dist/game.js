@@ -29,6 +29,9 @@
   let toastTimer, previousArena = null;
   let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
+  let previousSnapshot = null, snapshotAt = 0;
+  let cupActive = false, resultAt = 0, cheerUntil = 0, nextCheer = 0;
+  const heardEffects = new Map();
   const stage = $('arena');
   const sculpt = $('sculpt');
 
@@ -43,7 +46,7 @@
     $('profile-button').textContent = profile.id === guest ? '领取猪猪' : profile.name;
     $('player-name').textContent = profile.name;
     $('energy-stat').textContent = profile.energy + '%';
-    $('mass-stat').textContent = (OngEngine.stats(profile).mass * (.7 + profile.balance / 333.33)).toFixed(1);
+    $('mass-stat').textContent = OngEngine.weight(profile).toFixed(2);
     $('energy-level').textContent = '上限 Lv. ' + profile.stamina;
     $('mass-level').textContent = '基础 Lv. ' + profile.mass;
     $('feed-stat').textContent = profile.feed;
@@ -74,6 +77,73 @@
     wantFart = wantBoost = false;
   }
 
+  function clearCheer() {
+    OngAudio.stopCheer();
+    $('cheer-caption').hidden = true;
+  }
+
+  function showCheer(kind, now = performance.now()) {
+    $('cheer-caption').textContent = OngAudio.cheer(kind);
+    $('cheer-caption').hidden = false;
+    cheerUntil = now + 3500;
+  }
+
+  function setAvailability(playing) {
+    for (const id of ['profile-button', 'practice-mode', 'customize', 'feed', 'online-button']) $(id).disabled = playing;
+    $('spin').disabled = $('fart').disabled = !playing;
+  }
+
+  function renderCupControls() {
+    $('cup-controls').hidden = !cupActive;
+    $('cup-pause').textContent = phase === 'paused' ? '继续' : '暂停';
+  }
+
+  function startCup() {
+    if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+    cupActive = true;
+    begin('cup', profile.cupRounds || 0);
+  }
+
+  function toggleCupPause() {
+    if (!cupActive) return;
+    resetInput();
+    if (phase === 'paused') {
+      phase = 'active';
+      $('overlay').hidden = true;
+      setAvailability(true);
+      stage.focus({ preventScroll: true });
+    } else {
+      phase = 'paused';
+      clearCheer();
+      save();
+      $('spin').disabled = $('fart').disabled = true;
+      overlay('PAUSED', 'Ong 大赛已暂停', '第 ' + (round + 1) + ' 局 · 当前体力和重量已保留。',
+        '继续大赛', toggleCupPause, false);
+      $('start').focus({ preventScroll: true });
+    }
+    renderCupControls();
+  }
+
+  function exitCup() {
+    if (!cupActive) return;
+    profile.cupStreak = 0;
+    save();
+    showIdle();
+    say('已退出 Ong 大赛。');
+  }
+
+  function attachMatch(match, self) {
+    match.self = self;
+    match.player = match.fighters.find(pig => pig.id === self);
+    match.bot = match.fighters.find(pig => pig.team !== match.player.team && !pig.out) ||
+      match.fighters.find(pig => pig.team !== match.player.team);
+    return match;
+  }
+
+  function beginPractice() {
+    begin($('practice-mode').value === 'duel' ? 'practice' : 'field');
+  }
+
   function begin(nextMode, nextRound = 0) {
     mode = nextMode;
     round = nextRound;
@@ -81,18 +151,26 @@
     accumulator = 0;
     lastHud = '';
     nextPulse = .65;
+    nextCheer = 3.2;
+    clearCheer();
     resetInput();
     previousArena = OngEngine.nextArena(previousArena);
-    game = OngEngine.create(profile, mode === 'cup' ? round : 0, previousArena);
+    game = mode === 'field'
+      ? attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
+        $('practice-mode').value, previousArena), 'player')
+      : OngEngine.create(profile, mode === 'cup' ? Math.min(round, 5) : 0, { ...previousArena, size: 1.15 });
+    if (mode === 'cup') game.duration = null;
+    $('timer').setAttribute('aria-label', mode === 'cup' ? '已用时间' : '剩余时间');
+    $('player-name').textContent = profile.name;
     $('arena-name').textContent = game.arena.name;
     OngAudio.unlock();
     OngAudio.play('start');
-    $('round-state').textContent = mode === 'cup' ? 'Ong 大赛 · ' + (round + 1) + '/3' : '人机 · 练习赛';
-    $('bot-name').textContent = names[round];
+    $('round-state').textContent = mode === 'cup' ? 'Ong 大赛 · 第 ' + (round + 1) + ' 局' :
+      mode === 'field' ? '人机 · ' + OngEngine.MODES[game.modeKey].label : '人机 · 练习赛';
+    $('bot-name').textContent = mode === 'field' ? '对方在场' : names[round % names.length];
     $('overlay').hidden = true;
-    for (const id of ['profile-button', 'customize', 'feed']) $(id).disabled = true;
-    $('spin').disabled = false;
-    $('fart').disabled = false;
+    setAvailability(true);
+    renderCupControls();
     stage.focus({ preventScroll: true });
   }
 
@@ -102,37 +180,56 @@
     $('status-text').textContent = desc;
     $('start').textContent = label;
     $('start').onclick = action;
+    $('cup').textContent = 'Ong 大赛';
+    $('cup').onclick = startCup;
     $('cup').hidden = !secondary;
     $('overlay').hidden = false;
   }
 
   function finish() {
     phase = 'result';
+    resultAt = performance.now();
     resetInput();
+    clearCheer();
     OngAudio.play(game.result.winner);
     const won = game.result.winner === 'player';
     const draw = game.result.winner === 'draw';
-    const next = won && mode === 'cup' && round < 2;
-    const champion = won && mode === 'cup' && round === 2;
-    profile.energy = Math.max(35, profile.energy - 10);
-    profile.balance = Math.max(40, profile.balance - 8);
-    if (won) profile.rings++;
+    const cup = mode === 'cup';
+    const weightOut = cup && game.result.reason === 'weight';
+    if (cup) {
+      profile.cupRounds = round + 1;
+      profile.cupStreak = won ? (profile.cupStreak || 0) + 1 : 0;
+      cupActive = false;
+    }
+    const champion = cup && won && profile.cupStreak % 3 === 0;
+    if (mode === 'field') {
+      profile.rings += game.player.ko;
+      if (won) profile.feed += 2;
+    } else if (won) profile.rings++;
     if (champion) {
       profile.crowns++;
       profile.feed += 5;
     }
     save();
     renderProfile();
-    const title = champion ? '屁股冠军！' : won ? '把对手 ONG 出去啦！' : draw ? '这局打成了平手！' : '被 ONG 飞啦！';
-    const desc = champion ? '冠军奖励 +5 袋饲料。' : next ? '出圈数 +1，准备挑战下一只猪。'
+    const teams = mode === 'field' && OngEngine.MODES[game.modeKey].teams;
+    const title = weightOut ? '重量耗尽，大赛结束' : champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
+      : draw ? '这局打成了平手！' : teams ? '对方队伍获胜' : '被 ONG 飞啦！';
+    const desc = weightOut ? '在「我的猪猪」里喂食，即可补充重量。' : champion ? '出圈数 +1，连胜奖励 +5 袋饲料。'
       : draw ? (game.result.reason === 'time' ? '时间到，双方都在圈内。' : '两只猪同时出圈。')
+      : mode === 'field' ? '你 Ong 出 ' + game.player.ko + ' 只猪。' + (won ? '奖励 +2 袋饲料。' : '')
       : won ? '你的出圈数 +1。' : '再试一次，绕到对手侧面用屁股顶。';
     overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
-      next ? '下一轮' : '再开一局',
-      next ? () => begin('cup', round + 1) : () => begin('practice'), !next);
+      cup && !weightOut ? '再挑战一局' : weightOut ? '我的猪猪' : '再开一局',
+      cup ? (weightOut ? () => $('my-pig').click() : startCup) : beginPractice);
+    if (cup) {
+      $('cup').textContent = '回到练习';
+      $('cup').onclick = showIdle;
+    }
     $('start').focus({ preventScroll: true });
-    for (const id of ['profile-button', 'customize', 'feed']) $(id).disabled = next;
-    $('spin').disabled = $('fart').disabled = true;
+    setAvailability(false);
+    renderCupControls();
+    if (won) showCheer('victory');
   }
 
   const readInput = () => {
@@ -145,46 +242,129 @@
     return input;
   };
 
+  function onlineUpdate(snapshot, account, reward = 0) {
+    const joining = mode !== 'online' || phase !== 'active';
+    previousSnapshot = joining ? null : game;
+    snapshotAt = performance.now();
+    game = attachMatch(snapshot, account.id);
+    if (joining) {
+      mode = 'online';
+      phase = 'active';
+      lastHud = '';
+      nextPulse = game.time + .5;
+      nextCheer = game.time + 3.2;
+      clearCheer();
+      $('timer').setAttribute('aria-label', '剩余时间');
+      heardEffects.clear();
+      resetInput();
+      $('arena-name').textContent = game.arena.name;
+      $('round-state').textContent = '好友 · ' + OngEngine.MODES[game.modeKey].label;
+      $('player-name').textContent = account.name;
+      $('bot-name').textContent = '对方在场';
+      $('overlay').hidden = true;
+      OngAudio.play('start');
+      setAvailability(true);
+      stage.focus({ preventScroll: true });
+    }
+    for (const effect of game.effects) {
+      const stamp = Math.round((game.time - effect.max + effect.life) * 60);
+      const key = [effect.kind, stamp, effect.x, effect.y].join(':');
+      if (!heardEffects.has(key)) {
+        heardEffects.set(key, game.time);
+        OngAudio.play(effect.kind);
+      }
+    }
+    for (const [key, time] of heardEffects) if (game.time - time > 1) heardEffects.delete(key);
+    if (!game.result) return;
+    phase = 'result';
+    resultAt = performance.now();
+    resetInput();
+    clearCheer();
+    const won = game.result.team === game.player.team;
+    const draw = game.result.team === null;
+    OngAudio.play(draw ? 'draw' : won ? 'player' : 'bot');
+    setAvailability(false);
+    overlay('ROUND OVER', draw ? '这局打成了平手！' : won ? '你的队伍获胜！' : '对方获胜',
+      '你 Ong 出 ' + game.player.ko + ' 只猪。' + (reward ? '奖励 +' + reward + ' 袋饲料。' : ''),
+      '回好友大厅', () => $('online-button').click(), false);
+    if (won) showCheer('victory');
+  }
+
+  function displayMatch(now) {
+    if (mode !== 'online' || !previousSnapshot || game.result) return game;
+    const weight = clamp((now - snapshotAt) / 115, 0, 1);
+    return { ...game, fighters: game.fighters.map(p => {
+      const old = previousSnapshot.fighters.find(q => q.id === p.id);
+      if (!old) return p;
+      return { ...p, x: old.x + (p.x - old.x) * weight, y: old.y + (p.y - old.y) * weight,
+        a: old.a + OngEngine.angle(p.a - old.a) * weight };
+    }) };
+  }
+
   function tick(now) {
     const delta = last ? Math.min(.06, (now - last) / 1000) : 0;
     last = now;
     if (phase === 'active') {
-      accumulator += delta;
-      while (accumulator >= 1 / 120 && phase === 'active') {
+      accumulator += mode === 'online' ? 0 : delta;
+      while (accumulator >= 1 / 120 && phase === 'active' && mode !== 'online') {
         OngEngine.update(game, readInput(), 1 / 120);
         accumulator -= 1 / 120;
         for (const effect of game.effects) {
-          if (effect.life >= effect.max - 1 / 120 - 1e-7) OngAudio.play(effect.kind);
+          if (effect.life < effect.max - 1 / 120 - 1e-7) continue;
+          OngAudio.play(effect.kind);
+          if (mode === 'cup' && effect.attacker === game.player.id) {
+            profile.wearCents = (profile.wearCents || 0) + OngEngine.cupWear(round);
+            game.player.mass = Math.max(1, OngEngine.weight(profile));
+            save();
+          }
+        }
+        if (mode === 'cup' && !game.result && OngEngine.weight(profile) < .005) {
+          game.result = { winner: 'bot', team: 1, reason: 'weight' };
         }
         if (game.result) finish();
       }
       if (phase === 'active' && game.time >= nextPulse) {
-        const hurry = game.time >= 30;
+        const hurry = game.duration !== null && game.duration - game.time <= 10;
         OngAudio.play(hurry ? 'hurry' : 'pulse');
         nextPulse = game.time + (hurry ? .32 : .63);
       }
+      if (phase === 'active' && game.time >= nextCheer) {
+        showCheer('fight', now);
+        nextCheer = game.time + 9;
+      }
       const p = game.player, q = game.bot;
-      const t = Math.max(0, Math.ceil(40 - game.time));
+      const t = game.duration === null ? Math.floor(game.time) : Math.max(0, Math.ceil(game.duration - game.time));
       const pBar = Math.round(100 * p.stamina / (p.maxStamina || 1));
       const qBar = Math.round(100 * q.stamina / q.maxStamina);
-      const label = p.stun ? '眩晕中' : p.fart ? 'F / 每局 1 次' : '本局已用';
-      const hud = [t, pBar, qBar, label].join('|');
+      const label = p.stun ? '眩晕中' : !p.fart ? '本局已用' : p.exhausted ? '恢复后可用' : 'F / 每局 1 次';
+      const opponents = game.fighters.filter(other => other.team !== p.team && !other.out).length;
+      const status = p.out ? '已出圈，正在观战。' : p.exhausted ? '体力耗尽 · 可原地转屁股，恢复中' :
+        p.idle >= .7 && p.stamina < p.maxStamina ? '原地休息 · 正在恢复体力' :
+          game.fighters.length > 2 ? '在场 ' + game.fighters.filter(pig => !pig.out).length + ' / ' + game.fighters.length :
+            '原地休息可回体力，耗尽时仍能转屁股。';
+      const info = mode === 'cup' ? '大赛重量 ' + OngEngine.weight(profile).toFixed(2) + ' · ' + status : status;
+      const hud = [t, pBar, qBar, label, info, opponents].join('|');
       if (hud !== lastHud) {
         lastHud = hud;
-        $('timer').textContent = '00:' + String(t).padStart(2, '0');
+        $('timer').textContent = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
         $('player-bar').style.width = pBar + '%';
         $('bot-bar').style.width = qBar + '%';
         $('fart-label').textContent = label;
-        $('fart').disabled = phase !== 'active' || !p.fart || !!p.stun;
+        $('fart').disabled = phase !== 'active' || p.out || !p.fart || !!p.stun || p.exhausted;
+        $('spin').disabled = phase !== 'active' || p.out;
+        $('match-info').textContent = info;
+        if (mode === 'field' || mode === 'online') $('bot-name').textContent = '对方在场 ' + opponents;
       }
     }
-    OngView.arena(stage, game, now / 1000, phase === 'idle');
+    if (!$('cheer-caption').hidden && now >= cheerUntil) $('cheer-caption').hidden = true;
+    OngView.arena(stage, displayMatch(now), phase === 'paused' ? game.time : now / 1000, phase === 'idle',
+      phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0);
     requestAnimationFrame(tick);
   }
 
   const moves = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyF']);
   window.addEventListener('keydown', (e) => {
-    if (phase !== 'active' || !moves.has(e.code)) return;
+    if (phase !== 'active' || game.player.out || !moves.has(e.code)) return;
     if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
     e.preventDefault();
     pressed.add(e.code);
@@ -198,7 +378,7 @@
 
   stage.tabIndex = 0;
   stage.addEventListener('pointerdown', (e) => {
-    if (phase !== 'active' || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (phase !== 'active' || game.player.out || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
     stage.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, turn: 0, a: null };
   });
@@ -240,8 +420,10 @@
     if (phase === 'active' && e.detail === 0) wantBoost = true;
   });
   $('fart').onclick = () => { wantFart = true; stage.focus({ preventScroll: true }); };
-  $('start').onclick = () => begin('practice');
-  $('cup').onclick = () => begin('cup');
+  $('start').onclick = beginPractice;
+  $('cup').onclick = startCup;
+  $('cup-pause').onclick = toggleCupPause;
+  $('cup-exit').onclick = exitCup;
   $('spin').disabled = $('fart').disabled = true;
 
   function renderSound() {
@@ -257,6 +439,15 @@
   document.querySelectorAll('[data-close]').forEach(button => {
     button.onclick = () => button.closest('dialog').close();
   });
+  $('my-pig').onclick = () => {
+    if (cupActive && phase !== 'paused') toggleCupPause();
+    renderProfile();
+    $('pig-dialog').showModal();
+  };
+  $('ranking').onclick = () => {
+    if (cupActive && phase !== 'paused') toggleCupPause();
+    $('rank-dialog').showModal();
+  };
   $('profile-button').onclick = () => {
     $('nickname').value = profile.id === guest ? '' : profile.name;
     $('profile-dialog').showModal();
@@ -280,15 +471,23 @@
     say('已进入 ' + profile.name + ' 的本机存档。');
   };
   function showIdle() {
+    clearCheer();
+    cupActive = false;
     phase = 'idle';
+    mode = 'practice';
     game = OngEngine.create(profile);
+    renderProfile();
     $('arena-name').textContent = game.arena.name;
     $('round-state').textContent = '人机 · 练习赛';
     $('bot-name').textContent = names[0];
     $('timer').textContent = '00:40';
+    $('timer').setAttribute('aria-label', '剩余时间');
     $('player-bar').style.width = $('bot-bar').style.width = '100%';
     $('fart-label').textContent = 'F / 每局 1 次';
-    overlay('READY TO ONG?', '屁股准备好了吗？', '屁股朝前，把对手顶出圈！', '开打！', () => begin('practice'));
+    $('match-info').textContent = '原地休息可回体力，耗尽时仍能转屁股。';
+    setAvailability(false);
+    renderCupControls();
+    overlay('READY TO ONG?', '屁股准备好了吗？', '屁股朝前，把对手顶出圈！', '开打！', beginPractice);
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
@@ -377,6 +576,7 @@
   $('shape-save').onclick = () => {
     profile.shape = copyShape(draft);
     save();
+    window.dispatchEvent(new CustomEvent('ong-shape-saved', { detail: profile.shape }));
     renderProfile();
     if (phase === 'idle') game = OngEngine.create(profile);
     $('shape-dialog').close();
@@ -386,10 +586,10 @@
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',
     month: '2-digit', day: '2-digit' }).format(new Date());
   function renderFeed() {
-    $('feed-note').textContent = '库存 ' + profile.feed + ' 袋。喂食恢复 30 点体力与重量状态。升级提高相应上限。';
+    $('feed-note').textContent = '库存 ' + profile.feed + ' 袋。喂食恢复体力状态、重量状态与大赛磨损。升级提高相应上限。';
     $('daily').disabled = profile.daily === today();
     $('daily').textContent = $('daily').disabled ? '今日饲料已领' : '领取每日饲料 · 2 袋';
-    $('restore').disabled = profile.feed < 1 || (profile.energy === 100 && profile.balance === 100);
+    $('restore').disabled = profile.feed < 1 || (profile.energy === 100 && profile.balance === 100 && !profile.wearCents);
     $('upgrade-stamina').disabled = profile.feed < 3 || profile.stamina >= 8;
     $('upgrade-mass').disabled = profile.feed < 3 || profile.mass >= 8;
   }
@@ -411,10 +611,19 @@
     profile.feed--;
     profile.energy = Math.min(100, profile.energy + 30);
     profile.balance = Math.min(100, profile.balance + 30);
+    profile.wearCents = Math.max(0, (profile.wearCents || 0) - OngEngine.stats(profile).mass * 30);
   });
   for (const [id, stat] of [['upgrade-stamina', 'stamina'], ['upgrade-mass', 'mass']]) {
     $(id).onclick = () => changeFeed(() => { profile.feed -= 3; profile[stat]++; });
   }
   renderProfile();
+  globalThis.OngGame = {
+    onlineUpdate,
+    readInput,
+    onlineConnecting: () => setAvailability(true),
+    localShape: () => copyShape(profile.shape),
+    endOnline: showIdle,
+    notify: say
+  };
   requestAnimationFrame(tick);
 })();

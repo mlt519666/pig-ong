@@ -5,6 +5,16 @@
   const SCULPT_POINTS = 32;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
+  const MODES = Object.freeze({
+    duel: { label: '1v1', slots: 2, teams: 2 },
+    solo: { label: '个人混战', slots: 10, teams: 0 },
+    '2v2': { label: '2v2', slots: 4, teams: 2 },
+    '4v4': { label: '4v4', slots: 8, teams: 2 },
+    '2v2v2': { label: '2v2v2', slots: 6, teams: 3 },
+    '3v3v3': { label: '3v3v3', slots: 9, teams: 3 }
+  });
+  const COLORS = ['#e06797', '#3e9bd0', '#54a77a', '#dc9231', '#8e70d3', '#b3a53a',
+    '#d47547', '#5597a1', '#ba71c7', '#6f8348'];
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -12,6 +22,9 @@
     stamina: 18 + profile.stamina * 2,
     mass: 10 + profile.mass
   });
+  const weight = (profile) => Math.max(0, stats(profile).mass * (.7 + profile.balance / 333.33) -
+    (profile.wearCents || 0) / 100);
+  const cupWear = (round, random = Math.random) => 5 + Math.floor(random() * (round < 30 ? 6 : 21));
 
   const polar = (radius, a) => ({ x: radius * Math.cos(a), y: radius * Math.sin(a) });
   const regular = (count, radius, offset = 0) =>
@@ -27,15 +40,15 @@
   ];
 
   function nextArena(previous, random = Math.random) {
-    const options = arenas.filter(arena => arena !== previous);
+    const options = arenas.filter(arena => arena.name !== previous?.name);
     return options[Math.floor(random() * options.length)];
   }
 
   function outside(arena, x, y, scale = 1) {
     let inside = false;
     const points = arena.points;
-    x /= scale;
-    y /= scale;
+    x /= scale * (arena.size || 1);
+    y /= scale * (arena.size || 1);
     for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
       const a = points[i], b = points[j];
       if (Math.abs((x - a.x) * (b.y - a.y) - (y - a.y) * (b.x - a.x)) < 1e-6 &&
@@ -68,21 +81,58 @@
 
   function pig(x, a, shape, stamina, mass) {
     return { x, y: 0, vx: 0, vy: 0, a, shape, rearRadius: rearRadius(shape), stamina, maxStamina: stamina,
-      mass, stun: 0, fart: true, hit: 0, wobble: 0, boost: 0, boostWait: 0, trail: [] };
+      mass, stun: 0, fart: true, hit: 0, wobble: 0, boost: 0, boostWait: 0, trail: [],
+      idle: 0, exhausted: false, turn: 0, gait: 0, impact: 0, out: false, ko: 0 };
   }
 
   function create(profile, bracket = 0, arena = arenas[0]) {
-    const { stamina, mass } = stats(profile);
+    const { stamina } = stats(profile);
     const game = {
-      time: 0, result: null, effects: [], arena,
+      time: 0, duration: 40, result: null, effects: [], arena,
       player: pig(-87, Math.PI, { ...profile.shape },
-        stamina * profile.energy / 100, mass * (.7 + profile.balance / 333.33)),
+        stamina * profile.energy / 100, Math.max(1, weight(profile))),
       bot: pig(87, 0, { length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' },
         21 + bracket, 10 + bracket * .65),
       bracket
     };
     game.bot.y = bracket * -37;
+    Object.assign(game.player, { id: 'player', team: 0 });
+    Object.assign(game.bot, { id: 'bot', team: 1, bot: true });
+    game.fighters = [game.player, game.bot];
     return game;
+  }
+
+  function createMatch(roster, modeKey, arena, random = Math.random) {
+    const mode = MODES[modeKey];
+    if (!mode || !roster.length || roster.length > mode.slots) throw new Error('Invalid roster');
+    const count = modeKey === 'solo' ? Math.max(roster.length, 4 + Math.floor(random() * 7)) : mode.slots;
+    const teams = mode.teams || count;
+    const seats = Array(count).fill(null);
+    roster.forEach((member, i) => {
+      const team = mode.teams ? member.team ?? i % teams : i;
+      const free = seats.findIndex((seat, index) => !seat && index % teams === team);
+      if (free < 0) throw new Error('Team is full');
+      seats[free] = member;
+    });
+    const spawnRadius = count === 2 ? 87 : count <= 6 ? 154 : 197;
+    const fighters = Array.from({ length: count }, (_, index) => {
+      const member = seats[index];
+      const team = index % teams;
+      const seat = team * (count / teams) + Math.floor(index / teams);
+      const heading = Math.PI + seat * TAU / count;
+      const spawn = polar(spawnRadius, heading);
+      const profile = member?.profile;
+      const value = profile ? stats(profile) : { stamina: 21, mass: 11 };
+      const fighter = pig(spawn.x, heading, profile?.shape || DEFAULT_SHAPE,
+        value.stamina * (profile?.energy ?? 100) / 100, profile ? Math.max(1, weight(profile)) : value.mass);
+      return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
+        name: member?.name ?? '陪练猪 ' + (index + 1), bot: !member,
+        team, color: COLORS[team] });
+    });
+    return {
+      fighters, time: 0, duration: count === 2 ? 40 : 65, result: null, effects: [], modeKey,
+      arena: { ...arena, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
+    };
   }
 
   function parts(p) {
@@ -99,70 +149,93 @@
   function steer(p, input, dt) {
     p.hit = Math.max(0, p.hit - dt);
     p.wobble *= Math.exp(-7 * dt);
+    p.impact = (p.impact || 0) * Math.exp(-6 * dt);
     p.boost = Math.max(0, p.boost - dt);
     p.boostWait = Math.max(0, p.boostWait - dt);
     const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
-    if (!p.stun && p.stamina > 0) {
-      if (magnitude > .04) {
-        const face = Math.atan2(y, x) + Math.PI;
-        if (!input.spin) p.a += clamp(angle(face - p.a), -23 * dt, 23 * dt);
+    p.turn = 0;
+    const moving = !p.stun && !p.exhausted && p.stamina > 0 && magnitude > .04;
+    if (!p.stun) {
+      if (input.spin) p.turn = 10;
+      else if (magnitude > .04) p.turn = clamp(angle(Math.atan2(y, x) + Math.PI - p.a) / dt, -23, 23);
+      p.a += p.turn * dt;
+      if (moving) {
         const speed = Math.min(1, magnitude) * (p.boost ? 1.45 : 1);
         p.vx += x / magnitude * 940 * speed * dt;
         p.vy += y / magnitude * 940 * speed * dt;
         p.stamina = Math.max(0, p.stamina - dt);
         p.wobble = Math.max(p.wobble, .24);
       }
-      if (input.spin) {
-        p.a += 10 * dt;
-        p.stamina = Math.max(0, p.stamina - dt * .45);
-        p.wobble = .75;
-      }
+      if (input.spin) p.wobble = .75;
     }
+    if (p.stamina <= 1e-9 && !p.exhausted) {
+      p.exhausted = true;
+      p.boost = 0;
+      // Exhaustion stops active movement. Later external hits can still displace the pig.
+      p.vx = p.vy = 0;
+    }
+    if (!moving && !p.stun && Math.hypot(p.vx, p.vy) < 22 && (magnitude <= .04 || p.exhausted)) {
+      p.idle += dt;
+      if (p.idle >= .7) {
+        p.stamina = Math.min(p.maxStamina, p.stamina + dt * 1.3);
+        if (p.stamina >= Math.min(2.2, p.maxStamina)) p.exhausted = false;
+      }
+    } else p.idle = 0;
     const friction = Math.exp(-5 * dt);
     p.vx *= friction;
     p.vy *= friction;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    if (p.boost || (input.spin && !p.stun && p.stamina > 0)) {
+    p.gait = (p.gait || 0) + Math.hypot(p.vx, p.vy) * dt / 15;
+    if (p.boost || (input.spin && !p.stun && !p.exhausted)) {
       p.trail.push({ x: p.x, y: p.y });
       if (p.trail.length > 13) p.trail.shift();
     } else if (p.trail.length) p.trail.shift();
   }
 
-  function fart(p, q, effects) {
+  function fart(p, opponents, effects) {
     if (!p.fart || p.stun) return;
     p.fart = false;
     const rear = parts(p)[2];
     const a = p.a + Math.PI;
     const effect = { kind: 'fart', x: rear.x, y: rear.y, a, life: .68, max: .68 };
     effects.push(effect);
-    const hits = parts(q).some((part) => {
-      const d = distance(rear, part);
-      return d <= 145 + part.r &&
-        Math.abs(angle(Math.atan2(part.y - rear.y, part.x - rear.x) - a)) <= .75;
-    });
-    if (hits) q.stun = STUN_SECONDS;
+    for (const q of opponents) {
+      const hits = parts(q).some((part) => {
+        const d = distance(rear, part);
+        return d <= 145 + part.r &&
+          Math.abs(angle(Math.atan2(part.y - rear.y, part.x - rear.x) - a)) <= .75;
+      });
+      if (hits) q.stun = STUN_SECONDS;
+    }
   }
 
-  function resolve(p, q, effects) {
+  function resolve(p, q, game) {
     const gap = 5;
+    const reach = Math.max(48, Math.abs(rearOffset(p.shape)) + p.rearRadius) +
+      Math.max(48, Math.abs(rearOffset(q.shape)) + q.rearRadius) + gap + 1;
+    if (Math.abs(p.x - q.x) > reach || Math.abs(p.y - q.y) > reach) return;
     const pParts = parts(p), qParts = parts(q);
     const impulse = (attacker, defender, nx, ny, closing, from) => {
-      if (attacker.hit || attacker.stun || attacker.stamina <= 0 || closing < 24) return;
-      const push = (125 + closing * .94) * 10 / defender.mass * (attacker.boost ? 1.34 : 1);
+      if (p.team === q.team || attacker.hit || attacker.stun || closing < 24) return;
+      const effort = attacker.exhausted ? .6 : 1;
+      const push = (125 + closing * .94) * 10 / defender.mass * (attacker.boost ? 1.34 : effort);
       defender.vx += nx * push;
       defender.vy += ny * push;
+      defender.lastHit = { id: attacker.id, time: game.time };
       attacker.hit = .24;
       attacker.wobble = defender.wobble = 1;
-      effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
+      attacker.impact = Math.max(attacker.impact, .55);
+      defender.impact = 1;
+      game.effects.push({ kind: 'hit', attacker: attacker.id, x: from.x + nx * from.r, y: from.y + ny * from.r,
         life: .49, max: .49 });
     };
     for (const a of pParts) for (const b of qParts) {
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d > a.r + b.r + gap + 1) continue;
       const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
-      const pClosing = p.vx * nx + p.vy * ny;
-      const qClosing = -q.vx * nx - q.vy * ny;
+      const pClosing = p.vx * nx + p.vy * ny + p.turn * ((a.x - p.x) * ny - (a.y - p.y) * nx);
+      const qClosing = -q.vx * nx - q.vy * ny - q.turn * ((b.x - q.x) * ny - (b.y - q.y) * nx);
       if (a.type === 'rear' && Math.cos(p.a) * nx + Math.sin(p.a) * ny < -.27) {
         impulse(p, q, nx, ny, pClosing + (p.boost ? 70 : 0), a);
       }
@@ -170,12 +243,17 @@
         impulse(q, p, -nx, -ny, qClosing + (q.boost ? 70 : 0), b);
       }
     }
+    const pStartX = p.x, pStartY = p.y, qStartX = q.x, qStartY = q.y;
     for (let iteration = 0; iteration < 7; iteration++) {
+      let separated = false;
       for (const [i, j] of pairs) {
-        const a = parts(p)[i], b = parts(q)[j];
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        const a = pParts[i], b = qParts[j];
+        const dx = b.x + q.x - qStartX - a.x - p.x + pStartX;
+        const dy = b.y + q.y - qStartY - a.y - p.y + pStartY;
+        const d = Math.hypot(dx, dy);
         const overlap = a.r + b.r + gap - d;
         if (overlap <= 0) continue;
+        separated = true;
         const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
         const pShare = q.mass / (p.mass + q.mass);
         p.x -= nx * overlap * pShare;
@@ -190,41 +268,71 @@
           q.vy += ny * closing * (1 - pShare);
         }
       }
+      if (!separated) break;
     }
   }
 
   const pairs = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => [i, j]));
 
-  function update(game, input, dt) {
+  function botInput(game, q, p, index) {
+    const d = distance(p, q);
+    const bracket = game.bracket || 0;
+    const rhythm = Math.sin(game.time * (2.5 + bracket * .23) + index * .63);
+    const tangent = Math.cos(game.time * 3.6 + index) * (rhythm < -.1 ? 82 : 18 + bracket * 22);
+    const botAngle = Math.atan2(p.y - q.y, p.x - q.x);
+    const botSpeed = rhythm > -.52 || outside(game.arena, q.x, q.y, .81) ? .70 + bracket * .08 : -.5;
+    const aim = botAngle + Math.atan2(tangent, Math.max(d, 30));
+    const rest = !q.exhausted && q.stamina < 2.5 && rhythm < .42;
+    return { x: rest ? 0 : Math.cos(aim) * botSpeed, y: rest ? 0 : Math.sin(aim) * botSpeed,
+      fart: game.time > 5 - bracket * 1.5 && d < 126 && rhythm > .7 };
+  }
+
+  function updateMatch(game, inputs, dt) {
     if (game.result) return;
     game.time += dt;
-    const p = game.player, q = game.bot;
-    const d = distance(p, q);
-    const rhythm = Math.sin(game.time * (2.5 + game.bracket * .23));
-    const tangent = Math.cos(game.time * 3.6) * (rhythm < -.1 ? 82 : 18 + game.bracket * 22);
-    const botAngle = Math.atan2(p.y - q.y, p.x - q.x);
-    const botSpeed = rhythm > -.52 || outside(game.arena, q.x, q.y, .81) ? .70 + game.bracket * .08 : -.5;
-    const aim = botAngle + Math.atan2(tangent, Math.max(d, 30));
-    if (input.boost && !p.stun && p.stamina > 0 && !p.boostWait) {
-      p.boost = .65;
-      p.boostWait = 1.2;
+    const active = game.fighters.filter(pig => !pig.out);
+    const controls = active.map((p, i) => {
+      const foes = active.filter(q => p.team !== q.team);
+      const target = p.bot && foes.reduce((near, q) => !near || distance(p, q) < distance(p, near) ? q : near, null);
+      return { p, foes, input: target ? botInput(game, p, target, i) : inputs[p.id] || {} };
+    });
+    for (const { p, foes, input } of controls) {
+      if (input.boost && !p.stun && p.stamina > 0 && !p.exhausted && !p.boostWait) {
+        p.boost = .65;
+        p.boostWait = 1.2;
+      }
+      if (input.fart && !p.exhausted && p.stamina > 0) fart(p, foes, game.effects);
     }
-    if (input.fart) fart(p, q, game.effects);
-    if (game.time > 5 - game.bracket * 1.5 && d < 126 && rhythm > .7) fart(q, p, game.effects);
-    steer(p, input, dt);
-    steer(q, { x: Math.cos(aim) * botSpeed, y: Math.sin(aim) * botSpeed }, dt);
-    resolve(p, q, game.effects);
-    for (const pig of [p, q]) pig.stun = pig.stun > dt + 1e-9 ? pig.stun - dt : 0;
+    for (const { p, input } of controls) steer(p, input, dt);
+    for (let i = 0; i < active.length; i++) {
+      for (let j = i + 1; j < active.length; j++) resolve(active[i], active[j], game);
+    }
+    for (const p of active) {
+      p.stun = p.stun > dt + 1e-9 ? p.stun - dt : 0;
+      if (!outside(game.arena, p.x, p.y)) continue;
+      p.out = true;
+      p.outAt = game.time;
+      if (p.lastHit && game.time - p.lastHit.time < 3) {
+        const attacker = game.fighters.find(q => q.id === p.lastHit.id);
+        if (attacker) attacker.ko++;
+      }
+    }
     for (const e of game.effects) e.life -= dt;
     game.effects = game.effects.filter(e => e.life > 0);
-    const pEdge = outside(game.arena, p.x, p.y), qEdge = outside(game.arena, q.x, q.y);
-    if (pEdge || qEdge) {
-      game.result = { winner: pEdge && qEdge ? 'draw' : qEdge ? 'player' : 'bot', reason: 'ring' };
-    } else if (game.time >= 40) {
-      game.result = { winner: 'draw', reason: 'time' };
+    const survivingTeams = new Set(active.filter(p => !p.out).map(p => p.team));
+    if (survivingTeams.size <= 1) {
+      const team = survivingTeams.values().next().value ?? null;
+      game.result = { team, winner: team === null ? 'draw' : team === 0 ? 'player' : 'bot', reason: 'ring' };
+    } else if (game.duration !== null && game.time >= game.duration) {
+      game.result = { team: null, winner: 'draw', reason: 'time' };
     }
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, clamp, angle,
-    distance, stats, parts, create, update, nextArena, outside, rearContour, rearOffset };
+  function update(game, input, dt) {
+    updateMatch(game, { player: input }, dt);
+  }
+
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS,
+    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
+    rearContour, rearOffset };
 })();
