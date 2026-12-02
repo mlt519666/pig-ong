@@ -19,6 +19,14 @@ function inputText(value) {
   return typeof value === 'string' ? value.trim().normalize('NFKC') : '';
 }
 
+function recoveryFields(body, password) {
+  const question = inputText(body.question), answer = inputText(body.answer);
+  if (question.length < 4 || question.length > 100 || answer.length < 12 || answer.length > 128 ||
+    !password || password.length > 128 || answer === inputText(password) || question.includes(answer))
+    fail(400, '请填写 4–100 字的提示，以及与密码不同且至少 12 字的私密答案。');
+  return { question, answer };
+}
+
 function profile(row) {
   return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings,
     stamina: 1, mass: 1, energy: 100, balance: 100 };
@@ -140,12 +148,22 @@ export function createApi(engine, options = {}) {
       let account = await one('SELECT * FROM accounts WHERE handle=?', handle);
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');
+        const { question, answer } = recoveryFields(body, password);
         const id = randomHex(12), salt = randomHex(16);
-        const hash = await passwordHash(password, salt, defaultIterations, pepper);
-        account = await one(`INSERT INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape)
-          VALUES (?,?,?,?,?,?,?) ON CONFLICT(handle) DO NOTHING RETURNING *`,
-        id, handle, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE));
-        if (!account) fail(409, '这个用户名已被使用。');
+        const answerSalt = randomHex(16);
+        const [hash, answerHash] = await Promise.all([
+          passwordHash(password, salt, defaultIterations, pepper),
+          passwordHash(answer, answerSalt, defaultIterations, pepper)
+        ]);
+        const [created] = await db.batch([
+          statement(`INSERT INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape)
+            VALUES (?,?,?,?,?,?,?) ON CONFLICT(handle) DO NOTHING`,
+          id, handle, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE)),
+          statement(`INSERT INTO account_recovery(account_id,question,salt,answer_hash,iterations)
+            SELECT id,?,?,?,? FROM accounts WHERE id=?`, question, answerSalt, answerHash, defaultIterations, id)
+        ]);
+        if (!created.meta.changes) fail(409, '这个用户名已被使用。');
+        account = await one('SELECT * FROM accounts WHERE id=?', id);
       } else {
         const hash = await passwordHash(password, account?.salt || '00000000000000000000000000000000',
           account?.iterations || defaultIterations, pepper);
@@ -325,11 +343,8 @@ export function createApi(engine, options = {}) {
       }
       if (!me) fail(401, '请先登录。');
       if (route.length === 2 && route[0] === 'recovery' && route[1] === 'setup' && method === 'POST') {
-        const question = inputText(body.question), answer = inputText(body.answer);
         const password = typeof body.password === 'string' ? body.password : '';
-        if (question.length < 4 || question.length > 100 || answer.length < 12 || answer.length > 128 ||
-          !password || password.length > 128 || answer === inputText(password) || question.includes(answer))
-          fail(400, '请填写 4–100 字的提示，以及与密码不同且至少 12 字的私密答案。');
+        const { question, answer } = recoveryFields(body, password);
         await limit('recovery-setup:' + me.id, 5, 15 * 60_000);
         if (!equalHash(await passwordHash(password, me.salt, me.iterations, pepper), me.password_hash))
           fail(401, '当前密码不正确。');

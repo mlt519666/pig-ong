@@ -22,7 +22,6 @@
   function showPassword(visible) {
     forms.auth.elements.password.type = visible ? 'text' : 'password';
     const label = visible ? '隐藏密码' : '显示密码';
-    $('peek-password').textContent = '◉ ' + label;
     $('peek-password').setAttribute('aria-label', label);
     $('peek-password').setAttribute('aria-pressed', String(visible));
   }
@@ -79,11 +78,18 @@
     resetForm.hidden = true;
     showPassword(false);
     const registering = mode === 'register';
+    const recovery = $('register-recovery');
+    recovery.hidden = recovery.disabled = !registering;
+    if (!registering) {
+      forms.auth.elements.answer.value = '';
+      forms.auth.elements.question.value = '';
+    }
+    $('forgot-password').hidden = registering;
     const password = forms.auth.elements.password;
     password.autocomplete = registering ? 'new-password' : 'current-password';
     password.minLength = registering ? 6 : 1;
     $('auth-submit').textContent = registering ? '注册并登录' : '登录';
-    $('auth-toggle').textContent = registering ? '已有账号，去登录' : '注册新账号';
+    $('auth-toggle').textContent = registering ? '返回登录' : '注册';
     $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。' : '用已注册的用户名和密码登录。';
     status(registering ? '注册一个联机账号' : '登录联机账号');
   }
@@ -424,6 +430,7 @@
     actionWith($('auth-submit'), async () => {
       const fields = Object.fromEntries(new FormData(forms.auth));
       $('auth-toggle').disabled = true;
+      $('forgot-password').disabled = true;
       status(mode === 'register' ? '正在注册…' : '正在登录…');
       try {
         await request(mode, fields);
@@ -437,12 +444,20 @@
           if (mode === 'register') showLogin();
           throw new Error('账号操作成功，但浏览器拦住了登录状态。请在独立试玩页重新登录。');
         }
+        if ($('save-password').checked && typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
+          try {
+            await navigator.credentials.store(new PasswordCredential({ id: me.name, password: fields.password }));
+          } catch { /* The browser controls password saving and can decline. */ }
+        }
+        forms.auth.elements.answer.value = '';
+        forms.auth.elements.question.value = '';
         if (!$('remember-name').checked) forms.auth.elements.username.value = '';
         showPassword(false);
         roomId = null;
         enterAccount();
       } finally {
         $('auth-toggle').disabled = false;
+        $('forgot-password').disabled = false;
       }
     });
   };

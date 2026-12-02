@@ -126,17 +126,32 @@
     <a id="online-top-link" href="https://pig-ong-arena.inquisitivefjord5.chatgpt.site/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
       <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
-      <label class="input-label">密码<input id="auth-password" name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
-      <div class="side-actions">
+      <div class="input-label">
+        <label for="auth-password">密码</label>
+        <div class="password-field">
+          <input id="auth-password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+          <button id="peek-password" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="显示密码">
+            <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+            <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
+          </button>
+        </div>
+      </div>
+      <fieldset id="register-recovery" hidden disabled>
+        <legend>设置密码找回</legend>
+        <label class="input-label">校验问题<input name="question" required minlength="4" maxlength="100" autocomplete="off"></label>
+        <label class="input-label">校验答案<input name="answer" type="password" required minlength="12" maxlength="128" autocomplete="off"></label>
+        <p class="dialog-tip">问题可被查看。请设一个只有你知道、至少 12 字的答案。</p>
+      </fieldset>
+      <div class="auth-options">
         <label><input id="remember-name" type="checkbox"> 记住用户名</label>
-        <button id="peek-password" class="icon-button" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="显示密码">◉ 显示密码</button>
+        <label><input id="save-password" type="checkbox"> 保存到密码管理器</label>
       </div>
       <p id="auth-hint">已注册的玩家可以直接登录。</p>
-      <div class="side-actions">
+      <div class="auth-actions">
         <button id="auth-submit" type="submit" class="primary">登录</button>
-        <button id="auth-toggle" type="button" class="secondary">注册新账号</button>
+        <button id="auth-toggle" type="button" class="secondary">注册</button>
+        <button id="forgot-password" class="icon-button" type="button">忘记密码</button>
       </div>
-      <button id="forgot-password" class="icon-button" type="button">忘记密码</button>
     </form>
     <form id="reset-form" hidden>
       <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
