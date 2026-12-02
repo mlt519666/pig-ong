@@ -5,24 +5,41 @@
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
+  let authMode = 'login';
+  const detached = new Map();
 
   function status(text) {
     $('online-status').textContent = text;
   }
 
   async function request(path, body) {
-    if (location.protocol === 'file:') throw new Error('请从有联机服务的试玩地址打开。这个文件可以本机对战。');
-    const res = await fetch('/api/' + path, {
-      ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body) }),
-      cache: 'no-store', signal: AbortSignal.timeout(6000)
-    });
-    if (!(res.headers.get('content-type') || '').includes('application/json')) {
-      throw new Error('这个地址没有运行联机服务。');
+    if (location.protocol === 'file:') {
+      $('online-top-link').hidden = false;
+      throw new Error('已打开本机文件，请从在线试玩页进入联机。');
     }
-    const data = await res.json();
-    if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status });
-    return data;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), ['login', 'register'].includes(path) ? 15000 : 7500);
+    try {
+      const res = await fetch('/api/' + path, {
+        ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body) }),
+        credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+      });
+      if (!(res.headers.get('content-type') || '').includes('application/json')) {
+        $('online-top-link').hidden = false;
+        throw new Error('暂时连不上联机服务，请重试或打开独立试玩页。');
+      }
+      const data = await res.json();
+      if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status });
+      return data;
+    } catch (error) {
+      if (error.name === 'AbortError' || error instanceof TypeError) {
+        throw new Error('联机请求超时或网络已断开，请重试。');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   function option(value, name) {
@@ -30,10 +47,18 @@
   }
   for (const [id, mode] of Object.entries(modes)) forms.room.elements.mode.add(option(id, mode.label));
 
-  function showLogin() {
+  function showLogin(mode = 'login') {
+    authMode = mode;
     $('online-lobby').hidden = true;
     forms.auth.hidden = false;
-    status('用用户名和密码注册或登录。双方同意成为好友后，就能发送房间邀请。');
+    const registering = mode === 'register';
+    const password = forms.auth.elements.password;
+    password.autocomplete = registering ? 'new-password' : 'current-password';
+    password.minLength = registering ? 10 : 1;
+    $('auth-submit').textContent = registering ? '注册并登录' : '登录';
+    $('auth-toggle').textContent = registering ? '已有账号，去登录' : '注册新账号';
+    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 10 个字符。' : '用已注册的用户名和密码登录。';
+    status(registering ? '注册一个联机账号' : '登录联机账号');
   }
 
   function row(text, action, label) {
@@ -149,15 +174,17 @@
 
   function beginMatch(id) {
     if (match) return;
-    match = { id, account: me, failures: 0, edges: {}, first: true };
+    const previous = detached.get(id);
+    match = previous || { id, account: me, failures: 0, edges: {}, first: true };
+    detached.delete(id);
     dialog.close();
     OngGame.onlineConnecting();
-    pollMatch(match);
+    if (!previous) pollMatch(match);
   }
 
   async function pollMatch(active) {
-    if (active !== match) return;
-    const input = active.first ? {} : OngGame.readInput();
+    if (active !== match && detached.get(active.id) !== active) return;
+    const input = active.first || active !== match ? {} : OngGame.readInput();
     input.fart ||= active.edges.fart;
     input.boost ||= active.edges.boost;
     try {
@@ -165,28 +192,40 @@
       active.failures = 0;
       active.edges = {};
       active.first = false;
-      OngGame.onlineUpdate(data.game, active.account, data.reward);
+      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward);
       if (data.game.result) {
-        match = null;
-        roomId = null;
+        if (active === match) { match = null; roomId = null; }
+        detached.delete(active.id);
         return;
       }
     } catch (error) {
       active.edges = { fart: input.fart, boost: input.boost };
       if ([401, 403, 404].includes(error.status) || ++active.failures >= 8) {
-        match = null;
-        roomId = [401, 403, 404].includes(error.status) ? null : active.id;
-        OngGame.endOnline();
-        OngGame.notify('联机已断开，可返回大厅尝试重连。');
+        if (active === match) {
+          match = null;
+          roomId = [401, 403, 404].includes(error.status) ? null : active.id;
+          OngGame.endOnline();
+          OngGame.notify('联机已断开，可返回大厅尝试重连。');
+        }
+        detached.delete(active.id);
         return;
       }
     }
-    setTimeout(() => pollMatch(active), 115);
+    setTimeout(() => pollMatch(active), active === match ? 115 : 230);
   }
+  window.addEventListener('ong-leave-spectate', () => {
+    if (!match) return;
+    match.edges = {};
+    detached.set(match.id, match);
+    match = null;
+    roomId = null;
+  });
 
   $('online-button').onclick = () => actionWith($('online-button'), async () => {
     OngAudio.unlock();
     OngGame.endOnline();
+    $('online-top-link').hidden = true;
+    me = null;
     forms.auth.hidden = $('online-lobby').hidden = true;
     status('正在连接联机服务…');
     dialog.showModal();
@@ -199,20 +238,34 @@
   });
   forms.auth.onsubmit = e => {
     e.preventDefault();
-    const button = e.submitter;
-    if (!button) return;
-    actionWith(button, async () => {
+    const mode = authMode;
+    actionWith($('auth-submit'), async () => {
       const fields = Object.fromEntries(new FormData(forms.auth));
-      ({ me } = await request(button.value, fields));
-      forms.auth.reset();
-      roomId = null;
-      status(button.value === 'register' ? '已注册并领取你的联机猪猪。' : '已登录。');
-      await refresh();
+      $('auth-toggle').disabled = true;
+      status(mode === 'register' ? '正在注册…' : '正在登录…');
+      try {
+        await request(mode, fields);
+        forms.auth.elements.password.value = '';
+        ({ me } = await request('me'));
+        if (!me) {
+          $('online-top-link').hidden = false;
+          if (mode === 'register') showLogin();
+          throw new Error('账号操作成功，但浏览器拦住了登录状态。请在独立试玩页重新登录。');
+        }
+        forms.auth.reset();
+        roomId = null;
+        status(mode === 'register' ? '已注册并领取你的联机猪猪。' : '已登录。');
+        await refresh();
+      } finally {
+        $('auth-toggle').disabled = false;
+      }
     });
   };
+  $('auth-toggle').onclick = () => showLogin(authMode === 'login' ? 'register' : 'login');
   $('online-logout').onclick = () => actionWith($('online-logout'), async () => {
     await request('logout', {});
     me = hall = roomId = null;
+    detached.clear();
     $('room-details').hidden = true;
     showLogin();
   });

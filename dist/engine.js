@@ -15,6 +15,9 @@
   });
   const COLORS = ['#e06797', '#3e9bd0', '#54a77a', '#dc9231', '#8e70d3', '#b3a53a',
     '#d47547', '#5597a1', '#ba71c7', '#6f8348'];
+  const COATS = ['#f5a6c3', '#9acefa', '#a0daad', '#ffcf7b', '#c4b2f5', '#e0d985',
+    '#ffad8b', '#95dedd', '#e6b1df', '#bdce94'];
+  const MARKS = ['✦', 'ϟ', '◆', '●', '✿', '◈', '✚', '▲', '✧', '■'];
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -90,7 +93,7 @@
     const game = {
       time: 0, duration: 40, result: null, effects: [], arena,
       player: pig(-87, Math.PI, { ...profile.shape },
-        stamina * profile.energy / 100, Math.max(1, weight(profile))),
+        stamina, Math.max(1, weight(profile))),
       bot: pig(87, 0, { length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' },
         21 + bracket, 10 + bracket * .65),
       bracket
@@ -123,11 +126,12 @@
       const spawn = polar(spawnRadius, heading);
       const profile = member?.profile;
       const value = profile ? stats(profile) : { stamina: 21, mass: 11 };
-      const fighter = pig(spawn.x, heading, profile?.shape || DEFAULT_SHAPE,
-        value.stamina * (profile?.energy ?? 100) / 100, profile ? Math.max(1, weight(profile)) : value.mass);
+      const shape = profile?.shape || { ...DEFAULT_SHAPE, length: .95 + index % 4 * .045,
+        width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 };
+      const fighter = pig(spawn.x, heading, shape, value.stamina, profile ? Math.max(1, weight(profile)) : value.mass);
       return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
         name: member?.name ?? '陪练猪 ' + (index + 1), bot: !member,
-        team, color: COLORS[team] });
+        team, color: COLORS[team], coat: COATS[team], mark: MARKS[team] });
     });
     return {
       fighters, time: 0, duration: count === 2 ? 40 : 65, result: null, effects: [], modeKey,
@@ -332,7 +336,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS,
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
     rearContour, rearOffset };
 })();

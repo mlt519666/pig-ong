@@ -34,6 +34,26 @@
   const heardEffects = new Map();
   const stage = $('arena');
   const sculpt = $('sculpt');
+  const portraitPhone = window.matchMedia?.('(orientation: portrait) and (pointer: coarse) and (max-width: 820px)');
+  if (portraitPhone) {
+    let optedOut = false;
+    const paintOrientation = () => {
+      if (!portraitPhone.matches) optedOut = false;
+      $('rotate-screen').hidden = !portraitPhone.matches || optedOut;
+    };
+    window.addEventListener('resize', paintOrientation);
+    portraitPhone.addEventListener?.('change', paintOrientation);
+    $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
+    $('landscape-fullscreen').onclick = async () => {
+      try {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+        await window.screen.orientation?.lock?.('landscape');
+      } catch { /* Some phones reserve orientation for the device controls. */ }
+      if (portraitPhone.matches) $('rotate-help').textContent = '请横放手机。若屏幕没转动，请先关闭系统的方向锁。';
+      paintOrientation();
+    };
+    paintOrientation();
+  }
 
   function say(message) {
     $('toast').textContent = message;
@@ -45,7 +65,7 @@
   function renderProfile() {
     $('profile-button').textContent = profile.id === guest ? '领取猪猪' : profile.name;
     $('player-name').textContent = profile.name;
-    $('energy-stat').textContent = profile.energy + '%';
+    $('energy-stat').textContent = OngEngine.stats(profile).stamina + ' 点';
     $('mass-stat').textContent = OngEngine.weight(profile).toFixed(2);
     $('energy-level').textContent = '上限 Lv. ' + profile.stamina;
     $('mass-level').textContent = '基础 Lv. ' + profile.mass;
@@ -85,7 +105,7 @@
   function showCheer(kind, now = performance.now()) {
     $('cheer-caption').textContent = OngAudio.cheer(kind);
     $('cheer-caption').hidden = false;
-    cheerUntil = now + 3500;
+    cheerUntil = now + (kind === 'victory' ? 4600 : 3850);
   }
 
   function setAvailability(playing) {
@@ -140,6 +160,11 @@
     return match;
   }
 
+  function showFighterColors() {
+    $('player-dot').style.backgroundColor = game.player.color || '';
+    $('bot-dot').style.backgroundColor = game.bot?.color || '';
+  }
+
   function beginPractice() {
     begin($('practice-mode').value === 'duel' ? 'practice' : 'field');
   }
@@ -155,9 +180,11 @@
     clearCheer();
     resetInput();
     previousArena = OngEngine.nextArena(previousArena);
-    game = mode === 'field'
+    const chosen = $('practice-mode').value;
+    const largeMatch = mode === 'field' || (mode === 'cup' && chosen !== 'duel');
+    game = largeMatch
       ? attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
-        $('practice-mode').value, previousArena), 'player')
+        chosen, previousArena), 'player')
       : OngEngine.create(profile, mode === 'cup' ? Math.min(round, 5) : 0, { ...previousArena, size: 1.15 });
     if (mode === 'cup') game.duration = null;
     $('timer').setAttribute('aria-label', mode === 'cup' ? '已用时间' : '剩余时间');
@@ -165,10 +192,13 @@
     $('arena-name').textContent = game.arena.name;
     OngAudio.unlock();
     OngAudio.play('start');
-    $('round-state').textContent = mode === 'cup' ? 'Ong 大赛 · 第 ' + (round + 1) + ' 局' :
+    $('round-state').textContent = mode === 'cup'
+      ? 'Ong 大赛 · ' + OngEngine.MODES[chosen].label + ' · 第 ' + (round + 1) + ' 局' :
       mode === 'field' ? '人机 · ' + OngEngine.MODES[game.modeKey].label : '人机 · 练习赛';
-    $('bot-name').textContent = mode === 'field' ? '对方在场' : names[round % names.length];
+    $('bot-name').textContent = largeMatch ? '对方在场' : names[round % names.length];
+    showFighterColors();
     $('overlay').hidden = true;
+    $('leave-spectate').hidden = true;
     setAvailability(true);
     renderCupControls();
     stage.focus({ preventScroll: true });
@@ -202,9 +232,9 @@
       cupActive = false;
     }
     const champion = cup && won && profile.cupStreak % 3 === 0;
-    if (mode === 'field') {
+    if (mode === 'field' || (cup && game.modeKey)) {
       profile.rings += game.player.ko;
-      if (won) profile.feed += 2;
+      if (won && !cup) profile.feed += 2;
     } else if (won) profile.rings++;
     if (champion) {
       profile.crowns++;
@@ -212,12 +242,12 @@
     }
     save();
     renderProfile();
-    const teams = mode === 'field' && OngEngine.MODES[game.modeKey].teams;
+    const teams = game.modeKey && OngEngine.MODES[game.modeKey].teams;
     const title = weightOut ? '重量耗尽，大赛结束' : champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
       : draw ? '这局打成了平手！' : teams ? '对方队伍获胜' : '被 ONG 飞啦！';
-    const desc = weightOut ? '在「我的猪猪」里喂食，即可补充重量。' : champion ? '出圈数 +1，连胜奖励 +5 袋饲料。'
+    const desc = weightOut ? '在「我的猪猪」里喂食，即可补充重量。' : champion ? '连胜奖励 +5 袋饲料。'
       : draw ? (game.result.reason === 'time' ? '时间到，双方都在圈内。' : '两只猪同时出圈。')
-      : mode === 'field' ? '你 Ong 出 ' + game.player.ko + ' 只猪。' + (won ? '奖励 +2 袋饲料。' : '')
+      : game.modeKey ? '你 Ong 出 ' + game.player.ko + ' 只猪。' + (won && !cup ? '奖励 +2 袋饲料。' : '')
       : won ? '你的出圈数 +1。' : '再试一次，绕到对手侧面用屁股顶。';
     overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
       cup && !weightOut ? '再挑战一局' : weightOut ? '我的猪猪' : '再开一局',
@@ -228,6 +258,7 @@
     }
     $('start').focus({ preventScroll: true });
     setAvailability(false);
+    $('leave-spectate').hidden = true;
     renderCupControls();
     if (won) showCheer('victory');
   }
@@ -261,6 +292,7 @@
       $('round-state').textContent = '好友 · ' + OngEngine.MODES[game.modeKey].label;
       $('player-name').textContent = account.name;
       $('bot-name').textContent = '对方在场';
+      showFighterColors();
       $('overlay').hidden = true;
       OngAudio.play('start');
       setAvailability(true);
@@ -284,6 +316,7 @@
     const draw = game.result.team === null;
     OngAudio.play(draw ? 'draw' : won ? 'player' : 'bot');
     setAvailability(false);
+    $('leave-spectate').hidden = true;
     overlay('ROUND OVER', draw ? '这局打成了平手！' : won ? '你的队伍获胜！' : '对方获胜',
       '你 Ong 出 ' + game.player.ko + ' 只猪。' + (reward ? '奖励 +' + reward + ' 袋饲料。' : ''),
       '回好友大厅', () => $('online-button').click(), false);
@@ -353,7 +386,8 @@
         $('fart').disabled = phase !== 'active' || p.out || !p.fart || !!p.stun || p.exhausted;
         $('spin').disabled = phase !== 'active' || p.out;
         $('match-info').textContent = info;
-        if (mode === 'field' || mode === 'online') $('bot-name').textContent = '对方在场 ' + opponents;
+        if (game.modeKey) $('bot-name').textContent = '对方在场 ' + opponents;
+        $('leave-spectate').hidden = phase !== 'active' || !p.out || game.modeKey !== 'solo';
       }
     }
     if (!$('cheer-caption').hidden && now >= cheerUntil) $('cheer-caption').hidden = true;
@@ -424,6 +458,21 @@
   $('cup').onclick = startCup;
   $('cup-pause').onclick = toggleCupPause;
   $('cup-exit').onclick = exitCup;
+  $('leave-spectate').onclick = () => {
+    if (phase !== 'active' || !game.player.out || game.modeKey !== 'solo') return;
+    if (mode === 'online') {
+      window.dispatchEvent(new Event('ong-leave-spectate'));
+    } else {
+      profile.rings += game.player.ko;
+      if (mode === 'cup') {
+        profile.cupRounds = round + 1;
+        profile.cupStreak = 0;
+      }
+      save();
+    }
+    showIdle();
+    say('已退出观战。');
+  };
   $('spin').disabled = $('fart').disabled = true;
 
   function renderSound() {
@@ -480,14 +529,16 @@
     $('arena-name').textContent = game.arena.name;
     $('round-state').textContent = '人机 · 练习赛';
     $('bot-name').textContent = names[0];
+    showFighterColors();
     $('timer').textContent = '00:40';
     $('timer').setAttribute('aria-label', '剩余时间');
     $('player-bar').style.width = $('bot-bar').style.width = '100%';
     $('fart-label').textContent = 'F / 每局 1 次';
+    $('leave-spectate').hidden = true;
     $('match-info').textContent = '原地休息可回体力，耗尽时仍能转屁股。';
     setAvailability(false);
     renderCupControls();
-    overlay('READY TO ONG?', '屁股准备好了吗？', '屁股朝前，把对手顶出圈！', '开打！', beginPractice);
+    overlay('READY TO ONG?', '屁股准备好了吗？', '在擂台内拖动，屁股朝前顶！', '开打！', beginPractice);
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
@@ -586,10 +637,10 @@
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',
     month: '2-digit', day: '2-digit' }).format(new Date());
   function renderFeed() {
-    $('feed-note').textContent = '库存 ' + profile.feed + ' 袋。喂食恢复体力状态、重量状态与大赛磨损。升级提高相应上限。';
+    $('feed-note').textContent = '库存 ' + profile.feed + ' 袋。喂食恢复重量与大赛磨损。每局开场自动补满体力。';
     $('daily').disabled = profile.daily === today();
     $('daily').textContent = $('daily').disabled ? '今日饲料已领' : '领取每日饲料 · 2 袋';
-    $('restore').disabled = profile.feed < 1 || (profile.energy === 100 && profile.balance === 100 && !profile.wearCents);
+    $('restore').disabled = profile.feed < 1 || (profile.balance === 100 && !profile.wearCents);
     $('upgrade-stamina').disabled = profile.feed < 3 || profile.stamina >= 8;
     $('upgrade-mass').disabled = profile.feed < 3 || profile.mass >= 8;
   }
@@ -609,7 +660,6 @@
   };
   $('restore').onclick = () => changeFeed(() => {
     profile.feed--;
-    profile.energy = Math.min(100, profile.energy + 30);
     profile.balance = Math.min(100, profile.balance + 30);
     profile.wearCents = Math.max(0, (profile.wearCents || 0) - OngEngine.stats(profile).mass * 30);
   });

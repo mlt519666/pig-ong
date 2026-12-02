@@ -55,7 +55,8 @@
 
   function drawPig(c, p, time, editing = false) {
     const offset = rearOffset(p.shape);
-    const color = p.shape.color;
+    const color = p.coat || (p.color && OngEngine.COATS[p.team]) || p.shape.color;
+    const mark = p.mark || (p.color && OngEngine.MARKS[p.team]);
     const j = Math.sin(time * 35) * p.wobble;
     const speed = Math.hypot(p.vx || 0, p.vy || 0);
     const motion = Math.min(1, speed / 115);
@@ -112,6 +113,10 @@
     }
     oval(c, 38, 0, 8, 9, '#ffe4e6', ink, 2);
     for (const side of [-1, 1]) oval(c, 40, side * 3, 1.3, 1.6, '#76394d');
+    if (mark) {
+      oval(c, offset + 6, 0, 8, 8, '#fff8f1', ink, 1.1);
+      label(c, mark, offset + 6, .5, 11, p.color);
+    }
     c.restore();
     if (p.stun > 0) {
       for (let i = 0; i < 3; i++) {
@@ -193,7 +198,8 @@
         drawPig(c, pose, time);
         if (p.color && !p.out) {
           const size = Math.max(15, 9 / scale);
-          label(c, p.id === game.self ? '你' : Array.from(p.name).slice(0, 12).join(''),
+          const name = scale < .45 ? p.name.replace(/^陪练猪 /, '#') : p.name;
+          label(c, p.id === game.self ? '你' : Array.from(name).slice(0, 12).join(''),
             p.x, p.y + 41, size, p.color, '#fff4e0');
         }
       }

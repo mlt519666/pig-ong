@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="捏一只猪猪，跳进竞技场，用屁股把对手 Ong 出圈。">
   <title>猪猪 ONG！</title>
   <link rel="stylesheet" href="style.css">
@@ -30,9 +30,9 @@
         <div class="game-badges"><div id="arena-name" class="pill">圆台</div><div id="round-state" class="mode">人机 · 练习赛</div></div>
       </div>
       <div class="hud">
-        <div class="fighter"><span class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
+        <div class="fighter"><span id="player-dot" class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
         <div id="timer" class="timer" aria-label="剩余时间">00:40</div>
-        <div class="fighter enemy"><span class="dot yellow"></span><div><b id="bot-name">金薯猪</b><div class="meter"><i id="bot-bar"></i></div></div></div>
+        <div class="fighter enemy"><span id="bot-dot" class="dot yellow"></span><div><b id="bot-name">金薯猪</b><div class="meter"><i id="bot-bar"></i></div></div></div>
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
@@ -41,7 +41,7 @@
           <div class="overlay-card">
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
             <h2 id="status-title">屁股准备好了吗？</h2>
-            <p id="status-text">屁股朝前，把对手顶出圈！</p>
+            <p id="status-text">在擂台内拖动，屁股朝前顶！</p>
             <div class="overlay-actions">
               <button id="start" class="primary" type="button">开打！</button>
               <button id="cup" class="secondary" type="button">Ong 大赛</button>
@@ -55,13 +55,14 @@
         <button id="fart" class="skill stinky" type="button" title="每局一次，命中后眩晕 1 秒"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
       </div>
       <div class="match-options">
-        <label for="practice-mode">本机模式</label>
-        <select id="practice-mode">
+        <label for="practice-mode">对战规模</label>
+        <select id="practice-mode" aria-label="对战规模">
           <option value="duel">1v1</option><option value="solo">个人混战 · 4–10 只</option>
           <option value="2v2">2v2</option><option value="4v4">4v4</option>
           <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
         </select>
         <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
+        <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
         <div id="cup-controls" class="cup-controls" hidden>
           <button id="cup-pause" class="icon-button" type="button">暂停</button>
           <button id="cup-exit" class="icon-button" type="button">退出大赛</button>
@@ -69,6 +70,16 @@
       </div>
     </section>
   </main>
+  <div id="rotate-screen" class="rotate-screen" role="dialog" aria-modal="true" aria-labelledby="rotate-title" hidden>
+    <div class="rotate-card">
+      <h2 id="rotate-title">横过来，开打！</h2>
+      <p id="rotate-help">横屏能留出更大的擂台和操作空间。</p>
+      <div class="side-actions">
+        <button id="landscape-fullscreen" class="primary" type="button">横屏全屏</button>
+        <button id="keep-portrait" class="secondary" type="button">继续竖屏</button>
+      </div>
+    </div>
+  </div>
   <dialog id="pig-dialog">
         <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
         <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
@@ -88,12 +99,14 @@
   <dialog id="online-dialog">
     <div class="panel-head"><h2>好友联机</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <p id="online-status" role="status"></p>
+    <a id="online-top-link" href="https://pig-ong-arena.inquisitivefjord5.chatgpt.site/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
       <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
       <label class="input-label">密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+      <p id="auth-hint">已注册的玩家可以直接登录。</p>
       <div class="side-actions">
-        <button type="submit" class="primary" value="login">登录</button>
-        <button type="submit" class="secondary" value="register">注册新账号</button>
+        <button id="auth-submit" type="submit" class="primary">登录</button>
+        <button id="auth-toggle" type="button" class="secondary">注册新账号</button>
       </div>
     </form>
     <div id="online-lobby" hidden>
