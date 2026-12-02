@@ -30,10 +30,89 @@
   let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
   let previousSnapshot = null, snapshotAt = 0;
-  let cupActive = false, resultAt = 0, cheerUntil = 0, nextCheer = 0;
+  let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const stage = $('arena');
   const sculpt = $('sculpt');
+  const skillPositions = { spin: { edge: 'left', along: .86 }, fart: { edge: 'right', along: .86 } };
+  let editingSkills = false, skillPointer = null;
+  try {
+    const stored = JSON.parse(localStorage.getItem('pig-ong-skills'));
+    for (const id of ['spin', 'fart']) {
+      const saved = stored?.[id];
+      if (['left', 'right', 'top', 'bottom'].includes(saved?.edge) && Number.isFinite(saved.along)) {
+        skillPositions[id] = { edge: saved.edge, along: clamp(saved.along, 0, 1) };
+      }
+    }
+  } catch { /* Default positions remain available. */ }
+
+  function fitArena(arena) {
+    const rect = stage.getBoundingClientRect?.();
+    return { ...arena, widthScale: rect?.height ? clamp(rect.width / rect.height, 1, 4) : 1 };
+  }
+  game.arena = fitArena(game.arena);
+
+  function paintSkillPosition(id) {
+    const { edge, along } = skillPositions[id];
+    const onSide = edge === 'left' || edge === 'right';
+    const x = onSide ? (edge === 'left' ? 0 : 100) : along * 100;
+    const y = onSide ? along * 100 : (edge === 'top' ? 0 : 100);
+    $(id).style.setProperty('--skill-x', x + '%');
+    $(id).style.setProperty('--skill-y', y + '%');
+  }
+
+  function setSkillEditing(value) {
+    if (editingSkills === value) return;
+    editingSkills = value;
+    skillPointer = null;
+    stage.parentElement.classList.toggle('is-editing', value);
+    $('skill-layout').textContent = value ? '完成调整' : '调整技能键';
+    $('skill-layout').setAttribute('aria-pressed', String(value));
+    $('spin').disabled = $('fart').disabled = !value && phase !== 'active';
+    lastHud = '';
+  }
+  $('skill-layout').onclick = () => {
+    setSkillEditing(!editingSkills);
+    if (editingSkills) say('把圆形技能键拖到合适的边缘。');
+  };
+  for (const id of ['spin', 'fart']) {
+    const skill = $(id);
+    paintSkillPosition(id);
+    skill.addEventListener('pointerdown', event => {
+      if (!editingSkills || skillPointer || (event.pointerType === 'mouse' && event.button !== 0)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      skill.setPointerCapture(event.pointerId);
+      skillPointer = { id, pointer: event.pointerId };
+    }, true);
+    skill.addEventListener('pointermove', event => {
+      if (skillPointer?.id !== id || skillPointer.pointer !== event.pointerId) return;
+      const rect = stage.getBoundingClientRect();
+      const x = clamp(event.clientX - rect.left, 0, rect.width);
+      const y = clamp(event.clientY - rect.top, 0, rect.height);
+      const edges = [['left', x], ['right', rect.width - x], ['top', y], ['bottom', rect.height - y]];
+      const edge = edges.reduce((near, next) => next[1] < near[1] ? next : near)[0];
+      const onSide = edge === 'left' || edge === 'right';
+      const span = Math.max(1, onSide ? rect.height : rect.width);
+      const clearance = Math.min(.48, (skill.offsetWidth + 5) / span);
+      const nearEnd = Math.min(.30, (skill.offsetWidth * 1.25 + 6) / span);
+      let along = clamp((onSide ? y : x) / span, nearEnd, 1 - nearEnd);
+      const other = skillPositions[id === 'spin' ? 'fart' : 'spin'];
+      if (other.edge === edge && Math.abs(other.along - along) < clearance) {
+        const above = other.along - clearance;
+        const below = other.along + clearance;
+        along = above >= nearEnd && (along <= other.along || below > 1 - nearEnd) ? above : below;
+      }
+      skillPositions[id] = { edge, along: clamp(along, nearEnd, 1 - nearEnd) };
+      paintSkillPosition(id);
+    });
+    const stop = event => {
+      if (skillPointer?.id !== id || skillPointer.pointer !== event.pointerId) return;
+      skillPointer = null;
+      try { localStorage.setItem('pig-ong-skills', JSON.stringify(skillPositions)); } catch { /* Keep active layout. */ }
+    };
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) skill.addEventListener(event, stop);
+  }
   const portraitPhone = window.matchMedia?.('(orientation: portrait) and (pointer: coarse) and (max-width: 820px)');
   if (portraitPhone) {
     let optedOut = false;
@@ -97,29 +176,24 @@
     wantFart = wantBoost = false;
   }
 
-  function clearCheer() {
-    OngAudio.stopCheer();
-    $('cheer-caption').hidden = true;
-  }
-
-  function showCheer(kind, now = performance.now()) {
-    $('cheer-caption').textContent = OngAudio.cheer(kind);
-    $('cheer-caption').hidden = false;
-    cheerUntil = now + (kind === 'victory' ? 4600 : 3850);
-  }
-
   function setAvailability(playing) {
     for (const id of ['profile-button', 'practice-mode', 'customize', 'feed', 'online-button']) $(id).disabled = playing;
-    $('spin').disabled = $('fart').disabled = !playing;
+    $('spin').disabled = $('fart').disabled = !playing && !editingSkills;
   }
 
   function renderCupControls() {
     $('cup-controls').hidden = !cupActive;
     $('cup-pause').textContent = phase === 'paused' ? '继续' : '暂停';
+    $('weight-warning').hidden = mode !== 'cup' || OngEngine.weight(profile) > OngEngine.WEIGHT_FLOOR + 1e-8;
   }
 
   function startCup() {
     if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+    const wear = OngEngine.cupWear(OngEngine.weight(profile));
+    if (wear > 0) {
+      profile.wearCents = (profile.wearCents || 0) + wear * 100;
+      save();
+    }
     cupActive = true;
     begin('cup', profile.cupRounds || 0);
   }
@@ -134,7 +208,7 @@
       stage.focus({ preventScroll: true });
     } else {
       phase = 'paused';
-      clearCheer();
+      OngAudio.stopCheer();
       save();
       $('spin').disabled = $('fart').disabled = true;
       overlay('PAUSED', 'Ong 大赛已暂停', '第 ' + (round + 1) + ' 局 · 当前体力和重量已保留。',
@@ -170,6 +244,7 @@
   }
 
   function begin(nextMode, nextRound = 0) {
+    setSkillEditing(false);
     mode = nextMode;
     round = nextRound;
     phase = 'active';
@@ -177,15 +252,15 @@
     lastHud = '';
     nextPulse = .65;
     nextCheer = 3.2;
-    clearCheer();
+    OngAudio.stopCheer();
     resetInput();
     previousArena = OngEngine.nextArena(previousArena);
     const chosen = $('practice-mode').value;
     const largeMatch = mode === 'field' || (mode === 'cup' && chosen !== 'duel');
     game = largeMatch
       ? attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
-        chosen, previousArena), 'player')
-      : OngEngine.create(profile, mode === 'cup' ? Math.min(round, 5) : 0, { ...previousArena, size: 1.15 });
+        chosen, fitArena(previousArena)), 'player')
+      : OngEngine.create(profile, mode === 'cup' ? Math.min(round, 5) : 0, { ...fitArena(previousArena), size: 1.15 });
     if (mode === 'cup') game.duration = null;
     $('timer').setAttribute('aria-label', mode === 'cup' ? '已用时间' : '剩余时间');
     $('player-name').textContent = profile.name;
@@ -220,12 +295,11 @@
     phase = 'result';
     resultAt = performance.now();
     resetInput();
-    clearCheer();
+    OngAudio.stopCheer();
     OngAudio.play(game.result.winner);
     const won = game.result.winner === 'player';
     const draw = game.result.winner === 'draw';
     const cup = mode === 'cup';
-    const weightOut = cup && game.result.reason === 'weight';
     if (cup) {
       profile.cupRounds = round + 1;
       profile.cupStreak = won ? (profile.cupStreak || 0) + 1 : 0;
@@ -243,15 +317,14 @@
     save();
     renderProfile();
     const teams = game.modeKey && OngEngine.MODES[game.modeKey].teams;
-    const title = weightOut ? '重量耗尽，大赛结束' : champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
+    const title = champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
       : draw ? '这局打成了平手！' : teams ? '对方队伍获胜' : '被 ONG 飞啦！';
-    const desc = weightOut ? '在「我的猪猪」里喂食，即可补充重量。' : champion ? '连胜奖励 +5 袋饲料。'
+    const desc = champion ? '连胜奖励 +5 袋饲料。'
       : draw ? (game.result.reason === 'time' ? '时间到，双方都在圈内。' : '两只猪同时出圈。')
       : game.modeKey ? '你 Ong 出 ' + game.player.ko + ' 只猪。' + (won && !cup ? '奖励 +2 袋饲料。' : '')
       : won ? '你的出圈数 +1。' : '再试一次，绕到对手侧面用屁股顶。';
     overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
-      cup && !weightOut ? '再挑战一局' : weightOut ? '我的猪猪' : '再开一局',
-      cup ? (weightOut ? () => $('my-pig').click() : startCup) : beginPractice);
+      cup ? '再挑战一局' : '再开一局', cup ? startCup : beginPractice);
     if (cup) {
       $('cup').textContent = '回到练习';
       $('cup').onclick = showIdle;
@@ -260,7 +333,7 @@
     setAvailability(false);
     $('leave-spectate').hidden = true;
     renderCupControls();
-    if (won) showCheer('victory');
+    if (won) OngAudio.cheer('victory');
   }
 
   const readInput = () => {
@@ -279,12 +352,13 @@
     snapshotAt = performance.now();
     game = attachMatch(snapshot, account.id);
     if (joining) {
+      setSkillEditing(false);
       mode = 'online';
       phase = 'active';
       lastHud = '';
       nextPulse = game.time + .5;
       nextCheer = game.time + 3.2;
-      clearCheer();
+      OngAudio.stopCheer();
       $('timer').setAttribute('aria-label', '剩余时间');
       heardEffects.clear();
       resetInput();
@@ -311,7 +385,7 @@
     phase = 'result';
     resultAt = performance.now();
     resetInput();
-    clearCheer();
+    OngAudio.stopCheer();
     const won = game.result.team === game.player.team;
     const draw = game.result.team === null;
     OngAudio.play(draw ? 'draw' : won ? 'player' : 'bot');
@@ -320,7 +394,7 @@
     overlay('ROUND OVER', draw ? '这局打成了平手！' : won ? '你的队伍获胜！' : '对方获胜',
       '你 Ong 出 ' + game.player.ko + ' 只猪。' + (reward ? '奖励 +' + reward + ' 袋饲料。' : ''),
       '回好友大厅', () => $('online-button').click(), false);
-    if (won) showCheer('victory');
+    if (won) OngAudio.cheer('victory');
   }
 
   function displayMatch(now) {
@@ -345,14 +419,6 @@
         for (const effect of game.effects) {
           if (effect.life < effect.max - 1 / 120 - 1e-7) continue;
           OngAudio.play(effect.kind);
-          if (mode === 'cup' && effect.attacker === game.player.id) {
-            profile.wearCents = (profile.wearCents || 0) + OngEngine.cupWear(round);
-            game.player.mass = Math.max(1, OngEngine.weight(profile));
-            save();
-          }
-        }
-        if (mode === 'cup' && !game.result && OngEngine.weight(profile) < .005) {
-          game.result = { winner: 'bot', team: 1, reason: 'weight' };
         }
         if (game.result) finish();
       }
@@ -362,20 +428,20 @@
         nextPulse = game.time + (hurry ? .32 : .63);
       }
       if (phase === 'active' && game.time >= nextCheer) {
-        showCheer('fight', now);
+        OngAudio.cheer('fight');
         nextCheer = game.time + 9;
       }
       const p = game.player, q = game.bot;
       const t = game.duration === null ? Math.floor(game.time) : Math.max(0, Math.ceil(game.duration - game.time));
       const pBar = Math.round(100 * p.stamina / (p.maxStamina || 1));
       const qBar = Math.round(100 * q.stamina / q.maxStamina);
-      const label = p.stun ? '眩晕中' : !p.fart ? '本局已用' : p.exhausted ? '恢复后可用' : 'F / 每局 1 次';
+      const label = p.stun ? '眩晕' : !p.fart ? '已用' : p.exhausted ? '恢复中' : 'F';
       const opponents = game.fighters.filter(other => other.team !== p.team && !other.out).length;
       const status = p.out ? '已出圈，正在观战。' : p.exhausted ? '体力耗尽 · 可原地转屁股，恢复中' :
         p.idle >= .7 && p.stamina < p.maxStamina ? '原地休息 · 正在恢复体力' :
           game.fighters.length > 2 ? '在场 ' + game.fighters.filter(pig => !pig.out).length + ' / ' + game.fighters.length :
             '原地休息可回体力，耗尽时仍能转屁股。';
-      const info = mode === 'cup' ? '大赛重量 ' + OngEngine.weight(profile).toFixed(2) + ' · ' + status : status;
+      const info = mode === 'cup' ? '大赛重量 ' + OngEngine.weight(profile).toFixed(2) + ' kg · ' + status : status;
       const hud = [t, pBar, qBar, label, info, opponents].join('|');
       if (hud !== lastHud) {
         lastHud = hud;
@@ -383,14 +449,13 @@
         $('player-bar').style.width = pBar + '%';
         $('bot-bar').style.width = qBar + '%';
         $('fart-label').textContent = label;
-        $('fart').disabled = phase !== 'active' || p.out || !p.fart || !!p.stun || p.exhausted;
-        $('spin').disabled = phase !== 'active' || p.out;
+        $('fart').disabled = !editingSkills && (phase !== 'active' || p.out || !p.fart || !!p.stun || p.exhausted);
+        $('spin').disabled = !editingSkills && (phase !== 'active' || p.out);
         $('match-info').textContent = info;
         if (game.modeKey) $('bot-name').textContent = '对方在场 ' + opponents;
         $('leave-spectate').hidden = phase !== 'active' || !p.out || game.modeKey !== 'solo';
       }
     }
-    if (!$('cheer-caption').hidden && now >= cheerUntil) $('cheer-caption').hidden = true;
     OngView.arena(stage, displayMatch(now), phase === 'paused' ? game.time : now / 1000, phase === 'idle',
       phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0);
     requestAnimationFrame(tick);
@@ -398,7 +463,7 @@
 
   const moves = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyF']);
   window.addEventListener('keydown', (e) => {
-    if (phase !== 'active' || game.player.out || !moves.has(e.code)) return;
+    if (phase !== 'active' || game.player.out || editingSkills || !moves.has(e.code)) return;
     if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
     e.preventDefault();
     pressed.add(e.code);
@@ -444,16 +509,20 @@
     $('spin').addEventListener(event, () => { spinPointer = false; });
   }
   $('spin').addEventListener('pointerdown', (e) => {
-    if (phase !== 'active') return;
+    if (phase !== 'active' || editingSkills) return;
     e.preventDefault();
     $('spin').setPointerCapture(e.pointerId);
     spinPointer = true;
     wantBoost = true;
   });
   $('spin').addEventListener('click', (e) => {
-    if (phase === 'active' && e.detail === 0) wantBoost = true;
+    if (phase === 'active' && !editingSkills && e.detail === 0) wantBoost = true;
   });
-  $('fart').onclick = () => { wantFart = true; stage.focus({ preventScroll: true }); };
+  $('fart').onclick = () => {
+    if (editingSkills || phase !== 'active') return;
+    wantFart = true;
+    stage.focus({ preventScroll: true });
+  };
   $('start').onclick = beginPractice;
   $('cup').onclick = startCup;
   $('cup-pause').onclick = toggleCupPause;
@@ -520,11 +589,12 @@
     say('已进入 ' + profile.name + ' 的本机存档。');
   };
   function showIdle() {
-    clearCheer();
+    OngAudio.stopCheer();
     cupActive = false;
     phase = 'idle';
     mode = 'practice';
     game = OngEngine.create(profile);
+    game.arena = fitArena(game.arena);
     renderProfile();
     $('arena-name').textContent = game.arena.name;
     $('round-state').textContent = '人机 · 练习赛';
@@ -533,7 +603,7 @@
     $('timer').textContent = '00:40';
     $('timer').setAttribute('aria-label', '剩余时间');
     $('player-bar').style.width = $('bot-bar').style.width = '100%';
-    $('fart-label').textContent = 'F / 每局 1 次';
+    $('fart-label').textContent = 'F';
     $('leave-spectate').hidden = true;
     $('match-info').textContent = '原地休息可回体力，耗尽时仍能转屁股。';
     setAvailability(false);
@@ -629,7 +699,10 @@
     save();
     window.dispatchEvent(new CustomEvent('ong-shape-saved', { detail: profile.shape }));
     renderProfile();
-    if (phase === 'idle') game = OngEngine.create(profile);
+    if (phase === 'idle') {
+      game = OngEngine.create(profile);
+      game.arena = fitArena(game.arena);
+    }
     $('shape-dialog').close();
     say('造型已保存，下次上场会用这只猪。');
   };

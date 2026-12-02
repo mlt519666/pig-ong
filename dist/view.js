@@ -128,11 +128,11 @@
     }
   }
 
-  function ring(c, points, scale, fill, stroke, width = 2, yOffset = 0) {
+  function ring(c, points, scale, stretch, fill, stroke, width = 2, yOffset = 0) {
     c.beginPath();
     points.forEach(({ x, y }, i) => {
-      if (i === 0) c.moveTo(x * scale, y * scale + yOffset);
-      else c.lineTo(x * scale, y * scale + yOffset);
+      if (i === 0) c.moveTo(x * scale * stretch, y * scale + yOffset);
+      else c.lineTo(x * scale * stretch, y * scale + yOffset);
     });
     c.closePath();
     c.fillStyle = fill;
@@ -162,24 +162,31 @@
     for (let x = 12; x < w; x += 22) {
       for (let y = 12; y < h; y += 22) oval(c, x, y, 1.2, 1.2, '#6e43a23a');
     }
-    const arenaSize = game.arena.size || 1;
-    const scale = Math.min(w / 622, h / 618) / arenaSize;
-    c.translate(w / 2, h / 2 - 3);
-    c.scale(scale, scale);
     const points = game.arena.points;
-    ring(c, points, 1.035 * arenaSize, '#50316954', null, 0, 11);
-    ring(c, points, 1.035 * arenaSize, '#f4aeca', ink, 4);
-    ring(c, points, arenaSize, '#fbdfaa', '#fff1cf', 5);
+    const arenaSize = game.arena.size || 1;
+    const stretch = game.arena.widthScale || 1;
+    const edgeX = Math.max(...points.map(p => Math.abs(p.x))) * 1.035 * arenaSize * stretch + 4;
+    const edgeY = Math.max(...points.map(p => Math.abs(p.y))) * 1.035 * arenaSize + 10;
+    const gutter = Math.min(12, w * .12, h * .12);
+    const scaleX = (w / 2 - gutter) / edgeX;
+    const scaleY = (h / 2 - gutter) / edgeY;
+    const scale = Math.min(scaleX, scaleY);
+    c.translate(w / 2, h / 2 - 2);
+    const wide = w > h && game.arena.widthScale !== undefined;
+    c.scale(wide ? scaleX : scale, wide ? scaleY : scale);
+    ring(c, points, 1.035 * arenaSize, stretch, '#50316954', null, 0, 8);
+    ring(c, points, 1.035 * arenaSize, stretch, '#f4aeca', ink, 4);
+    ring(c, points, arenaSize, stretch, '#fbdfaa', '#fff1cf', 5);
     c.save();
     c.setLineDash([9, 9]);
-    ring(c, points, .94 * arenaSize, '#f8deac', '#a36a583e');
+    ring(c, points, .94 * arenaSize, stretch, '#f8deac', '#a36a583e');
     c.restore();
-    oval(c, 0, 0, 174 * arenaSize, 174 * arenaSize, '#f7d79b', '#ad6c4a39', 2);
+    oval(c, 0, 0, 174 * arenaSize * stretch, 174 * arenaSize, '#f7d79b', '#ad6c4a39', 2);
     oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
     oval(c, 0, 0, 34, 23, '#eead7a8f');
     for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#b77d5780');
     points.filter((_, i) => i % Math.max(1, Math.floor(points.length / 12)) === 0)
-      .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize, y * .84 * arenaSize,
+      .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize * stretch, y * .84 * arenaSize,
         i % 3 === 0 ? 25 : 20, '#ae735a77'));
     for (const p of game.fighters) {
       const outAge = p.out ? game.time - p.outAt + resultAge : 0;
@@ -189,7 +196,7 @@
         oval(c, point.x, point.y, 22, 22, '#965cdf');
       });
       c.globalAlpha = p.out ? Math.max(0, 1 - outAge * 2) : 1;
-      if (idle) drawPig(c, { ...p, x: p.x * 1.24, y: -120, wobble: .28 }, time);
+      if (idle) drawPig(c, { ...p, x: p.x * (1 + stretch * .22), y: -120, wobble: .28 }, time);
       else {
         if (p.color) oval(c, p.x, p.y + 9, 43, 28, '#fff7e370', p.color, p.id === game.self ? 7 : 4);
         const pose = p.out ? { ...p, x: p.x + p.vx * outAge * .86,

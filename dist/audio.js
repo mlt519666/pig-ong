@@ -1,22 +1,9 @@
-// Synthetic arena cues and prerecorded Cantonese crowd clips share the mute control.
+// Arena cues and short crowd recordings share the mute control.
 (() => {
   let audio, master, enabled = true;
-  let voice = null, voiceRevision = 0;
+  let crowd = null, crowdRevision = 0;
   const buffers = new Map();
-  const lines = {
-    fight: [
-      ['fight-1', '頂～～佢呀！頂～～佢呀！'],
-      ['fight-2', '出力呀！擰個屁股，頂佢呀！'],
-      ['fight-3', '企定啲……抖一抖。再嚟過！']
-    ],
-    victory: [
-      ['win-1', '嘩！你隻豬仔，真係好犀利呀！'],
-      ['win-2', '掂呀！一嘢頂佢出界！'],
-      ['win-3', '靚呀！呢鋪打得好正呀！']
-    ]
-  };
-  const lineIndex = { fight: 0, victory: 0 };
-  const file = id => 'voices/' + id + '.mp3';
+  const file = id => 'sounds/' + id + '.mp3';
   try { enabled = localStorage.getItem('pig-ong-audio') !== 'off'; } catch { /* Audio still works. */ }
 
   function loadClip(id) {
@@ -39,7 +26,7 @@
       master = audio.createGain();
       master.gain.value = .72;
       master.connect(audio.destination);
-      for (const [id] of [...lines.fight, ...lines.victory]) loadClip(id);
+      for (const id of ['fight', 'victory']) loadClip(id);
     }
     if (audio.state === 'suspended') audio.resume().catch(() => {});
   }
@@ -105,35 +92,38 @@
   }
 
   function stopCheer() {
-    voiceRevision++;
-    if (!voice) return;
-    voice.stop();
-    voice = null;
+    crowdRevision++;
+    if (!crowd) return;
+    crowd.stop();
+    crowd = null;
   }
 
   function cheer(kind) {
-    const choices = lines[kind];
-    const [id, caption] = choices[lineIndex[kind]++ % choices.length];
     stopCheer();
-    const revision = voiceRevision;
-    if (enabled) loadClip(id).then(buffer => {
-      if (!enabled || revision !== voiceRevision) return;
+    if (!enabled) return;
+    const revision = crowdRevision;
+    loadClip(kind).then(buffer => {
+      if (!enabled || revision !== crowdRevision) return;
       const delay = kind === 'victory' ? .36 : 0;
+      const volume = kind === 'victory' ? .64 : .38;
       if (buffer && audio.state === 'running') {
         const source = audio.createBufferSource(), level = audio.createGain();
         source.buffer = buffer;
-        level.gain.value = .87;
+        level.gain.value = volume;
         source.connect(level).connect(master);
         source.start(audio.currentTime + delay);
-        voice = { stop: () => source.stop() };
+        const playing = { stop: () => source.stop() };
+        crowd = playing;
+        source.onended = () => { if (crowd === playing) crowd = null; };
       } else {
-        const player = new Audio(file(id));
-        player.volume = .68;
+        const player = new Audio(file(kind));
+        player.volume = volume;
         const deferred = setTimeout(() => player.play().catch(() => {}), delay * 1000);
-        voice = { stop: () => { clearTimeout(deferred); player.pause(); } };
+        const playing = { stop: () => { clearTimeout(deferred); player.pause(); } };
+        crowd = playing;
+        player.onended = () => { if (crowd === playing) crowd = null; };
       }
     });
-    return caption;
   }
 
   globalThis.OngAudio = { unlock, play, cheer, stopCheer, setEnabled, get enabled() { return enabled; } };

@@ -27,7 +27,10 @@
     <section class="game" aria-label="猪猪竞技场">
       <div class="game-head">
         <div><div class="eyebrow">PIG BUTT CLUB</div><h1>屁股竞技场<span>！</span></h1></div>
-        <div class="game-badges"><div id="arena-name" class="pill">圆台</div><div id="round-state" class="mode">人机 · 练习赛</div></div>
+        <div class="game-badges">
+          <div id="arena-name" class="pill">圆台</div><div id="round-state" class="mode">人机 · 练习赛</div>
+          <div id="weight-warning" class="weight-warning" role="status" hidden>重量告急，小心被 Ong 飞啦！</div>
+        </div>
       </div>
       <div class="hud">
         <div class="fighter"><span id="player-dot" class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
@@ -36,7 +39,8 @@
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
-        <div id="cheer-caption" class="cheer-caption" lang="yue" role="status" hidden></div>
+        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="Space 或长按"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b></button>
+        <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
         <div id="overlay" class="overlay">
           <div class="overlay-card">
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
@@ -49,11 +53,6 @@
           </div>
         </div>
       </div>
-      <div class="control-row">
-        <div class="move-tip"><b>移动</b><span>拖动擂台 / WASD / 方向键</span></div>
-        <button id="spin" class="skill" type="button"><span class="skill-icon">↻</span><span><b>螺旋冲</b><small>Space / 长按</small></span></button>
-        <button id="fart" class="skill stinky" type="button" title="每局一次，命中后眩晕 1 秒"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
-      </div>
       <div class="match-options">
         <label for="practice-mode">对战规模</label>
         <select id="practice-mode" aria-label="对战规模">
@@ -62,6 +61,7 @@
           <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
         </select>
         <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
+        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false">调整技能键</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
         <div id="cup-controls" class="cup-controls" hidden>
           <button id="cup-pause" class="icon-button" type="button">暂停</button>

@@ -27,7 +27,8 @@
   });
   const weight = (profile) => Math.max(0, stats(profile).mass * (.7 + profile.balance / 333.33) -
     (profile.wearCents || 0) / 100);
-  const cupWear = (round, random = Math.random) => 5 + Math.floor(random() * (round < 30 ? 6 : 21));
+  const WEIGHT_FLOOR = 5.5;
+  const cupWear = (current) => Math.min(current * .005, Math.max(0, current - WEIGHT_FLOOR));
 
   const polar = (radius, a) => ({ x: radius * Math.cos(a), y: radius * Math.sin(a) });
   const regular = (count, radius, offset = 0) =>
@@ -50,7 +51,7 @@
   function outside(arena, x, y, scale = 1) {
     let inside = false;
     const points = arena.points;
-    x /= scale * (arena.size || 1);
+    x /= scale * (arena.size || 1) * (arena.widthScale || 1);
     y /= scale * (arena.size || 1);
     for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
       const a = points[i], b = points[j];
@@ -110,6 +111,7 @@
     if (!mode || !roster.length || roster.length > mode.slots) throw new Error('Invalid roster');
     const count = modeKey === 'solo' ? Math.max(roster.length, 4 + Math.floor(random() * 7)) : mode.slots;
     const teams = mode.teams || count;
+    const widthScale = arena.widthScale ?? 2.1;
     const seats = Array(count).fill(null);
     roster.forEach((member, i) => {
       const team = mode.teams ? member.team ?? i % teams : i;
@@ -124,6 +126,7 @@
       const seat = team * (count / teams) + Math.floor(index / teams);
       const heading = Math.PI + seat * TAU / count;
       const spawn = polar(spawnRadius, heading);
+      if (count > 2) spawn.x *= Math.sqrt(widthScale);
       const profile = member?.profile;
       const value = profile ? stats(profile) : { stamina: 21, mass: 11 };
       const shape = profile?.shape || { ...DEFAULT_SHAPE, length: .95 + index % 4 * .045,
@@ -135,7 +138,7 @@
     });
     return {
       fighters, time: 0, duration: count === 2 ? 40 : 65, result: null, effects: [], modeKey,
-      arena: { ...arena, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
+      arena: { ...arena, widthScale, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
     };
   }
 
@@ -231,7 +234,7 @@
       attacker.wobble = defender.wobble = 1;
       attacker.impact = Math.max(attacker.impact, .55);
       defender.impact = 1;
-      game.effects.push({ kind: 'hit', attacker: attacker.id, x: from.x + nx * from.r, y: from.y + ny * from.r,
+      game.effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
         life: .49, max: .49 });
     };
     for (const a of pParts) for (const b of qParts) {
@@ -336,7 +339,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS,
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
     rearContour, rearOffset };
 })();
