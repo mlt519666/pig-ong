@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="捏一只猪猪，跳进竞技场，用屁股把对手 Ong 出圈。">
+  <title>猪猪 ONG！</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="engine.js"></script>
+  <script defer src="view.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
+    <div class="top-actions">
+      <button id="sound" class="icon-button" type="button" aria-pressed="false">音效 关</button>
+      <button id="profile-button" class="icon-button" type="button">领取猪猪</button>
+    </div>
+  </header>
+  <main>
+    <section class="game" aria-label="猪猪竞技场">
+      <div class="game-head">
+        <div><div class="eyebrow">PIG BUTT CLUB</div><h1>屁股竞技场<span>！</span></h1></div>
+        <div id="round-state" class="mode">人机 · 练习赛</div>
+      </div>
+      <div class="hud">
+        <div class="fighter"><span class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
+        <div id="timer" class="timer" aria-label="剩余时间">00:40</div>
+        <div class="fighter enemy"><span class="dot yellow"></span><div><b id="bot-name">金薯猪</b><div class="meter"><i id="bot-bar"></i></div></div></div>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="arena" aria-label="圆形擂台，支持触屏拖动和键盘操作"></canvas>
+        <div id="overlay" class="overlay">
+          <div class="overlay-card">
+            <span id="status-tag" class="eyebrow">READY TO ONG?</span>
+            <h2 id="status-title">屁股准备好了吗？</h2>
+            <p id="status-text">屁股朝前，把对手顶出圈！</p>
+            <div class="overlay-actions">
+              <button id="start" class="primary" type="button">开打！</button>
+              <button id="cup" class="secondary" type="button">Ong 大赛</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="control-row">
+        <div class="move-tip"><b>移动</b><span>拖动擂台 / WASD / 方向键</span></div>
+        <button id="spin" class="skill" type="button"><span class="skill-icon">↻</span><span><b>螺旋冲</b><small>Space / 长按</small></span></button>
+        <button id="fart" class="skill stinky" type="button"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
+      </div>
+    </section>
+    <aside class="sidebar">
+      <section class="panel pig-panel">
+        <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span></div>
+        <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
+        <div class="stat-grid">
+          <div><span>体力</span><strong id="energy-stat">100%</strong><small id="energy-level">上限 Lv. 1</small></div>
+          <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
+          <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
+        </div>
+        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
+      </section>
+      <section class="panel rank-panel">
+        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">本机</span></div>
+        <div class="rank-head"><span>猪猪</span><span>Ong 出圈</span></div>
+        <ol id="ranks"></ol>
+      </section>
+    </aside>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="profile-dialog">
+    <form id="profile-form">
+      <div class="panel-head"><h2>领取你的猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+      <p>首次使用昵称会领取一只猪猪。用同一个昵称可以切回本机存档。</p>
+      <label class="input-label">昵称<input id="nickname" required maxlength="12" placeholder="比如：糯米团"></label>
+      <button class="primary full" type="submit">领取 / 切换</button>
+    </form>
+  </dialog>
+  <dialog id="shape-dialog">
+    <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <canvas id="sculpt" width="360" height="178" aria-label="橡皮泥画框，拖动猪屁股调整长宽"></canvas>
+    <p class="dialog-tip">拖紫色捏点改长宽，用下方滑杆细调。</p>
+    <label class="range">屁股长度 <input id="length" type="range" min=".8" max="1.45" step=".01"></label>
+    <label class="range">屁股宽度 <input id="width" type="range" min=".8" max="1.38" step=".01"></label>
+    <label class="range">螺旋尾巴 <input id="curl" type="range" min=".5" max="2.3" step=".01"></label>
+    <label class="range">猪猪颜色 <input id="color" type="color"></label>
+    <div class="side-actions"><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
+  </dialog>
+  <dialog id="feed-dialog">
+    <div class="panel-head"><h2>猪猪食堂</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <p id="feed-note"></p>
+    <div class="feed-actions">
+      <button id="daily" class="primary" type="button">领取每日饲料 · 2 袋</button>
+      <button id="restore" class="secondary" type="button">喂饲料 · 1 袋</button>
+      <button id="upgrade-stamina" class="secondary" type="button">升级体力 · 3 袋</button>
+      <button id="upgrade-mass" class="secondary" type="button">升级重量 · 3 袋</button>
+    </div>
+  </dialog>
+</body>
+</html>

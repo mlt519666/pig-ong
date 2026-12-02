@@ -1,0 +1,178 @@
+(() => {
+  const { R, parts } = OngEngine;
+  const ink = '#342440';
+  const TAU = Math.PI * 2;
+
+  function oval(c, x, y, rx, ry, fill, stroke = null, width = 2.6, rotation = 0) {
+    c.beginPath();
+    c.ellipse(x, y, rx, ry, rotation, 0, TAU);
+    c.fillStyle = fill;
+    c.fill();
+    if (stroke) {
+      c.strokeStyle = stroke;
+      c.lineWidth = width;
+      c.stroke();
+    }
+  }
+
+  function line(c, points, color, width) {
+    c.beginPath();
+    c.moveTo(...points[0]);
+    points.slice(1).forEach(p => c.lineTo(...p));
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.lineCap = c.lineJoin = 'round';
+    c.stroke();
+  }
+
+  function label(c, value, x, y, size, fill, stroke = null) {
+    c.font = '900 ' + size + 'px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    if (stroke) {
+      c.strokeStyle = stroke;
+      c.lineWidth = 4;
+      c.lineJoin = 'round';
+      c.strokeText(value, x, y);
+    }
+    c.fillStyle = fill;
+    c.fillText(value, x, y);
+  }
+
+  function drawPig(c, p, time) {
+    const rear = parts(p)[2];
+    const offset = -Math.hypot(rear.x - p.x, rear.y - p.y);
+    const color = p.shape.color;
+    const j = Math.sin(time * 35) * p.wobble;
+    c.save();
+    c.translate(p.x + 3, p.y + 7);
+    c.rotate(p.a);
+    oval(c, -1, 0, 48, 23, '#35214340');
+    c.restore();
+    c.save();
+    c.translate(p.x, p.y);
+    c.rotate(p.a);
+    oval(c, 2, 0, 28, 27, color, ink);
+    for (const side of [-1, 1]) {
+      oval(c, 8, side * 23, 8, 5, '#703553', ink, 2, side * .35);
+    }
+    const rump = rear.r;
+    oval(c, offset + 1, 0, rump * (.83 + j * .08), rump * (.92 - j * .06), color, ink);
+    oval(c, offset - 4, -rump * .35, rump * .57, rump * .50, '#fffbec44');
+    c.beginPath();
+    c.moveTo(offset - rump * .77, -1);
+    c.quadraticCurveTo(offset - rump * .44, 0, offset - rump * .77, 5);
+    c.strokeStyle = '#842e565e';
+    c.lineWidth = 2;
+    c.stroke();
+    const curl = p.shape.curl;
+    const spiral = Array.from({ length: 40 }, (_, n) => {
+      const t = n / 39;
+      const a = t * TAU * (.65 + curl * .63);
+      const r = (1 - t * .74) * (6 + curl * 2);
+      return [offset - rump * .49 + Math.cos(a) * r, Math.sin(a) * r + j * 2];
+    });
+    line(c, spiral, '#882953', 2.4);
+    oval(c, 24, 0, 20, 20, color, ink);
+    for (const side of [-1, 1]) {
+      oval(c, 18, side * 13, 8, 6, color, ink, 2.1, side * .55);
+      oval(c, 18, side * 13, 4, 2, '#7a355d55', null, 0, side * .55);
+      oval(c, 29, side * 9, 2.2, 2.9, ink);
+      oval(c, 26, side * 13, 3.5, 2.4, '#f26c945e');
+    }
+    oval(c, 38, 0, 8, 9, '#ffe4e6', ink, 2);
+    for (const side of [-1, 1]) oval(c, 40, side * 3, 1.3, 1.6, '#76394d');
+    c.restore();
+    if (p.stun > 0) {
+      for (let i = 0; i < 3; i++) {
+        const a = time * 6 + i * TAU / 3;
+        label(c, '✦', p.x + Math.cos(a) * 25, p.y - 37 + Math.sin(a) * 7, 21, '#ffdd57', ink);
+      }
+    }
+  }
+
+  function arena(canvas, game, time, idle = true) {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const width = Math.max(1, Math.round(rect.width * ratio));
+    const height = Math.max(1, Math.round(rect.height * ratio));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const c = canvas.getContext('2d');
+    const w = width / ratio, h = height / ratio;
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c.fillStyle = '#d9c4f3';
+    c.fillRect(0, 0, w, h);
+    for (let x = 12; x < w; x += 22) {
+      for (let y = 12; y < h; y += 22) oval(c, x, y, 1.2, 1.2, '#6e43a23a');
+    }
+    const scale = Math.min(w / 609, h / 600);
+    c.translate(w / 2, h / 2 - 3);
+    c.scale(scale, scale);
+    oval(c, 0, 11, R + 11, R + 11, '#50316954');
+    oval(c, 0, 0, R + 9, R + 9, '#f4aeca', ink, 4);
+    oval(c, 0, 0, R, R, '#fbdfaa', '#fff1cf', 6);
+    c.save();
+    c.setLineDash([9, 9]);
+    oval(c, 0, 0, R - 14, R - 14, '#f8deac', '#a36a583e', 2);
+    c.restore();
+    oval(c, 0, 0, 174, 174, '#f7d79b', '#ad6c4a39', 2);
+    oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
+    oval(c, 0, 0, 34, 23, '#eead7a8f');
+    for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#b77d5780');
+    for (let i = 0; i < 12; i++) {
+      const a = i * TAU / 12;
+      label(c, i % 3 === 0 ? '✸' : '·', Math.cos(a) * 216, Math.sin(a) * 216, i % 3 === 0 ? 25 : 20, '#ae735a77');
+    }
+    for (const p of [game.player, game.bot]) {
+      p.trail.forEach((point, i) => {
+        c.globalAlpha = (i + 1) / p.trail.length * .3;
+        oval(c, point.x, point.y, 22, 22, '#965cdf');
+      });
+      c.globalAlpha = 1;
+      if (idle) drawPig(c, { ...p, x: p.x * 1.24, y: -120, wobble: .28 }, time);
+      else drawPig(c, p, time);
+    }
+    for (const e of game.effects) {
+      const progress = 1 - e.life / e.max;
+      c.save();
+      c.globalAlpha = 1 - progress * .9;
+      if (e.kind === 'fart') {
+        c.translate(e.x, e.y);
+        c.rotate(e.a);
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.arc(0, 0, 145, -.75, .75);
+        c.closePath();
+        c.fillStyle = '#a6c74b50';
+        c.fill();
+        for (let i = 0; i < 5; i++) {
+          const x = 15 + progress * 107 + (i % 3) * 8;
+          const y = (i - 2) * x * .24;
+          oval(c, x, y, 13 + i * 2, 11 + progress * 7, '#c4de6c', '#617427', 2);
+        }
+        label(c, '噗～', 56, 0, 23, '#effaba', '#49601b');
+      } else label(c, 'ONG!', e.x, e.y - 17 - progress * 30, 22 + progress * 7, '#fef0af', ink);
+      c.restore();
+    }
+  }
+
+  function portrait(canvas, shape, handle = false) {
+    const c = canvas.getContext('2d');
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    const x = canvas.width / 2, y = canvas.height / 2;
+    c.save();
+    c.translate(x, y);
+    c.scale(1.63, 1.63);
+    drawPig(c, { x: 0, y: 0, a: 0, shape, wobble: 0, stun: 0 }, 0);
+    const gripX = -22 - (shape.length - 1) * 16 - 25 * shape.width * .66;
+    const gripY = -25 * shape.width * .71;
+    if (handle) oval(c, gripX, gripY, 5, 5, '#7843ce', '#fff5e9', 1.8);
+    c.restore();
+    return { x: x + gripX * 1.63, y: y + gripY * 1.63 };
+  }
+
+  globalThis.OngView = { arena, portrait };
+})();
