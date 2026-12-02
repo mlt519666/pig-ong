@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './api.mjs';
@@ -12,6 +13,14 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.ONG_PORT || 8766);
 const host = process.env.ONG_HOST || '127.0.0.1';
 const databasePath = process.env.ONG_DB || resolve(root, '.ong-data', 'play.sqlite');
+const publicOrigin = process.env.ONG_PUBLIC_ORIGIN;
+const pepper = process.env.ONG_PASSWORD_PEPPER || '';
+if (publicOrigin) {
+  const url = new URL(publicOrigin);
+  if (url.protocol !== 'https:' || url.origin !== publicOrigin || pepper.length < 32) {
+    throw new Error('Set ONG_PUBLIC_ORIGIN to the exact HTTPS origin and ONG_PASSWORD_PEPPER to a stable secret of at least 32 characters.');
+  }
+}
 if (databasePath !== ':memory:') await mkdir(dirname(databasePath), { recursive: true });
 const sqlite = new DatabaseSync(databasePath);
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
@@ -55,7 +64,7 @@ const db = {
     }
   }
 };
-const gameApi = createApi(globalThis.OngEngine);
+const gameApi = createApi(globalThis.OngEngine, { requirePepper: Boolean(publicOrigin) });
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
@@ -71,13 +80,21 @@ createServer(async (req, res) => {
   try {
     const headers = new Headers(req.headers);
     headers.delete('cf-connecting-ip');
-    headers.set('cf-connecting-ip', req.socket.remoteAddress || 'local');
-    const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+    const proxyIp = req.headers['x-real-ip'];
+    headers.set('cf-connecting-ip', publicOrigin && typeof proxyIp === 'string' && isIP(proxyIp)
+      ? proxyIp : req.socket.remoteAddress || 'local');
+    const origin = publicOrigin || 'http://' + (req.headers.host || 'localhost');
+    const path = req.url || '/';
+    if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) {
+      res.writeHead(400).end();
+      return;
+    }
+    const url = new URL(origin + path);
     if (url.pathname.startsWith('/api/')) {
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const request = new Request(url, { method: req.method, headers,
         ...(hasBody ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
-      const response = await gameApi(request, db);
+      const response = await gameApi(request, db, pepper);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) Readable.fromWeb(response.body).pipe(res);
       else res.end();
@@ -90,7 +107,8 @@ createServer(async (req, res) => {
       return;
     }
     res.writeHead(200, { 'Content-Type': file[1], 'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff' });
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
     if (req.method === 'HEAD') res.end();
     else createReadStream(resolve(root, 'dist', file[0])).on('error', () => res.destroy()).pipe(res);
   } catch (error) {

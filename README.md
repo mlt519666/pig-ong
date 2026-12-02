@@ -40,3 +40,4 @@
 - [玩家说明书](dist/guide.html)
 - [需求文档](docs/PRD.md)
 - [开发文档](docs/DEVELOPMENT.md)
+- [Linux 云服务器部署](docs/ECS-DEPLOYMENT.md)

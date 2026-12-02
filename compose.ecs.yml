@@ -1,0 +1,26 @@
+services:
+  game:
+    image: node:24-bookworm-slim
+    user: node
+    working_dir: /app
+    command: ["node", "server/local.mjs"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - .env.ecs
+    environment:
+      ONG_HOST: 0.0.0.0
+      ONG_PORT: "8766"
+      ONG_DB: /data/play.sqlite
+    ports:
+      - "127.0.0.1:${ONG_BIND_PORT:-8766}:8766"
+    volumes:
+      - ./server:/app/server:ro
+      - ./dist:/app/dist:ro
+      - ./drizzle:/app/drizzle:ro
+      - ./.ong-data:/data

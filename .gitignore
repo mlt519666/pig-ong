@@ -2,3 +2,4 @@
 dist/server/
 wrangler.local.jsonc
 .wrangler/
+.env.ecs
