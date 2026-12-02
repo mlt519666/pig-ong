@@ -1,4 +1,5 @@
 const ONLINE_SESSION = 'ong_session';
+const HTTPS_SESSION = '__Host-ong-session';
 const ROOM_LIFE = 90 * 60 * 1000;
 const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
 const WIN_FEED = 2;
@@ -54,8 +55,9 @@ function equalHash(actual, expected) {
 }
 
 function sessionCookie(request, value, age) {
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return ONLINE_SESSION + '=' + value + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age + secure;
+  const https = new URL(request.url).protocol === 'https:';
+  const settings = https ? '; SameSite=None; Secure; Partitioned' : '; SameSite=Strict';
+  return (https ? HTTPS_SESSION : ONLINE_SESSION) + '=' + value + '; Path=/; HttpOnly; Max-Age=' + age + settings;
 }
 
 function sanitizeInput(input) {
@@ -81,8 +83,10 @@ export function createApi(engine, options = {}) {
     const one = (sql, ...args) => statement(sql, ...args).first();
     const all = async (sql, ...args) => (await statement(sql, ...args).all()).results;
     const run = (sql, ...args) => statement(sql, ...args).run();
-    const cookie = (request.headers.get('cookie') || '').split(';').map(part => part.trim())
-      .find(part => part.startsWith(ONLINE_SESSION + '='))?.split('=')[1];
+    const cookies = (request.headers.get('cookie') || '').split(';').map(part => part.trim());
+    const findCookie = name => cookies.find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+    const legacyCookie = findCookie(ONLINE_SESSION);
+    const cookie = findCookie(HTTPS_SESSION) || legacyCookie;
     async function limit(bucket, max, windowMs) {
       const slot = Math.floor(now / windowMs);
       const current = await one(`INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1)
@@ -99,10 +103,9 @@ export function createApi(engine, options = {}) {
     async function login(body, register) {
       const name = inputText(body.username);
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(name) || password.length > 128 ||
-          (register ? password.length < 10 : !password)) {
-        fail(400, '用户名需为 2–20 个字母、汉字、数字、下划线或短横线。密码至少 10 个字符。');
-      }
+      if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(name)) fail(400, '用户名需要 2–20 个字母、汉字、数字、下划线或短横线。');
+      if (register && password.length < 10) fail(400, '注册密码至少需要 10 个字符。');
+      if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
       const ip = request.headers.get('cf-connecting-ip') || 'local';
       await limit('ip:' + await digest(ip), register ? 20 : 55, 15 * 60_000);
@@ -284,7 +287,9 @@ export function createApi(engine, options = {}) {
       const me = await user();
       if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null });
       if (method === 'POST' && route[0] === 'logout') {
-        if (me) await run('DELETE FROM sessions WHERE token_hash=?', await digest(cookie));
+        const tokens = [...new Set([cookie, legacyCookie])].filter(token => /^[a-f0-9]{64}$/.test(token || ''));
+        if (tokens.length) await db.batch(await Promise.all(tokens.map(async token =>
+          statement('DELETE FROM sessions WHERE token_hash=?', await digest(token)))));
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
       }
       if (!me) fail(401, '请先登录。');
