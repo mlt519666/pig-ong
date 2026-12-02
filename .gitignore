@@ -1,2 +1,4 @@
 .ong-data/
 dist/server/
+wrangler.local.jsonc
+.wrangler/
