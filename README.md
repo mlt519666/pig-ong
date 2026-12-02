@@ -2,6 +2,8 @@
 
 这是一个可以用键盘、鼠标和触屏玩的 2D 猪猪对抗原型。
 
+在线入口：[Cloudflare 联机版](https://pig-ong-arena.pig-ong.workers.dev/) · [Sites 备用联机版](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。两处账号和战绩独立，好友约局请使用同一入口。
+
 ## 运行
 
 使用 Node.js 24。在项目目录运行 `node server/local.mjs`，打开终端显示的本机地址。SQLite 默认写入 `.ong-data/`，可用 `ONG_PORT` 更换端口。可在两个独立的浏览器会话中注册账号，使用同一个服务实例测试好友联机。

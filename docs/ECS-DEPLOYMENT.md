@@ -48,6 +48,27 @@ location / {
 
 配置后先校验并重载反向代理，再用实际域名请求 `/api/me`。成功时应看到 `{"available":true,"me":null}`。用两个账号验证注册、添加好友、进入同一场比赛和排行榜。
 
+### 使用 Nginx 备用 HTTPS 端口
+
+如果已经具备公网接入条件，但 443 需要留给其他业务，可以让 Nginx 在 8443 提供游戏服务。后端仍使用回环地址。在安全组和防火墙允许 TCP 8443，将 `ONG_PUBLIC_ORIGIN` 设为 `https://play.example.com:8443` 后重新启动游戏服务。证书可通过域名 DNS 验证申请和续期，或使用已配置自动续期的域名证书。
+
+```nginx
+server {
+    listen 8443 ssl;
+    server_name play.example.com;
+    ssl_certificate /etc/letsencrypt/live/play.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/play.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8766;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+通过 `sudo nginx -t` 校验配置，重载后检查 `https://play.example.com:8443/api/me`。广州等中国内地实例的公开网站仍须满足备案和接入要求，直接访问公网 IP 或改用 8443 同样适用。
+
 ## 官方参考
 
 - [阿里云 ECS 安全组入站规则](https://www.alibabacloud.com/help/en/ecs/user-guide/security-group-rules)
