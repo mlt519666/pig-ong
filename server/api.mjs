@@ -104,7 +104,7 @@ export function createApi(engine, options = {}) {
       const name = inputText(body.username);
       const password = typeof body.password === 'string' ? body.password : '';
       if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(name)) fail(400, '用户名需要 2–20 个字母、汉字、数字、下划线或短横线。');
-      if (register && password.length < 10) fail(400, '注册密码至少需要 10 个字符。');
+      if (register && password.length < 6) fail(400, '注册密码至少需要 6 个字符。');
       if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
       const ip = request.headers.get('cf-connecting-ip') || 'local';
@@ -293,6 +293,18 @@ export function createApi(engine, options = {}) {
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
       }
       if (!me) fail(401, '请先登录。');
+      if (route.length === 1 && route[0] === 'leaderboard' && method === 'GET') {
+        const page = url.searchParams.get('page') ?? '1';
+        if (!/^[1-9]\d{0,8}$/.test(page)) fail(400, '页码无效。');
+        const pageSize = 20;
+        const offset = (Number(page) - 1) * pageSize;
+        const entries = await all(`SELECT id, display_name, rings FROM accounts
+          ORDER BY rings DESC, handle ASC LIMIT ? OFFSET ?`, pageSize + 1, offset);
+        return response({ page: Number(page), hasNext: entries.length > pageSize,
+          players: entries.slice(0, pageSize).map((entry, index) => ({
+            rank: offset + index + 1, name: entry.display_name, rings: entry.rings, self: entry.id === me.id
+          })) });
+      }
       if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
       if (route[0] === 'rooms') return await roomsHandler(me, body);
       if (route[0] === 'shape' && method === 'POST') {
