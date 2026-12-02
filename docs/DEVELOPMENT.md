@@ -10,7 +10,7 @@
 | `dist/engine.js` | 独立于 DOM 的对局状态、属性换算、AI、碰撞、出圈与结算 |
 | `dist/view.js` | Canvas 2D 绘制，按设备像素比例缩放，造型和战斗画面复用猪猪绘制逻辑 |
 | `dist/audio.js` | Web Audio 合成开赛、撞击、臭屁、倒计时节拍和结算音效 |
-| `dist/sounds/` 与 `dist/guide.html` | 场边、获胜的掌声 MP3 与在线玩家说明书 |
+| `dist/sounds/` 与 `dist/guide.html` | 赛中、获胜的短旋律 MP3 与在线玩家说明书 |
 | `dist/game.js` | 键盘与 Pointer Events、固定步长驱动、UI、赛事流程、本机存档 |
 | `dist/online.js` | 注册、登录、好友申请、房间和同步输入 |
 | `server/api.mjs` | 会话、好友、邀请、房间和服务端权威模拟 |
@@ -29,7 +29,7 @@
 - 局内体力按输入和持续时间消耗，每局开始补满。重量由属性、存档状态和大赛损耗决定。主动 Ong 的击退速度与受击方有效重量成反比。
 - 造型缓存 `length, width, curl, color` 和可选的 `clay`。旧存档省略 `clay` 时以原轮廓绘制。捏猪以 32 个径向采样记录局部变形。拖动向量投影到各采样方向，按离抓点的角距离衰减，前侧约束保持轮廓与身体相连。战斗用覆盖变形轮廓和抖动的保守圆形碰撞壳，凹窝处的碰撞间隙可能较宽。
 - 臭屁以屁股圆心向后张开扇形，在释放的模拟步测试目标形状圆。命中禁用控制 1 秒，后续位移仍按惯性和碰撞更新。
-- 音频上下文由「开打」或音效开关解锁。两段现场掌声 MP3 取自 Amada44 的 CC0 录音，经过剪辑和淡入淡出后随游戏发布。Worker 内嵌二进制音频，静音偏好用 `pig-ong-audio` 存储。[录音原件](https://commons.wikimedia.org/wiki/File:Sound_Effects_-_Applause_after_a_concert.ogg)
+- 音频上下文由「开打」或音效开关解锁。两段原创短旋律使用有衰减的合成拨弦音色。Worker 内嵌二进制音频，静音偏好用 `pig-ong-audio` 存储。
 
 ## 本机数据
 

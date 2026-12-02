@@ -205,8 +205,7 @@
         drawPig(c, pose, time);
         if (p.color && !p.out) {
           const size = Math.max(15, 9 / scale);
-          const name = scale < .45 ? p.name.replace(/^陪练猪 /, '#') : p.name;
-          label(c, p.id === game.self ? '你' : Array.from(name).slice(0, 12).join(''),
+          label(c, p.id === game.self ? '你' : Array.from(p.name).slice(0, 12).join(''),
             p.x, p.y + 41, size, p.color, '#fff4e0');
         }
       }

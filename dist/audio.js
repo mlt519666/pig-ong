@@ -1,4 +1,4 @@
-// Arena cues and short crowd recordings share the mute control.
+// Arena cues and short musical stingers share the mute control.
 (() => {
   let audio, master, enabled = true;
   let crowd = null, crowdRevision = 0;

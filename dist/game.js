@@ -3,7 +3,6 @@
   const { DEFAULT_SHAPE, clamp } = OngEngine;
   const KEY = 'pig-ong-v1';
   const guest = '__guest__';
-  const names = ['金薯猪', '滚滚队长', '螺旋大福'];
   const newPig = (name) => ({
     name, stamina: 1, mass: 1, energy: 100, balance: 100,
     feed: 2, daily: '', rings: 0, crowns: 0, shape: { ...DEFAULT_SHAPE }
@@ -252,8 +251,8 @@
     OngAudio.play('start');
     $('round-state').textContent = mode === 'cup'
       ? 'Ong 大赛 · ' + OngEngine.MODES[chosen].label + ' · 第 ' + (round + 1) + ' 局' :
-      mode === 'field' ? '人机 · ' + OngEngine.MODES[game.modeKey].label : '人机 · 练习赛';
-    $('bot-name').textContent = largeMatch ? '对方在场' : names[round % names.length];
+      mode === 'field' ? OngEngine.MODES[game.modeKey].label : '练习赛';
+    $('bot-name').textContent = largeMatch ? '对方在场' : game.bot.name;
     showFighterColors();
     $('overlay').hidden = true;
     $('leave-spectate').hidden = true;
@@ -572,8 +571,8 @@
     renderProfile();
     $('arena-name').textContent = game.arena.name;
     const selected = OngEngine.MODES[$('practice-mode').value];
-    $('round-state').textContent = selected ? '人机 · ' + selected.label : '人机 · 练习赛';
-    $('bot-name').textContent = names[0];
+    $('round-state').textContent = selected?.label || '练习赛';
+    $('bot-name').textContent = game.bot.name;
     showFighterColors();
     $('timer').textContent = '00:40';
     $('timer').setAttribute('aria-label', '剩余时间');

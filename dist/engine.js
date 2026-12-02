@@ -89,6 +89,14 @@
       idle: 0, exhausted: false, turn: 0, gait: 0, impact: 0, out: false, ko: 0 };
   }
 
+  const botNames = ['花开富贵', '多多益善', '每天666', '好事发生', '喜气洋洋', '今天真棒', '乐在其中',
+    '元气满满', '好运来敲门', '一路顺风', '勇往直前', '笑口常开', '福气满满', '满载而归',
+    '甜甜好运', '阳光正好', '金榜题名', '大吉大利', '和和美美', '万事顺遂', '开心加倍',
+    '向阳的小猪', '快乐小团子', '平安喜乐', '逢考必过', '好运加餐', '明天更好', '天天好心情'];
+  function drawBotName(pool, random) {
+    return pool.splice(Math.floor(random() * pool.length), 1)[0];
+  }
+
   function create(profile, bracket = 0, arena = arenas[0]) {
     const { stamina } = stats(profile);
     const game = {
@@ -101,7 +109,8 @@
     };
     game.bot.y = bracket * -37;
     Object.assign(game.player, { id: 'player', team: 0 });
-    Object.assign(game.bot, { id: 'bot', team: 1, bot: true });
+    const availableNames = botNames.filter(name => name !== profile.name);
+    Object.assign(game.bot, { id: 'bot', team: 1, bot: true, name: drawBotName(availableNames, Math.random) });
     game.fighters = [game.player, game.bot];
     return game;
   }
@@ -120,6 +129,7 @@
       seats[free] = member;
     });
     const spawnRadius = count === 2 ? 87 : count <= 6 ? 154 : 197;
+    const availableNames = botNames.filter(name => !roster.some(member => member.name === name));
     const fighters = Array.from({ length: count }, (_, index) => {
       const member = seats[index];
       const team = index % teams;
@@ -133,7 +143,7 @@
         width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 };
       const fighter = pig(spawn.x, heading, shape, value.stamina, profile ? Math.max(1, weight(profile)) : value.mass);
       return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
-        name: member?.name ?? '陪练猪 ' + (index + 1), bot: !member,
+        name: member?.name ?? drawBotName(availableNames, random), bot: !member,
         team, color: COLORS[team], coat: COATS[team], mark: MARKS[team] });
     });
     return {
