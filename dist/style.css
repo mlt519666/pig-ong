@@ -39,6 +39,7 @@ h1 span { color: #7a4bdd; }
 h2 { font-size: 20px; font-weight: 950; }
 .mode, .pill { padding: 5px 9px; border-radius: 999px; white-space: nowrap; font-size: 13px; font-weight: 850; color: #59358a; background: #f0e4ff; border: 1px solid #d8bff7; }
 .mode { background: #fff8ea; border-color: #e0cdb5; }
+.game-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .hud { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 10px 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .fighter { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
 .fighter > div { min-width: 0; width: min(130px, 100%); }
@@ -91,7 +92,12 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
 .input-label { display: grid; gap: 7px; margin-bottom: 15px; font-weight: 800; }
 .input-label input { padding: 9px; border: 1px solid var(--ink); border-radius: 8px; }
 .full { width: 100%; }
-#sculpt { display: block; width: 100%; height: auto; border-radius: 12px; background: #f2dcfb; touch-action: none; }
+#shape-dialog { width: min(690px, calc(100% - 24px)); }
+#sculpt { display: block; width: 100%; height: auto; border: 2px solid #c9a7e9; border-radius: 14px; background: radial-gradient(ellipse, #faedff, #ead5f8); touch-action: none; cursor: grab; }
+#sculpt.is-dragging { cursor: grabbing; }
+.shape-options { padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; }
+.shape-options summary { cursor: pointer; font-weight: 750; }
+.shape-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 1px 18px; padding-top: 6px; }
 .dialog-tip { font-size: 14px; margin: 6px 0 8px; }
 .range { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; min-height: 34px; font-weight: 700; }
 .range input { min-width: 0; accent-color: #7543cd; }
@@ -106,6 +112,7 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
   main > * { width: 100%; }
   .top { min-height: 54px; padding: 7px 12px; }
   .game-head { padding: 11px 12px; }
+  .game-badges { max-width: 125px; }
   .stage { height: clamp(285px, 49dvh, 440px); }
   .hud { padding: 8px 10px; }
   .control-row { padding: 8px; gap: 5px; }

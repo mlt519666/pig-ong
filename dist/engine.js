@@ -1,6 +1,9 @@
 // The simulation uses arena units and seconds, independent of canvas pixels.
 (() => {
   const R = 264;
+  const STUN_SECONDS = 1;
+  const SCULPT_POINTS = 32;
+  const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -10,15 +13,68 @@
     mass: 10 + profile.mass
   });
 
+  const polar = (radius, a) => ({ x: radius * Math.cos(a), y: radius * Math.sin(a) });
+  const regular = (count, radius, offset = 0) =>
+    Array.from({ length: count }, (_, i) => polar(radius, offset + i * TAU / count));
+  const arenas = [
+    { name: '圆台', points: regular(96, R) },
+    { name: '方台', points: regular(4, 274, Math.PI / 4) },
+    { name: '六角台', points: regular(6, 272) },
+    { name: '波浪台', points: regular(96, 1).map(({ x, y }) => {
+      const a = Math.atan2(y, x);
+      return polar(245 + 14 * Math.sin(3 * a + .55) + 10 * Math.sin(5 * a - .8), a);
+    }) }
+  ];
+
+  function nextArena(previous, random = Math.random) {
+    const options = arenas.filter(arena => arena !== previous);
+    return options[Math.floor(random() * options.length)];
+  }
+
+  function outside(arena, x, y, scale = 1) {
+    let inside = false;
+    const points = arena.points;
+    x /= scale;
+    y /= scale;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const a = points[i], b = points[j];
+      if (Math.abs((x - a.x) * (b.y - a.y) - (y - a.y) * (b.x - a.x)) < 1e-6 &&
+          x >= Math.min(a.x, b.x) && x <= Math.max(a.x, b.x) &&
+          y >= Math.min(a.y, b.y) && y <= Math.max(a.y, b.y)) return false;
+      if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {
+        inside = !inside;
+      }
+    }
+    return !inside;
+  }
+
+  const rearOffset = (shape) => -22 - (shape.length - 1) * 16;
+  const contourSamples = Array.from({ length: SCULPT_POINTS }, (_, i) => i * TAU / SCULPT_POINTS);
+  function rearContour(shape) {
+    const r = 25 * shape.width;
+    return contourSamples.map((a, i) => {
+      const radius = r / Math.hypot(Math.cos(a) / .83, Math.sin(a) / .92);
+      const pull = shape.clay?.[i];
+      return { ...polar(radius + (Number.isFinite(pull) ? clamp(pull, -10, 17) : 0), a), a };
+    });
+  }
+
+  function rearRadius(shape) {
+    const base = 25 * shape.width;
+    if (!shape.clay?.some(Boolean)) return base;
+    // Cover the whole deformed outline, including the small impact animation.
+    return Math.max(base, ...rearContour(shape).map(p => Math.hypot(p.x, p.y) * 1.08 + 1.4));
+  }
+
   function pig(x, a, shape, stamina, mass) {
-    return { x, y: 0, vx: 0, vy: 0, a, shape, stamina, maxStamina: stamina,
+    return { x, y: 0, vx: 0, vy: 0, a, shape, rearRadius: rearRadius(shape), stamina, maxStamina: stamina,
       mass, stun: 0, fart: true, hit: 0, wobble: 0, boost: 0, boostWait: 0, trail: [] };
   }
 
-  function create(profile, bracket = 0) {
+  function create(profile, bracket = 0, arena = arenas[0]) {
     const { stamina, mass } = stats(profile);
     const game = {
-      time: 0, result: null, effects: [],
+      time: 0, result: null, effects: [], arena,
       player: pig(-87, Math.PI, { ...profile.shape },
         stamina * profile.energy / 100, mass * (.7 + profile.balance / 333.33)),
       bot: pig(87, 0, { length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' },
@@ -36,12 +92,11 @@
     return [
       at(24, 23, 'head'),
       at(1, 29, 'body'),
-      at(-22 - (p.shape.length - 1) * 16, 25 * p.shape.width, 'rear')
+      at(rearOffset(p.shape), p.rearRadius ?? rearRadius(p.shape), 'rear')
     ];
   }
 
   function steer(p, input, dt) {
-    p.stun = Math.max(0, p.stun - dt);
     p.hit = Math.max(0, p.hit - dt);
     p.wobble *= Math.exp(-7 * dt);
     p.boost = Math.max(0, p.boost - dt);
@@ -86,7 +141,7 @@
       return d <= 145 + part.r &&
         Math.abs(angle(Math.atan2(part.y - rear.y, part.x - rear.x) - a)) <= .75;
     });
-    if (hits) q.stun = 2;
+    if (hits) q.stun = STUN_SECONDS;
   }
 
   function resolve(p, q, effects) {
@@ -148,7 +203,7 @@
     const rhythm = Math.sin(game.time * (2.5 + game.bracket * .23));
     const tangent = Math.cos(game.time * 3.6) * (rhythm < -.1 ? 82 : 18 + game.bracket * 22);
     const botAngle = Math.atan2(p.y - q.y, p.x - q.x);
-    const botSpeed = rhythm > -.52 || Math.hypot(q.x, q.y) > 210 ? .70 + game.bracket * .08 : -.5;
+    const botSpeed = rhythm > -.52 || outside(game.arena, q.x, q.y, .81) ? .70 + game.bracket * .08 : -.5;
     const aim = botAngle + Math.atan2(tangent, Math.max(d, 30));
     if (input.boost && !p.stun && p.stamina > 0 && !p.boostWait) {
       p.boost = .65;
@@ -159,15 +214,17 @@
     steer(p, input, dt);
     steer(q, { x: Math.cos(aim) * botSpeed, y: Math.sin(aim) * botSpeed }, dt);
     resolve(p, q, game.effects);
+    for (const pig of [p, q]) pig.stun = pig.stun > dt + 1e-9 ? pig.stun - dt : 0;
     for (const e of game.effects) e.life -= dt;
     game.effects = game.effects.filter(e => e.life > 0);
-    const pEdge = Math.hypot(p.x, p.y), qEdge = Math.hypot(q.x, q.y);
-    if (pEdge > R || qEdge > R) {
-      game.result = { winner: pEdge > R && qEdge > R ? 'draw' : qEdge > R ? 'player' : 'bot', reason: 'ring' };
+    const pEdge = outside(game.arena, p.x, p.y), qEdge = outside(game.arena, q.x, q.y);
+    if (pEdge || qEdge) {
+      game.result = { winner: pEdge && qEdge ? 'draw' : qEdge ? 'player' : 'bot', reason: 'ring' };
     } else if (game.time >= 40) {
       game.result = { winner: 'draw', reason: 'time' };
     }
   }
 
-  globalThis.OngEngine = { R, DEFAULT_SHAPE, clamp, angle, distance, stats, parts, create, update };
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, clamp, angle,
+    distance, stats, parts, create, update, nextArena, outside, rearContour, rearOffset };
 })();

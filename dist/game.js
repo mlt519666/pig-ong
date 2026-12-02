@@ -24,9 +24,10 @@
   let mode = 'practice', round = 0, phase = 'idle';
   let game = OngEngine.create(profile), pressed = new Set();
   let drag = null, sculptDrag = null, spinPointer = false;
-  let wantFart = false, wantBoost = false, draft = null, grip = null;
-  let audio = null, sound = false, toastTimer;
-  let last = 0, accumulator = 0, previousHit = false;
+  let wantFart = false, wantBoost = false, draft = null, sculptView = null;
+  let sculptHistory = [];
+  let toastTimer, previousArena = null;
+  let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
   const stage = $('arena');
   const sculpt = $('sculpt');
@@ -36,20 +37,6 @@
     $('toast').hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
-  }
-
-  function tone(high = true) {
-    if (!audio || !sound) return;
-    const note = audio.createOscillator(), volume = audio.createGain();
-    const now = audio.currentTime;
-    note.type = high ? 'triangle' : 'sawtooth';
-    note.frequency.setValueAtTime(high ? 430 : 160, now);
-    note.frequency.exponentialRampToValueAtTime(high ? 210 : 58, now + .15);
-    volume.gain.setValueAtTime(.13, now);
-    volume.gain.exponentialRampToValueAtTime(.001, now + .19);
-    note.connect(volume).connect(audio.destination);
-    note.start(now);
-    note.stop(now + .2);
   }
 
   function renderProfile() {
@@ -93,9 +80,13 @@
     phase = 'active';
     accumulator = 0;
     lastHud = '';
-    previousHit = false;
+    nextPulse = .65;
     resetInput();
-    game = OngEngine.create(profile, mode === 'cup' ? round : 0);
+    previousArena = OngEngine.nextArena(previousArena);
+    game = OngEngine.create(profile, mode === 'cup' ? round : 0, previousArena);
+    $('arena-name').textContent = game.arena.name;
+    OngAudio.unlock();
+    OngAudio.play('start');
     $('round-state').textContent = mode === 'cup' ? 'Ong 大赛 · ' + (round + 1) + '/3' : '人机 · 练习赛';
     $('bot-name').textContent = names[round];
     $('overlay').hidden = true;
@@ -118,6 +109,7 @@
   function finish() {
     phase = 'result';
     resetInput();
+    OngAudio.play(game.result.winner);
     const won = game.result.winner === 'player';
     const draw = game.result.winner === 'draw';
     const next = won && mode === 'cup' && round < 2;
@@ -150,7 +142,6 @@
     const input = { x: (drag?.x || 0) + x, y: (drag?.y || 0) + y,
       spin: spinPointer || down('Space'), fart: wantFart, boost: wantBoost };
     wantFart = wantBoost = false;
-    if (input.fart && game.player.fart && !game.player.stun) tone(false);
     return input;
   };
 
@@ -162,10 +153,15 @@
       while (accumulator >= 1 / 120 && phase === 'active') {
         OngEngine.update(game, readInput(), 1 / 120);
         accumulator -= 1 / 120;
-        const hit = game.effects.some(e => e.kind === 'hit' && e.life > .44);
-        if (hit && !previousHit) tone();
-        previousHit = hit;
+        for (const effect of game.effects) {
+          if (effect.life >= effect.max - 1 / 120 - 1e-7) OngAudio.play(effect.kind);
+        }
         if (game.result) finish();
+      }
+      if (phase === 'active' && game.time >= nextPulse) {
+        const hurry = game.time >= 30;
+        OngAudio.play(hurry ? 'hurry' : 'pulse');
+        nextPulse = game.time + (hurry ? .32 : .63);
       }
       const p = game.player, q = game.bot;
       const t = Math.max(0, Math.ceil(40 - game.time));
@@ -248,15 +244,15 @@
   $('cup').onclick = () => begin('cup');
   $('spin').disabled = $('fart').disabled = true;
 
+  function renderSound() {
+    $('sound').textContent = '音效 ' + (OngAudio.enabled ? '开' : '关');
+    $('sound').setAttribute('aria-pressed', String(OngAudio.enabled));
+  }
   $('sound').onclick = () => {
-    const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!Audio) return say('此浏览器不支持合成音效。');
-    audio ||= new Audio();
-    sound = !sound;
-    if (sound) audio.resume().catch(() => {});
-    $('sound').textContent = '音效 ' + (sound ? '开' : '关');
-    $('sound').setAttribute('aria-pressed', String(sound));
+    OngAudio.setEnabled(!OngAudio.enabled);
+    renderSound();
   };
+  renderSound();
 
   document.querySelectorAll('[data-close]').forEach(button => {
     button.onclick = () => button.closest('dialog').close();
@@ -286,6 +282,7 @@
   function showIdle() {
     phase = 'idle';
     game = OngEngine.create(profile);
+    $('arena-name').textContent = game.arena.name;
     $('round-state').textContent = '人机 · 练习赛';
     $('bot-name').textContent = names[0];
     $('timer').textContent = '00:40';
@@ -295,46 +292,90 @@
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
+  const copyShape = (shape) => ({ ...shape, ...(shape.clay ? { clay: [...shape.clay] } : {}) });
+  function paintSculpt() {
+    sculptView = OngView.portrait(sculpt, draft, true);
+  }
   function renderDraft() {
     fields.forEach(field => { $(field).value = draft[field]; });
-    grip = OngView.portrait(sculpt, draft, true);
+    $('shape-undo').disabled = sculptHistory.length === 0;
+    paintSculpt();
   }
   $('customize').onclick = () => {
-    draft = { ...profile.shape };
+    draft = copyShape(profile.shape);
+    sculptHistory = [];
     renderDraft();
     $('shape-dialog').showModal();
   };
   fields.forEach(field => {
     $(field).oninput = () => {
       draft[field] = field === 'color' ? $(field).value : Number($(field).value);
-      grip = OngView.portrait(sculpt, draft, true);
+      paintSculpt();
     };
   });
   function sculptPoint(e) {
     const r = sculpt.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / r.width * sculpt.width, y: (e.clientY - r.top) / r.height * sculpt.height };
+    const x = (e.clientX - r.left) / r.width * sculpt.width;
+    const y = (e.clientY - r.top) / r.height * sculpt.height;
+    if (x < 0 || y < 0 || x > sculpt.width || y > sculpt.height) return null;
+    return { x: (x - sculptView.x) / sculptView.scale - OngEngine.rearOffset(draft),
+      y: (y - sculptView.y) / sculptView.scale };
   }
+  const frontAnchor = (a) => clamp((.82 - Math.cos(a)) / .74, 0, 1);
+
   sculpt.onpointerdown = (e) => {
+    if (sculptDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const p = sculptPoint(e);
-    if (Math.hypot(p.x - grip.x, p.y - grip.y) > 44) return;
+    if (!p) return;
+    const samples = OngEngine.rearContour(draft);
+    const closest = samples.reduce((a, b) => OngEngine.distance(p, a) < OngEngine.distance(p, b) ? a : b);
+    if (OngEngine.distance(p, closest) > 10 || frontAnchor(closest.a) < .15) return;
     sculpt.setPointerCapture(e.pointerId);
-    sculptDrag = { id: e.pointerId, ...p, length: draft.length, width: draft.width };
+    const before = copyShape(draft);
+    const values = draft.clay ?? Array(OngEngine.SCULPT_POINTS).fill(0);
+    const brush = samples.map(({ a }) => {
+      const delta = OngEngine.angle(a - closest.a);
+      return { cos: Math.cos(a), sin: Math.sin(a),
+        weight: Math.exp(-.5 * (delta / .42) ** 2) * frontAnchor(a) };
+    });
+    sculptDrag = { id: e.pointerId, ...p, before, values, brush, changed: false };
+    sculpt.classList.add('is-dragging');
   };
   sculpt.onpointermove = (e) => {
     if (sculptDrag?.id !== e.pointerId) return;
     const p = sculptPoint(e);
-    const widthChange = (sculptDrag.y - p.y) / 37;
-    draft.width = clamp(sculptDrag.width + widthChange, .8, 1.38);
-    draft.length = clamp(sculptDrag.length + (sculptDrag.x - p.x) / 31 -
-      (draft.width - sculptDrag.width) * 1.03, .8, 1.45);
+    if (!p) return;
+    const dx = p.x - sculptDrag.x, dy = p.y - sculptDrag.y;
+    draft.clay = sculptDrag.brush.map(({ cos, sin, weight }, i) =>
+      Math.round(clamp(sculptDrag.values[i] + (dx * cos + dy * sin) * weight, -10, 17) * 100) / 100);
+    sculptDrag.changed = draft.clay.some((value, i) => value !== sculptDrag.values[i]);
+    paintSculpt();
+  };
+  function endSculpt() {
+    if (!sculptDrag) return;
+    if (sculptDrag.changed) sculptHistory.push(sculptDrag.before);
+    sculptDrag = null;
+    sculpt.classList.remove('is-dragging');
+    $('shape-undo').disabled = sculptHistory.length === 0;
+  }
+  for (const e of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    sculpt.addEventListener(e, event => { if (sculptDrag?.id === event.pointerId) endSculpt(); });
+  }
+  $('shape-dialog').addEventListener('close', endSculpt);
+  $('shape-undo').onclick = () => {
+    if (!sculptHistory.length) return;
+    const previous = sculptHistory.pop();
+    if (previous.clay) draft.clay = previous.clay;
+    else delete draft.clay;
     renderDraft();
   };
-  for (const e of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    sculpt.addEventListener(e, () => { sculptDrag = null; });
-  }
-  $('shape-reset').onclick = () => { draft = { ...DEFAULT_SHAPE }; renderDraft(); };
+  $('shape-reset').onclick = () => {
+    draft = { ...DEFAULT_SHAPE };
+    sculptHistory = [];
+    renderDraft();
+  };
   $('shape-save').onclick = () => {
-    profile.shape = { ...draft };
+    profile.shape = copyShape(draft);
     save();
     renderProfile();
     if (phase === 'idle') game = OngEngine.create(profile);

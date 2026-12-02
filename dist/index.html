@@ -8,13 +8,14 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
   <script defer src="view.js"></script>
+  <script defer src="audio.js"></script>
   <script defer src="game.js"></script>
 </head>
 <body>
   <header class="top">
     <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
     <div class="top-actions">
-      <button id="sound" class="icon-button" type="button" aria-pressed="false">音效 关</button>
+      <button id="sound" class="icon-button" type="button" aria-pressed="true">音效 开</button>
       <button id="profile-button" class="icon-button" type="button">领取猪猪</button>
     </div>
   </header>
@@ -22,7 +23,7 @@
     <section class="game" aria-label="猪猪竞技场">
       <div class="game-head">
         <div><div class="eyebrow">PIG BUTT CLUB</div><h1>屁股竞技场<span>！</span></h1></div>
-        <div id="round-state" class="mode">人机 · 练习赛</div>
+        <div class="game-badges"><div id="arena-name" class="pill">圆台</div><div id="round-state" class="mode">人机 · 练习赛</div></div>
       </div>
       <div class="hud">
         <div class="fighter"><span class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
@@ -30,7 +31,7 @@
         <div class="fighter enemy"><span class="dot yellow"></span><div><b id="bot-name">金薯猪</b><div class="meter"><i id="bot-bar"></i></div></div></div>
       </div>
       <div class="stage" id="stage">
-        <canvas id="arena" aria-label="圆形擂台，支持触屏拖动和键盘操作"></canvas>
+        <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
         <div id="overlay" class="overlay">
           <div class="overlay-card">
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
@@ -46,7 +47,7 @@
       <div class="control-row">
         <div class="move-tip"><b>移动</b><span>拖动擂台 / WASD / 方向键</span></div>
         <button id="spin" class="skill" type="button"><span class="skill-icon">↻</span><span><b>螺旋冲</b><small>Space / 长按</small></span></button>
-        <button id="fart" class="skill stinky" type="button"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
+        <button id="fart" class="skill stinky" type="button" title="每局一次，命中后眩晕 1 秒"><span class="skill-icon">✳</span><span><b>臭屁</b><small id="fart-label">F / 每局 1 次</small></span></button>
       </div>
     </section>
     <aside class="sidebar">
@@ -78,13 +79,18 @@
   </dialog>
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-    <canvas id="sculpt" width="360" height="178" aria-label="橡皮泥画框，拖动猪屁股调整长宽"></canvas>
-    <p class="dialog-tip">拖紫色捏点改长宽，用下方滑杆细调。</p>
-    <label class="range">屁股长度 <input id="length" type="range" min=".8" max="1.45" step=".01"></label>
-    <label class="range">屁股宽度 <input id="width" type="range" min=".8" max="1.38" step=".01"></label>
-    <label class="range">螺旋尾巴 <input id="curl" type="range" min=".5" max="2.3" step=".01"></label>
-    <label class="range">猪猪颜色 <input id="color" type="color"></label>
-    <div class="side-actions"><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
+    <canvas id="sculpt" width="620" height="320" aria-label="橡皮泥画框，在框内拖拽屁股边缘可改变局部轮廓"></canvas>
+    <p class="dialog-tip">抓住紫色轮廓，向外拉出一块，向内推个凹窝。可以在不同位置反复捏。</p>
+    <details class="shape-options">
+      <summary>长宽、尾巴与颜色</summary>
+      <div class="shape-fields">
+        <label class="range">屁股长度 <input id="length" type="range" min=".8" max="1.45" step=".01"></label>
+        <label class="range">屁股宽度 <input id="width" type="range" min=".8" max="1.38" step=".01"></label>
+        <label class="range">螺旋尾巴 <input id="curl" type="range" min=".5" max="2.3" step=".01"></label>
+        <label class="range">猪猪颜色 <input id="color" type="color"></label>
+      </div>
+    </details>
+    <div class="side-actions"><button id="shape-undo" class="secondary" type="button">撤销一笔</button><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
   </dialog>
   <dialog id="feed-dialog">
     <div class="panel-head"><h2>猪猪食堂</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>

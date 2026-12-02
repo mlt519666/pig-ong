@@ -1,5 +1,5 @@
 (() => {
-  const { R, parts } = OngEngine;
+  const { rearContour, rearOffset } = OngEngine;
   const ink = '#342440';
   const TAU = Math.PI * 2;
 
@@ -39,9 +39,22 @@
     c.fillText(value, x, y);
   }
 
-  function drawPig(c, p, time) {
-    const rear = parts(p)[2];
-    const offset = -Math.hypot(rear.x - p.x, rear.y - p.y);
+  function rearPath(c, contour, offset, wobble = 0) {
+    const points = contour.map(({ x, y }) => ({
+      x: offset + x * (1 + wobble * .08), y: y * (1 - wobble * .06)
+    }));
+    const last = points[points.length - 1];
+    c.beginPath();
+    c.moveTo((last.x + points[0].x) / 2, (last.y + points[0].y) / 2);
+    points.forEach((p, i) => {
+      const next = points[(i + 1) % points.length];
+      c.quadraticCurveTo(p.x, p.y, (p.x + next.x) / 2, (p.y + next.y) / 2);
+    });
+    c.closePath();
+  }
+
+  function drawPig(c, p, time, editing = false) {
+    const offset = rearOffset(p.shape);
     const color = p.shape.color;
     const j = Math.sin(time * 35) * p.wobble;
     c.save();
@@ -56,8 +69,15 @@
     for (const side of [-1, 1]) {
       oval(c, 8, side * 23, 8, 5, '#703553', ink, 2, side * .35);
     }
-    const rump = rear.r;
-    oval(c, offset + 1, 0, rump * (.83 + j * .08), rump * (.92 - j * .06), color, ink);
+    const rump = 25 * p.shape.width;
+    rearPath(c, rearContour(p.shape), offset, j);
+    c.fillStyle = color;
+    c.fill();
+    c.strokeStyle = editing ? '#7442ab' : ink;
+    c.lineWidth = 2.6;
+    c.stroke();
+    c.save();
+    c.clip();
     oval(c, offset - 4, -rump * .35, rump * .57, rump * .50, '#fffbec44');
     c.beginPath();
     c.moveTo(offset - rump * .77, -1);
@@ -73,6 +93,7 @@
       return [offset - rump * .49 + Math.cos(a) * r, Math.sin(a) * r + j * 2];
     });
     line(c, spiral, '#882953', 2.4);
+    c.restore();
     oval(c, 24, 0, 20, 20, color, ink);
     for (const side of [-1, 1]) {
       oval(c, 18, side * 13, 8, 6, color, ink, 2.1, side * .55);
@@ -88,6 +109,23 @@
         const a = time * 6 + i * TAU / 3;
         label(c, '✦', p.x + Math.cos(a) * 25, p.y - 37 + Math.sin(a) * 7, 21, '#ffdd57', ink);
       }
+    }
+  }
+
+  function ring(c, points, scale, fill, stroke, width = 2, yOffset = 0) {
+    c.beginPath();
+    points.forEach(({ x, y }, i) => {
+      if (i === 0) c.moveTo(x * scale, y * scale + yOffset);
+      else c.lineTo(x * scale, y * scale + yOffset);
+    });
+    c.closePath();
+    c.fillStyle = fill;
+    c.fill();
+    if (stroke) {
+      c.strokeStyle = stroke;
+      c.lineWidth = width;
+      c.lineJoin = 'round';
+      c.stroke();
     }
   }
 
@@ -108,24 +146,24 @@
     for (let x = 12; x < w; x += 22) {
       for (let y = 12; y < h; y += 22) oval(c, x, y, 1.2, 1.2, '#6e43a23a');
     }
-    const scale = Math.min(w / 609, h / 600);
+    const scale = Math.min(w / 622, h / 618);
     c.translate(w / 2, h / 2 - 3);
     c.scale(scale, scale);
-    oval(c, 0, 11, R + 11, R + 11, '#50316954');
-    oval(c, 0, 0, R + 9, R + 9, '#f4aeca', ink, 4);
-    oval(c, 0, 0, R, R, '#fbdfaa', '#fff1cf', 6);
+    const points = game.arena.points;
+    ring(c, points, 1.035, '#50316954', null, 0, 11);
+    ring(c, points, 1.035, '#f4aeca', ink, 4);
+    ring(c, points, 1, '#fbdfaa', '#fff1cf', 5);
     c.save();
     c.setLineDash([9, 9]);
-    oval(c, 0, 0, R - 14, R - 14, '#f8deac', '#a36a583e', 2);
+    ring(c, points, .94, '#f8deac', '#a36a583e');
     c.restore();
     oval(c, 0, 0, 174, 174, '#f7d79b', '#ad6c4a39', 2);
     oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
     oval(c, 0, 0, 34, 23, '#eead7a8f');
     for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#b77d5780');
-    for (let i = 0; i < 12; i++) {
-      const a = i * TAU / 12;
-      label(c, i % 3 === 0 ? '✸' : '·', Math.cos(a) * 216, Math.sin(a) * 216, i % 3 === 0 ? 25 : 20, '#ae735a77');
-    }
+    points.filter((_, i) => i % Math.max(1, Math.floor(points.length / 12)) === 0)
+      .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84, y * .84,
+        i % 3 === 0 ? 25 : 20, '#ae735a77'));
     for (const p of [game.player, game.bot]) {
       p.trail.forEach((point, i) => {
         c.globalAlpha = (i + 1) / p.trail.length * .3;
@@ -159,19 +197,17 @@
     }
   }
 
-  function portrait(canvas, shape, handle = false) {
+  function portrait(canvas, shape, editing = false) {
     const c = canvas.getContext('2d');
     c.clearRect(0, 0, canvas.width, canvas.height);
-    const x = canvas.width / 2, y = canvas.height / 2;
+    const scale = editing ? 4 : 1.63;
+    const x = editing ? canvas.width * .55 : canvas.width / 2, y = canvas.height / 2;
     c.save();
     c.translate(x, y);
-    c.scale(1.63, 1.63);
-    drawPig(c, { x: 0, y: 0, a: 0, shape, wobble: 0, stun: 0 }, 0);
-    const gripX = -22 - (shape.length - 1) * 16 - 25 * shape.width * .66;
-    const gripY = -25 * shape.width * .71;
-    if (handle) oval(c, gripX, gripY, 5, 5, '#7843ce', '#fff5e9', 1.8);
+    c.scale(scale, scale);
+    drawPig(c, { x: 0, y: 0, a: 0, shape, wobble: 0, stun: 0 }, 0, editing);
     c.restore();
-    return { x: x + gripX * 1.63, y: y + gripY * 1.63 };
+    return { x, y, scale };
   }
 
   globalThis.OngView = { arena, portrait };
