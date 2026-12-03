@@ -21,6 +21,7 @@
       <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
       <button id="ranking" class="icon-button" type="button">排行榜</button>
       <button id="online-button" class="icon-button online-action" type="button">好友联机</button>
+      <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
       <button id="guide-button" class="icon-button" type="button">说明书</button>
     </div>
   </header>
@@ -68,10 +69,13 @@
           </div>
         </div>
         <div id="stick-settings" class="stick-settings" hidden>
-          <label for="stick-opacity">摇杆透明度</label>
-          <input id="stick-opacity" type="range" min="10" max="80" step="5" value="35">
+          <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="fart">臭屁键</option></select>
+          <label for="stick-size">大小</label><input id="stick-size" type="range" min="65" max="150" step="5" value="100">
+          <output id="stick-size-value" for="stick-size">100%</output>
+          <label for="stick-opacity">透明度</label>
+          <input id="stick-opacity" type="range" min="0" max="100" step="5" value="35">
           <output id="stick-opacity-value" for="stick-opacity">35%</output>
-          <button id="stick-reset" class="icon-button" type="button">重置摇杆</button>
+          <button id="stick-reset" class="icon-button" type="button">重置控件</button>
         </div>
         <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
@@ -137,12 +141,18 @@
         <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
+  <aside id="friend-notice" class="friend-notice" hidden>
+    <p id="friend-notice-text" role="status"></p>
+    <button id="friend-notice-open" class="icon-button" type="button">查看</button>
+    <button id="friend-notice-close" class="icon-button" type="button" aria-label="关闭通知">×</button>
+  </aside>
   <dialog id="online-dialog">
     <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭" hidden>×</button></div>
     <p id="online-status" role="status"></p>
     <a id="online-top-link" href="https://pig-ong-arena.inquisitivefjord5.chatgpt.site/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
       <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
+      <label id="auth-origin-field" class="input-label" hidden>账号来源<select name="origin"><option value="">主站 / Cloudflare</option></select></label>
       <div class="input-label">
         <label for="auth-password">密码</label>
         <div class="password-field">
@@ -171,6 +181,7 @@
     </form>
     <form id="reset-form" hidden>
       <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
+      <label id="reset-origin-field" class="input-label" hidden>账号来源<select name="origin"><option value="">主站 / Cloudflare</option></select></label>
       <button id="recovery-question" class="secondary" type="button">查看校验问题</button>
       <p id="recovery-prompt" role="status"></p>
       <fieldset id="reset-fields" hidden disabled>
@@ -226,7 +237,7 @@
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <canvas id="sculpt" width="620" height="320" aria-label="橡皮泥画框，在框内拖拽屁股边缘可改变局部轮廓"></canvas>
-    <p class="dialog-tip">抓住紫色轮廓，向外拉出一块，向内推个凹窝。可以在不同位置反复捏。</p>
+    <p class="dialog-tip">抓住紫色轮廓，往任意方向拉捏。可以从螺旋开始，再拖出自己的形状。</p>
     <details class="shape-options">
       <summary>长宽、尾巴与颜色</summary>
       <div class="shape-fields">
@@ -236,7 +247,7 @@
         <label class="range">猪猪颜色 <input id="color" type="color"></label>
       </div>
     </details>
-    <div class="side-actions"><button id="shape-undo" class="secondary" type="button">撤销一笔</button><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
+    <div class="side-actions"><button id="shape-spiral" class="secondary" type="button">螺旋屁股</button><button id="shape-undo" class="secondary" type="button">撤销一笔</button><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
   </dialog>
   <dialog id="feed-dialog">
     <div class="panel-head"><h2>猪猪食堂</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>

@@ -179,10 +179,12 @@ function layer(canvas) {
     feet.frustumCulled = false;
     body.add(feet);
     const tail = [];
-    const tailRoot = outline[Math.floor(outline.length / 2)].x * .93 - 10 + 6;
+    const tailAnchor = p.shape.outline
+      ? outline.reduce((back, point) => point.x < back.x ? point : back) : outline[Math.floor(outline.length / 2)];
+    const tailRoot = tailAnchor.x * .93 - 10 + 6;
     for (let i = 0; i <= 32; i++) {
       const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
-      tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, Math.sin(a) * r));
+      tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, tailAnchor.y * .93 + Math.sin(a) * r));
     }
     hip.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
     const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({

@@ -37,8 +37,9 @@
   const stick = $('move-stick');
   const knob = stick.firstElementChild;
   const transparency = $('stick-opacity');
-  const defaultStick = { x: .12, y: .68, transparency: 35 };
-  let stickLayout = { ...defaultStick }, stickPointer = null;
+  const controlSize = $('stick-size'), controlTarget = $('control-target');
+  const defaultStick = { x: .12, y: .68, transparency: 35, size: 100 };
+  let stickLayout = { ...defaultStick }, fartLayout, stickPointer = null;
   let stickX = 0, stickY = 0;
   const sculpt = $('sculpt');
   const skillPositions = { spin: { edge: 'left', along: .86 }, fart: { edge: 'right', along: .86 } };
@@ -52,23 +53,41 @@
       }
     }
   } catch { /* Default positions remain available. */ }
-  try {
-    const saved = JSON.parse(localStorage.getItem('pig-ong-stick'));
-    for (const key of ['x', 'y', 'transparency']) {
-      if (Number.isFinite(saved?.[key])) stickLayout[key] = key === 'transparency'
-        ? clamp(saved[key], 10, 80) : clamp(saved[key], 0, 1);
-    }
-  } catch { /* Default layout remains available. */ }
-
+  function skillPoint({ edge, along }) {
+    return { x: edge === 'left' ? 0 : edge === 'right' ? 1 : along,
+      y: edge === 'top' ? 0 : edge === 'bottom' ? 1 : along };
+  }
+  const defaultFart = { x: 1, y: .86, transparency: 0, size: 100 };
+  fartLayout = { ...defaultFart, ...skillPoint(skillPositions.fart) };
+  for (const [id, layout] of [['stick', stickLayout], ['fart', fartLayout]]) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pig-ong-' + id));
+      for (const [key, min, max] of [['x', 0, 1], ['y', 0, 1], ['transparency', 0, 100], ['size', 65, 150]]) {
+        if (Number.isFinite(saved?.[key])) layout[key] = clamp(saved[key], min, max);
+      }
+    } catch { /* Default layout remains available. */ }
+  }
+  function activeLayout() {
+    return controlTarget.value === 'fart' ? fartLayout : stickLayout;
+  }
   function paintStick() {
-    stick.style.setProperty('--stick-x', stickLayout.x * 100 + '%');
-    stick.style.setProperty('--stick-y', stickLayout.y * 100 + '%');
-    stick.style.setProperty('--stick-transparency', stickLayout.transparency / 100);
-    transparency.value = stickLayout.transparency;
-    $('stick-opacity-value').value = stickLayout.transparency + '%';
+    for (const [element, layout, prefix] of [[stick, stickLayout, 'stick'], [$('fart'), fartLayout, 'skill']]) {
+      element.style.setProperty('--' + prefix + '-x', layout.x * 100 + '%');
+      element.style.setProperty('--' + prefix + '-y', layout.y * 100 + '%');
+      element.style.setProperty('--stick-transparency', layout.transparency / 100);
+      element.style.setProperty('--control-size', layout.size / 100);
+    }
+    const layout = activeLayout();
+    transparency.value = layout.transparency;
+    controlSize.value = layout.size;
+    $('stick-opacity-value').value = layout.transparency + '%';
+    $('stick-size-value').value = layout.size + '%';
   }
   function saveStick() {
-    try { localStorage.setItem('pig-ong-stick', JSON.stringify(stickLayout)); } catch { /* Keep active layout. */ }
+    try {
+      localStorage.setItem('pig-ong-stick', JSON.stringify(stickLayout));
+      localStorage.setItem('pig-ong-fart', JSON.stringify(fartLayout));
+    } catch { /* Keep active layout. */ }
   }
   function setStick(x, y, radius = 0) {
     stickX = x;
@@ -102,6 +121,7 @@
     if (stickPointer || (!editingSkills && (phase !== 'active' || game.player.out)) ||
       (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
+    if (editingSkills) { controlTarget.value = 'stick'; paintStick(); }
     const rect = stick.getBoundingClientRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
     stickPointer = { id: event.pointerId, x: editingSkills ? event.clientX - x : x,
@@ -120,12 +140,19 @@
     });
   }
   transparency.oninput = () => {
-    stickLayout.transparency = transparency.valueAsNumber;
+    activeLayout().transparency = transparency.valueAsNumber;
     paintStick();
   };
+  controlSize.oninput = () => {
+    activeLayout().size = controlSize.valueAsNumber;
+    paintStick();
+  };
+  controlTarget.onchange = paintStick;
+  controlSize.onchange = saveStick;
   transparency.onchange = saveStick;
   $('stick-reset').onclick = () => {
-    stickLayout = { ...defaultStick };
+    if (controlTarget.value === 'fart') fartLayout = { ...defaultFart };
+    else stickLayout = { ...defaultStick };
     paintStick();
     saveStick();
   };
@@ -161,21 +188,30 @@
   }
   $('skill-layout').onclick = () => {
     setSkillEditing(!editingSkills);
-    if (editingSkills) say('拖动摇杆可自由摆放，技能键可沿擂台边缘摆放。');
+    if (editingSkills) say('拖动摇杆或臭屁键可自由摆放，螺旋冲可沿边缘摆放。');
   };
   for (const id of ['spin', 'fart']) {
     const skill = $(id);
-    paintSkillPosition(id);
+    if (id === 'spin') paintSkillPosition(id);
     skill.addEventListener('pointerdown', event => {
       if (!editingSkills || skillPointer || (event.pointerType === 'mouse' && event.button !== 0)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       skill.setPointerCapture(event.pointerId);
-      skillPointer = { id, pointer: event.pointerId };
+      const rect = skill.getBoundingClientRect();
+      skillPointer = { id, pointer: event.pointerId,
+        x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 };
+      if (id === 'fart') { controlTarget.value = 'fart'; paintStick(); }
     }, true);
     skill.addEventListener('pointermove', event => {
       if (skillPointer?.id !== id || skillPointer.pointer !== event.pointerId) return;
       const rect = stage.getBoundingClientRect();
+      if (id === 'fart' && rect.width && rect.height) {
+        fartLayout.x = clamp((event.clientX - rect.left - skillPointer.x) / rect.width, 0, 1);
+        fartLayout.y = clamp((event.clientY - rect.top - skillPointer.y) / rect.height, 0, 1);
+        paintStick();
+        return;
+      }
       const x = clamp(event.clientX - rect.left, 0, rect.width);
       const y = clamp(event.clientY - rect.top, 0, rect.height);
       const edges = [['left', x], ['right', rect.width - x], ['top', y], ['bottom', rect.height - y]];
@@ -197,26 +233,44 @@
     const stop = event => {
       if (skillPointer?.id !== id || skillPointer.pointer !== event.pointerId) return;
       skillPointer = null;
+      if (id === 'fart') { saveStick(); return; }
       try { localStorage.setItem('pig-ong-skills', JSON.stringify(skillPositions)); } catch { /* Keep active layout. */ }
     };
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) skill.addEventListener(event, stop);
   }
-  const portraitPhone = window.matchMedia?.('(orientation: portrait) and (pointer: coarse) and (max-width: 820px)');
-  if (portraitPhone) {
+  const portraitTouch = window.matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 1180px)');
+  const fullscreen = $('fullscreen-button');
+  async function enterLandscape() {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+    if (portraitTouch.matches) await window.screen.orientation?.lock?.('landscape');
+  }
+  fullscreen.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await enterLandscape();
+    } catch {
+      say(portraitTouch.matches ? '请横放设备，必要时关闭系统方向锁。' : '浏览器当前无法进入全屏。');
+    }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    const active = !!document.fullscreenElement;
+    fullscreen.textContent = active ? '退出全屏' : '全屏';
+    fullscreen.setAttribute('aria-pressed', String(active));
+  });
+  {
     let optedOut = false;
     const paintOrientation = () => {
-      if (!portraitPhone.matches) optedOut = false;
-      $('rotate-screen').hidden = !portraitPhone.matches || optedOut;
+      if (!portraitTouch.matches) optedOut = false;
+      $('rotate-screen').hidden = !portraitTouch.matches || optedOut;
     };
     window.addEventListener('resize', paintOrientation);
-    portraitPhone.addEventListener?.('change', paintOrientation);
+    portraitTouch.addEventListener?.('change', paintOrientation);
     $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
     $('landscape-fullscreen').onclick = async () => {
       try {
-        if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
-        await window.screen.orientation?.lock?.('landscape');
+        await enterLandscape();
       } catch { /* Some phones reserve orientation for the device controls. */ }
-      if (portraitPhone.matches) $('rotate-help').textContent = '请横放手机。若屏幕没转动，请先关闭系统的方向锁。';
+      if (portraitTouch.matches) $('rotate-help').textContent = '请横放手机或平板。若屏幕没转动，请先关闭系统的方向锁。';
       paintOrientation();
     };
     paintOrientation();
@@ -714,7 +768,8 @@
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
-  const copyShape = (shape) => ({ ...shape, ...(shape.clay ? { clay: [...shape.clay] } : {}) });
+  const copyShape = (shape) => ({ ...shape, ...(shape.clay ? { clay: [...shape.clay] } : {}),
+    ...(shape.outline ? { outline: shape.outline.map(point => [...point]) } : {}) });
   function paintSculpt() {
     sculptView = OngView.portrait(sculpt, draft, true);
   }
@@ -743,7 +798,7 @@
     return { x: (x - sculptView.x) / sculptView.scale - OngEngine.rearOffset(draft),
       y: (y - sculptView.y) / sculptView.scale };
   }
-  const frontAnchor = (a) => clamp((.82 - Math.cos(a)) / .74, 0, 1);
+  const frontAnchor = (x) => clamp((19 - x) / 16, 0, 1);
 
   sculpt.onpointerdown = (e) => {
     if (sculptDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -751,26 +806,30 @@
     if (!p) return;
     const samples = OngEngine.rearContour(draft);
     const closest = samples.reduce((a, b) => OngEngine.distance(p, a) < OngEngine.distance(p, b) ? a : b);
-    if (OngEngine.distance(p, closest) > 10 || frontAnchor(closest.a) < .15) return;
+    if (OngEngine.distance(p, closest) > 16 || frontAnchor(closest.x / draft.width) < .15) return;
     sculpt.setPointerCapture(e.pointerId);
     const before = copyShape(draft);
-    const values = draft.clay ?? Array(OngEngine.SCULPT_POINTS).fill(0);
-    const brush = samples.map(({ a }) => {
-      const delta = OngEngine.angle(a - closest.a);
-      return { cos: Math.cos(a), sin: Math.sin(a),
-        weight: Math.exp(-.5 * (delta / .42) ** 2) * frontAnchor(a) };
+    const center = samples.indexOf(closest);
+    const brush = samples.map(({ x, y }, i) => {
+      const distance = Math.min(Math.abs(i - center), samples.length - Math.abs(i - center));
+      return { x: x / draft.width, y: y / draft.width,
+        weight: Math.exp(-.5 * (distance / 2.4) ** 2) * frontAnchor(x / draft.width) };
     });
-    sculptDrag = { id: e.pointerId, ...p, before, values, brush, changed: false };
+    sculptDrag = { id: e.pointerId, ...p, before, brush, changed: false };
     sculpt.classList.add('is-dragging');
   };
   sculpt.onpointermove = (e) => {
     if (sculptDrag?.id !== e.pointerId) return;
     const p = sculptPoint(e);
     if (!p) return;
-    const dx = p.x - sculptDrag.x, dy = p.y - sculptDrag.y;
-    draft.clay = sculptDrag.brush.map(({ cos, sin, weight }, i) =>
-      Math.round(clamp(sculptDrag.values[i] + (dx * cos + dy * sin) * weight, -10, 17) * 100) / 100);
-    sculptDrag.changed = draft.clay.some((value, i) => value !== sculptDrag.values[i]);
+    const dx = (p.x - sculptDrag.x) * 1.46 / draft.width, dy = (p.y - sculptDrag.y) * 1.46 / draft.width;
+    const points = sculptDrag.brush.map(({ x, y, weight }) => [
+      Math.round(clamp(x + dx * weight, -60, 60) * 100) / 100,
+      Math.round(clamp(y + dy * weight, -60, 60) * 100) / 100
+    ]);
+    if (!OngEngine.validOutline(points)) return;
+    draft.outline = points;
+    sculptDrag.changed = true;
     paintSculpt();
   };
   function endSculpt() {
@@ -786,9 +845,19 @@
   $('shape-dialog').addEventListener('close', endSculpt);
   $('shape-undo').onclick = () => {
     if (!sculptHistory.length) return;
-    const previous = sculptHistory.pop();
-    if (previous.clay) draft.clay = previous.clay;
-    else delete draft.clay;
+    draft = sculptHistory.pop();
+    renderDraft();
+  };
+  $('shape-spiral').onclick = () => {
+    sculptHistory.push(copyShape(draft));
+    draft.outline = [
+      [20, 0], [19, 6], [17, 11], [13, 16], [8, 20], [2, 22], [-5, 22], [-11, 20],
+      [-19, 17], [-28, 18], [-38, 16], [-47, 11], [-54, 3], [-57, -7], [-54, -18],
+      [-46, -26], [-36, -29], [-25, -28], [-17, -22], [-15, -14], [-19, -7], [-26, -5],
+      [-33, -8], [-36, -14], [-32, -18], [-28, -18], [-25, -15], [-26, -11], [-22, -13],
+      [-22, -19], [-29, -24], [-39, -24], [-47, -18], [-50, -10], [-46, -2], [-38, 4],
+      [-29, 7], [-22, 5], [-17, -10], [-11, -18], [-4, -22], [4, -22], [11, -17], [17, -11], [20, -5]
+    ];
     renderDraft();
   };
   $('shape-reset').onclick = () => {

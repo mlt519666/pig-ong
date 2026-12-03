@@ -271,7 +271,7 @@
   function portrait(canvas, shape, editing = false) {
     const c = canvas.getContext('2d');
     c.clearRect(0, 0, canvas.width, canvas.height);
-    const scale = editing ? 4 : 1.63;
+    const scale = editing ? 3.05 : shape.outline ? 1.15 : 1.63;
     const x = editing ? canvas.width * .55 : canvas.width / 2, y = canvas.height / 2;
     c.save();
     c.translate(x, y);

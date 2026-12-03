@@ -67,7 +67,30 @@
 
   const rearOffset = (shape) => -22 - (shape.length - 1) * 16;
   const contourSamples = Array.from({ length: SCULPT_POINTS }, (_, i) => i * TAU / SCULPT_POINTS);
+  function validOutline(points) {
+    if (!Array.isArray(points) || points.length < 16 || points.length > 64 ||
+      points.some(p => !Array.isArray(p) || p.length !== 2 ||
+        !p.every(value => Number.isFinite(value) && Math.abs(value) <= 60))) return false;
+    const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let area = 0;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[(i + 1) % points.length];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < .45) return false;
+      area += a[0] * b[1] - a[1] * b[0];
+      for (let j = i + 2; j < points.length; j++) {
+        if (i === 0 && j === points.length - 1) continue;
+        const c = points[j], d = points[(j + 1) % points.length];
+        if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) || Math.max(c[0], d[0]) < Math.min(a[0], b[0]) ||
+          Math.max(a[1], b[1]) < Math.min(c[1], d[1]) || Math.max(c[1], d[1]) < Math.min(a[1], b[1])) continue;
+        if (side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0) return false;
+      }
+    }
+    return area > 300;
+  }
   function rearContour(shape) {
+    if (shape.outline) return shape.outline.map(([x, y]) => ({
+      x: x * shape.width, y: y * shape.width, a: Math.atan2(y, x)
+    }));
     const r = 25 * shape.width;
     return contourSamples.map((a, i) => {
       const radius = r / Math.hypot(Math.cos(a) / .83, Math.sin(a) / .92);
@@ -78,7 +101,7 @@
 
   function rearRadius(shape) {
     const base = 25 * shape.width;
-    if (!shape.clay?.some(Boolean)) return base;
+    if (!shape.outline && !shape.clay?.some(Boolean)) return base;
     // Cover the whole deformed outline, including the small impact animation.
     return Math.max(base, ...rearContour(shape).map(p => Math.hypot(p.x, p.y) * 1.08 + 1.4));
   }
@@ -369,5 +392,5 @@
 
   globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset, eligibleForFrenzy, frenzyActive };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
 })();

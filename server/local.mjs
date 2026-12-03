@@ -16,6 +16,7 @@ const databasePath = process.env.ONG_DB || resolve(root, '.ong-data', 'play.sqli
 const publicOrigin = process.env.ONG_PUBLIC_ORIGIN;
 const trustProxy = Boolean(publicOrigin) || process.env.ONG_TRUST_PROXY === '1';
 const pepper = process.env.ONG_PASSWORD_PEPPER || '';
+const legacyPeppers = { ecs: process.env.ONG_LEGACY_ECS_PEPPER, sites: process.env.ONG_LEGACY_SITES_PEPPER };
 if (publicOrigin) {
   const url = new URL(publicOrigin);
   if (url.protocol !== 'https:' || url.origin !== publicOrigin || pepper.length < 32) {
@@ -27,6 +28,8 @@ const sqlite = new DatabaseSync(databasePath);
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
 const migration = await readFile(resolve(root, 'drizzle', '0000_online.sql'), 'utf8');
 const recoveryMigration = await readFile(resolve(root, 'drizzle', '0001_recovery.sql'), 'utf8');
+const importsMigration = await readFile(resolve(root, 'drizzle', '0002_account_imports.sql'), 'utf8');
+const idsMigration = await readFile(resolve(root, 'drizzle', '0003_legacy_account_ids.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -36,6 +39,14 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 2) {
     sqlite.exec(recoveryMigration);
     sqlite.exec('PRAGMA user_version=2');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 3) {
+    sqlite.exec(importsMigration);
+    sqlite.exec('PRAGMA user_version=3');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 4) {
+    sqlite.exec(idsMigration);
+    sqlite.exec('PRAGMA user_version=4');
   }
   sqlite.exec('COMMIT');
 } catch (error) {
@@ -95,7 +106,7 @@ createServer(async (req, res) => {
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const request = new Request(url, { method: req.method, headers,
         ...(hasBody ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
-      const response = await gameApi(request, db, pepper);
+      const response = await gameApi(request, db, pepper, legacyPeppers);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) Readable.fromWeb(response.body).pipe(res);
       else res.end();

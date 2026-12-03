@@ -23,10 +23,23 @@ await writeFile(new URL('dist/server/index.js', root), `${engine}
 ${api}
 const assets = ${JSON.stringify(assets)};
 const api = createApi(globalThis.OngEngine, { iterations: 100000, requirePepper: true });
+const sitesOrigin = 'https://pig-ong-arena.inquisitivefjord5.chatgpt.site';
+async function authenticateSites(path, fields) {
+  try {
+    const result = await fetch(sitesOrigin + '/api/' + path, { method: 'POST', redirect: 'error',
+      headers: { Origin: sitesOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields), signal: AbortSignal.timeout(6500) });
+    if (result.ok) return result.json();
+    if (result.status === 401) return null;
+  } catch { /* Forward a generic availability error without details or credentials. */ }
+  throw Object.assign(new Error('Sites 旧账号暂时无法校验，请稍后再试。'), { status: 503 });
+}
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    if (path.startsWith('/api/')) return api(request, env.DB, env.ONG_PASSWORD_PEPPER);
+    if (path.startsWith('/api/')) return api(request, env.DB, env.ONG_PASSWORD_PEPPER, {
+      ecs: env.ONG_LEGACY_ECS_PEPPER
+    }, env.ONG_LEGACY_SITES_AUTH === '1' ? authenticateSites : null);
     const key = path === '/' ? '/index.html' : path;
     const asset = Object.hasOwn(assets, key) && assets[key];
     if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 });

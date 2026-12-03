@@ -6,6 +6,15 @@
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0;
+  let nextNoticeCheck = 0, noticeAccount = '';
+  const seenNotices = new Set();
+  const notice = $('friend-notice');
+  $('friend-notice-close').onclick = () => { notice.hidden = true; };
+  $('friend-notice-open').onclick = () => {
+    if ($('online-button').disabled) return OngGame.notify('对局结束后可查看好友通知。');
+    notice.hidden = true;
+    $('online-button').click();
+  };
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
   const rankDialog = $('rank-dialog');
@@ -13,6 +22,9 @@
   const resetFields = $('reset-fields');
   const recoveryForm = $('recovery-form');
   const rememberedLogin = 'pig-ong-remembered-login';
+  const rememberedOrigin = 'pig-ong-remembered-origin';
+  let initialOrigin = new URLSearchParams(location.search).get('source') || '';
+  const originLabels = { ecs: '旧 8082 地址', sites: '旧 Sites 地址' };
   const legacyName = 'pig-ong-remembered-name';
   const rememberLogin = $('remember-login');
   const standalone = $('online-top-link');
@@ -22,6 +34,7 @@
     const savedName = savedLogin || localStorage.getItem(legacyName);
     rememberLogin.checked = !!savedLogin;
     if (savedName) forms.auth.elements.username.value = savedName;
+    if (!initialOrigin) initialOrigin = localStorage.getItem(rememberedOrigin) || '';
   } catch { /* Remembering the name is optional. */ }
 
   function showPassword(visible) {
@@ -35,6 +48,7 @@
     if (!rememberLogin.checked) {
       try {
         localStorage.removeItem(rememberedLogin);
+        localStorage.removeItem(rememberedOrigin);
         localStorage.removeItem(legacyName);
       } catch { /* Optional. */ }
     }
@@ -86,6 +100,8 @@
     resetForm.hidden = true;
     showPassword(false);
     const registering = mode === 'register';
+    $('auth-origin-field').hidden = registering || forms.auth.elements.origin.options.length < 2;
+    forms.auth.elements.origin.disabled = registering;
     const recovery = $('register-recovery');
     recovery.hidden = recovery.disabled = !registering;
     if (!registering) {
@@ -99,7 +115,8 @@
     $('auth-submit').textContent = registering ? '注册并登录' : '登录';
     $('auth-toggle').textContent = registering ? '返回登录' : '注册';
     $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。'
-      : '请使用在当前试玩地址注册的账号。';
+      : $('auth-origin-field').hidden ? '请输入已注册的用户名和密码。'
+        : '旧账号请选原注册入口，再输入原用户名和密码。';
     status(registering ? '注册一个联机账号' : '登录联机账号');
   }
 
@@ -112,6 +129,7 @@
   function requireLogin(message) {
     me = hall = roomId = null;
     inside = false;
+    notice.hidden = true;
     arena.hidden = arena.inert = top.inert = true;
     $('online-close').hidden = true;
     $('online-title').textContent = '登录猪猪俱乐部';
@@ -132,6 +150,8 @@
   $('forgot-password').onclick = () => {
     resetForm.reset();
     resetForm.elements.username.value = forms.auth.elements.username.value;
+    resetForm.elements.origin.value = forms.auth.elements.origin.value;
+    $('reset-origin-field').hidden = resetForm.elements.origin.options.length < 2;
     resetFields.hidden = resetFields.disabled = true;
     $('recovery-prompt').textContent = '';
     forms.auth.elements.password.value = '';
@@ -148,12 +168,14 @@
     resetForm.elements.password.value = '';
     $('recovery-prompt').textContent = '';
   };
+  resetForm.elements.origin.onchange = resetForm.elements.username.oninput;
   $('recovery-question').onclick = () => actionWith($('recovery-question'), async () => {
     const input = resetForm.elements.username;
     if (!input.reportValidity()) return;
     const username = input.value;
-    const { question } = await request('recovery/question', { username });
-    if (resetForm.hidden || input.value !== username) return;
+    const origin = resetForm.elements.origin.value;
+    const { question } = await request('recovery/question', { username, origin });
+    if (resetForm.hidden || input.value !== username || resetForm.elements.origin.value !== origin) return;
     $('recovery-prompt').textContent = question;
     resetFields.hidden = resetFields.disabled = false;
     resetForm.elements.answer.focus();
@@ -164,6 +186,7 @@
     actionWith($('reset-submit'), async () => {
       await request('recovery/reset', Object.fromEntries(new FormData(resetForm)));
       forms.auth.elements.username.value = resetForm.elements.username.value;
+      forms.auth.elements.origin.value = resetForm.elements.origin.value;
       resetForm.reset();
       showLogin();
       status('密码已重设，请用新密码登录。');
@@ -184,7 +207,14 @@
     requireLogin('正在检查登录状态…');
     forms.auth.hidden = true;
     try {
-      ({ me } = await request('me'));
+      const session = await request('me');
+      me = session.me;
+      const origins = (session.legacyOrigins || []).filter(origin => Object.hasOwn(originLabels, origin));
+      for (const form of [forms.auth, resetForm]) {
+        const select = form.elements.origin;
+        select.replaceChildren(option('', '主站 / Cloudflare'), ...origins.map(origin => option(origin, originLabels[origin])));
+        select.value = origins.includes(initialOrigin) ? initialOrigin : '';
+      }
       if (me) enterAccount();
       else showLogin();
     } catch (error) {
@@ -350,11 +380,38 @@
       () => enter(room.id), '进入')), '暂无在线房间');
   }
 
+  function announceLobby(data) {
+    if (noticeAccount !== data.me.id) {
+      noticeAccount = data.me.id;
+      seenNotices.clear();
+      notice.hidden = true;
+    }
+    const incoming = [
+      ...data.friends.filter(friend => friend.incoming && !friend.accepted)
+        .map(friend => ['friend:' + friend.id, friend.name + ' 发来好友申请']),
+      ...data.invites.map(invite => ['room:' + invite.id, invite.name + ' 邀请你一起上擂台'])
+    ];
+    const current = new Set(incoming.map(([id]) => id));
+    const fresh = incoming.filter(([id]) => !seenNotices.has(id));
+    for (const id of seenNotices) if (!current.has(id)) seenNotices.delete(id);
+    for (const [id] of fresh) seenNotices.add(id);
+    if (!fresh.length) return;
+    $('friend-notice-text').textContent = fresh.length === 1 ? fresh[0][1] : '你有 ' + fresh.length + ' 条新好友申请或对局邀请';
+    notice.hidden = dialog.open;
+  }
+
   async function refresh() {
-    if (!me || refreshPending || !dialog.open || match) return;
+    if (!me || !inside || refreshPending || document.hidden) return;
+    const lobbyOpen = dialog.open;
+    if (!lobbyOpen && performance.now() < nextNoticeCheck) return;
+    nextNoticeCheck = performance.now() + 7500;
     refreshPending = true;
+    const account = me.id;
     try {
-      hall = await request('lobby');
+      const data = await request('lobby');
+      if (me?.id !== account) return;
+      announceLobby(data);
+      hall = data;
       if (!dialog.open || match) return;
       me = hall.me;
       paintLobby();
@@ -452,7 +509,8 @@
         me = account;
         if (rememberLogin.checked) {
           try {
-            localStorage.setItem(rememberedLogin, me.name);
+            localStorage.setItem(rememberedLogin, fields.username.trim());
+            localStorage.setItem(rememberedOrigin, fields.origin || '');
             localStorage.removeItem(legacyName);
           } catch { /* Optional. */ }
         }
@@ -465,7 +523,7 @@
         enterAccount();
         if (rememberLogin.checked && typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
           try {
-            await navigator.credentials.store(new PasswordCredential({ id: account.name, password: fields.password }));
+            await navigator.credentials.store(new PasswordCredential({ id: fields.username.trim(), password: fields.password }));
           } catch { /* The browser can decline password saving. */ }
         }
       } finally {

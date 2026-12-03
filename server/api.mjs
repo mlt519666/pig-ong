@@ -42,6 +42,7 @@ function safeShape(input, E) {
   if (Array.isArray(input?.clay) && input.clay.length === E.SCULPT_POINTS) {
     shape.clay = input.clay.map(value => Number.isFinite(value) ? E.clamp(value, -10, 17) : 0);
   }
+  if (E.validOutline(input?.outline)) shape.outline = input.outline;
   return shape;
 }
 
@@ -82,7 +83,7 @@ function publicMatch(game) {
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
-  return async function api(request, db, pepper = '') {
+  return async function api(request, db, pepper = '', legacyPeppers = {}, sitesAuth = null) {
     const url = new URL(request.url);
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
@@ -91,6 +92,24 @@ export function createApi(engine, options = {}) {
     const one = (sql, ...args) => statement(sql, ...args).first();
     const all = async (sql, ...args) => (await statement(sql, ...args).all()).results;
     const run = (sql, ...args) => statement(sql, ...args).run();
+    function credentialPepper(origin) {
+      if (!origin) return pepper;
+      if (Object.hasOwn(legacyPeppers, origin) && typeof legacyPeppers[origin] === 'string') return legacyPeppers[origin];
+      fail(503, '旧站账号服务暂不可用，请稍后再试。');
+    }
+    function importedOrigin(value) {
+      return value === 'ecs' || value === 'sites' ? value : '';
+    }
+    function findAccount(handle, origin) {
+      return origin ? one(`SELECT a.* FROM accounts a JOIN account_imports i ON a.id=i.account_id
+        WHERE i.legacy_handle=? AND i.origin=?`, handle, origin) : one('SELECT * FROM accounts WHERE handle=?', handle);
+    }
+    async function verifySites(accountId, path, fields) {
+      const legacy = await one("SELECT legacy_id,legacy_handle FROM account_imports WHERE account_id=? AND origin='sites'", accountId);
+      if (!legacy?.legacy_id || !sitesAuth) fail(503, 'Sites 旧账号暂时无法校验。');
+      const result = await sitesAuth(path, { ...fields, username: legacy.legacy_handle });
+      return path === 'login' ? result?.me?.id === legacy.legacy_id : result?.ok === true;
+    }
     const cookies = (request.headers.get('cookie') || '').split(';').map(part => part.trim());
     const findCookie = name => cookies.find(part => part.startsWith(name + '='))?.slice(name.length + 1);
     const legacyCookie = findCookie(ONLINE_SESSION);
@@ -110,23 +129,26 @@ export function createApi(engine, options = {}) {
     }
     async function recovery(route, body) {
       const name = inputText(body.username).toLowerCase();
+      const origin = importedOrigin(body.origin);
       const ip = request.headers.get('cf-connecting-ip') || 'local';
       await limit('recovery-ip:' + await digest(ip), 18, 15 * 60_000);
       await limit('recovery-name:' + await digest(name), 5, 15 * 60_000);
-      const me = await one(`SELECT a.id,a.password_hash,r.question,r.salt,r.answer_hash,r.iterations
-        FROM accounts a JOIN account_recovery r ON r.account_id=a.id WHERE a.handle=?`, name);
+      const account = await findAccount(name, origin);
+      const me = account && await one(`SELECT a.id,a.password_hash,r.question,r.salt,r.answer_hash,r.iterations,r.answer_origin
+        FROM accounts a JOIN account_recovery r ON r.account_id=a.id WHERE a.id=?`, account.id);
       if (route === 'question') return response({ question: me?.question || '请输入你设定的找回答案。' });
       const answer = inputText(body.answer);
       const password = typeof body.password === 'string' ? body.password : '';
       if (!answer || answer.length > 128 || password.length < 6 || password.length > 128)
         fail(400, '请填写有效的找回答案和新密码。');
-      const checked = await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
-        me?.iterations || defaultIterations, pepper);
-      if (!me || !equalHash(checked, me.answer_hash)) fail(401, '校验未通过，或账号未设置找回。');
+      const verified = me?.answer_origin === 'sites' ? await verifySites(me.id, 'recovery/reset', { answer, password })
+        : equalHash(await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
+          me?.iterations || defaultIterations, credentialPepper(me?.answer_origin)), me?.answer_hash || '');
+      if (!me || !verified) fail(401, '校验未通过，或账号未设置找回。');
       const salt = randomHex(16);
       const hash = await passwordHash(password, salt, defaultIterations, pepper);
       const [changed] = await db.batch([
-        statement(`UPDATE accounts SET salt=?,password_hash=?,iterations=? WHERE id=? AND password_hash=?
+        statement(`UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin='' WHERE id=? AND password_hash=?
           AND EXISTS(SELECT 1 FROM account_recovery WHERE account_id=? AND answer_hash=?)`,
         salt, hash, defaultIterations, me.id, me.password_hash, me.id, me.answer_hash),
         statement('DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)',
@@ -144,11 +166,12 @@ export function createApi(engine, options = {}) {
       if (register && password.length < 6) fail(400, '注册密码至少需要 6 个字符。');
       if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
+      const origin = register ? '' : importedOrigin(body.origin);
       const ip = request.headers.get('cf-connecting-ip') || 'local';
       await limit((register ? 'register-ip:' : 'login-ip:') + await digest(ip),
         register ? 20 : 60, 15 * 60_000);
       const loginBucket = 'login-account-ip:' + await digest(JSON.stringify([handle, ip]));
-      let account = await one('SELECT * FROM accounts WHERE handle=?', handle);
+      let account = await findAccount(handle, origin);
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');
         const { question, answer } = recoveryFields(body, password);
@@ -169,10 +192,20 @@ export function createApi(engine, options = {}) {
         account = await one('SELECT * FROM accounts WHERE id=?', id);
       } else {
         await limit(loginBucket, 10, 15 * 60_000);
-        const hash = await passwordHash(password, account?.salt || '00000000000000000000000000000000',
-          account?.iterations || defaultIterations, pepper);
-        if (!account || !equalHash(hash, account.password_hash))
+        const verified = account?.password_origin === 'sites' ? await verifySites(account.id, 'login', { password })
+          : equalHash(await passwordHash(password, account?.salt || '00000000000000000000000000000000',
+            account?.iterations || defaultIterations, credentialPepper(account?.password_origin)), account?.password_hash || '');
+        if (!account || !verified)
           fail(401, '用户名或密码不正确。请确认使用注册时的试玩地址，或点「忘记密码」。');
+        if (account.password_origin === 'sites') {
+          const salt = randomHex(16);
+          const hash = await passwordHash(password, salt, defaultIterations, pepper);
+          await run("UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin='' WHERE id=? AND password_origin='sites'",
+            salt, hash, defaultIterations, account.id);
+          account = await one('SELECT * FROM accounts WHERE id=?', account.id);
+          const checked = await passwordHash(password, account.salt, account.iterations, pepper);
+          if (!equalHash(checked, account.password_hash)) fail(409, '账号设置已变化，请重新登录。');
+        }
       }
       const token = randomHex(32);
       const session = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
@@ -340,7 +373,9 @@ export function createApi(engine, options = {}) {
       if (method === 'POST' && route.length === 2 && route[0] === 'recovery' && ['question', 'reset'].includes(route[1]))
         return await recovery(route[1], body);
       const me = await user();
-      if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null });
+      if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null,
+        legacyOrigins: [...Object.keys(legacyPeppers).filter(origin => typeof legacyPeppers[origin] === 'string'),
+          ...(sitesAuth ? ['sites'] : [])] });
       if (method === 'POST' && route[0] === 'logout') {
         const tokens = [...new Set([cookie, legacyCookie])].filter(token => /^[a-f0-9]{64}$/.test(token || ''));
         if (tokens.length) await db.batch(await Promise.all(tokens.map(async token =>
@@ -352,14 +387,14 @@ export function createApi(engine, options = {}) {
         const password = typeof body.password === 'string' ? body.password : '';
         const { question, answer } = recoveryFields(body, password);
         await limit('recovery-setup:' + me.id, 5, 15 * 60_000);
-        if (!equalHash(await passwordHash(password, me.salt, me.iterations, pepper), me.password_hash))
+        if (!equalHash(await passwordHash(password, me.salt, me.iterations, credentialPepper(me.password_origin)), me.password_hash))
           fail(401, '当前密码不正确。');
         const salt = randomHex(16);
         const hash = await passwordHash(answer, salt, defaultIterations, pepper);
         const saved = await run(`INSERT INTO account_recovery(account_id,question,salt,answer_hash,iterations)
           SELECT id,?,?,?,? FROM accounts WHERE id=? AND password_hash=?
           ON CONFLICT(account_id) DO UPDATE SET question=excluded.question,salt=excluded.salt,
-            answer_hash=excluded.answer_hash,iterations=excluded.iterations`,
+            answer_hash=excluded.answer_hash,iterations=excluded.iterations,answer_origin=''`,
         question, salt, hash, defaultIterations, me.id, me.password_hash);
         if (!saved.meta.changes) fail(409, '账号设置已变化，请重试。');
         return response({ ok: true });
