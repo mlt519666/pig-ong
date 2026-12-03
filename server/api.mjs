@@ -132,6 +132,7 @@ export class LiveRoom {
     this.loading = null;
     this.settling = null;
     this.checkpointAt = 0;
+    this.finishedAt = 0;
     this.sockets = new Map();
     this.ticking = false;
     this.timer = null;
@@ -164,6 +165,7 @@ export class LiveRoom {
         .bind(JSON.stringify(room.state), room.id)
     ]);
     room.done = true;
+    this.finishedAt = Date.now();
   }
 
   async sync(room, now) {
@@ -192,7 +194,7 @@ export class LiveRoom {
         if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
         socket.send(JSON.stringify({ game: snapshot, kind: room.kind,
           reward: room.state.rewards[session.accountId] || 0, echo: session.echo }));
-        if (room.done) socket.close(1000, 'finished');
+        if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
       }
     } catch {
       for (const socket of this.sockets.keys()) socket.close(1011, 'sync failed');
@@ -299,13 +301,17 @@ export function createApi(engine, options = {}) {
     const legacyCookie = findCookie(ONLINE_SESSION);
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
     const cookie = bearer || findCookie(HTTPS_SESSION) || legacyCookie;
-    async function limit(bucket, max, windowMs) {
+    function rateLimit(bucket, windowMs) {
       const slot = Math.floor(now / windowMs);
-      const current = await one(`INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1)
-        ON CONFLICT(bucket) DO UPDATE SET slot=excluded.slot,
-        attempts=CASE WHEN auth_limits.slot=excluded.slot THEN auth_limits.attempts+1 ELSE 1 END
-        RETURNING attempts`, bucket, slot);
-      if (current.attempts > max) fail(429, '操作太频繁，请稍后再试。');
+      return statement("INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1) " +
+        "ON CONFLICT(bucket) DO UPDATE SET slot=excluded.slot, " +
+        "attempts=CASE WHEN auth_limits.slot=excluded.slot THEN auth_limits.attempts+1 ELSE 1 END RETURNING attempts", bucket, slot);
+    }
+    function enforceLimit(attempt, max) {
+      if (attempt.attempts > max) fail(429, '操作太频繁，请稍后再试。');
+    }
+    async function limit(bucket, max, windowMs) {
+      enforceLimit(await rateLimit(bucket, windowMs).first(), max);
     }
     async function user() {
       if (!/^[a-f0-9]{64}$/.test(cookie || '')) return null;
@@ -431,13 +437,16 @@ export function createApi(engine, options = {}) {
       const [ipKey, accountKey] = await Promise.all([digest(ip), digest(JSON.stringify([handle, ip]))]);
       const loginBucket = 'login-account-ip:' + accountKey;
       const accountLookup = phoneLogin
-        ? one("SELECT * FROM accounts WHERE phone=? UNION ALL SELECT * FROM accounts WHERE handle=? LIMIT 1", phoneLogin, handle)
-        : one("SELECT * FROM accounts WHERE handle=?", handle);
-      const [found] = await Promise.all([
-        accountLookup,
-        limit((register ? 'register-ip:' : 'login-ip:') + ipKey, register ? 20 : 60, 15 * 60_000),
-        !register && limit(loginBucket, 10, 15 * 60_000)
-      ]);
+        ? statement("SELECT * FROM accounts WHERE phone=? UNION ALL SELECT * FROM accounts WHERE handle=? LIMIT 1", phoneLogin, handle)
+        : statement("SELECT * FROM accounts WHERE handle=?", handle);
+      const guardrails = [
+        { statement: rateLimit((register ? 'register-ip:' : 'login-ip:') + ipKey, 15 * 60_000), max: register ? 20 : 60 }
+      ];
+      if (!register) guardrails.push({ statement: rateLimit(loginBucket, 15 * 60_000), max: 10 });
+      const [found, ...limits] = options.batchLogin
+        ? (await db.batch([accountLookup, ...guardrails.map(guard => guard.statement)])).map(result => result.results[0])
+        : await Promise.all([accountLookup.first(), ...guardrails.map(guard => guard.statement.first())]);
+      limits.forEach((attempt, index) => enforceLimit(attempt, guardrails[index].max));
       let account = found;
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');

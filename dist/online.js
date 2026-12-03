@@ -544,15 +544,12 @@
     let interval, lastMove = 0, lastPacket = performance.now();
     function send() {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
-      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return;
-      socket.send(JSON.stringify({ ...(active === match ? OngGame.readInput() : {}), sentAt: performance.now() }));
-    }
-    active.sendMovement = () => {
       const now = performance.now();
-      if (now - lastMove < 32) return;
+      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192 || now - lastMove < 32) return;
       lastMove = now;
-      send();
-    };
+      socket.send(JSON.stringify({ ...(active === match ? OngGame.readInput() : {}), sentAt: now }));
+    }
+    active.sendMovement = send;
     socket.onopen = () => {
       clearTimeout(timeout);
       lastPacket = performance.now();

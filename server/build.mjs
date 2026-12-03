@@ -24,7 +24,7 @@ await writeFile(new URL('dist/server/index.js', root), `${engine}
 ${api}
 import { createIdentityProviders } from './identity-providers.mjs';
 const assets = ${JSON.stringify(assets)};
-const api = createApi(globalThis.OngEngine, { iterations: 100000, requirePepper: true });
+const api = createApi(globalThis.OngEngine, { iterations: 100000, requirePepper: true, batchLogin: true });
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
