@@ -2,9 +2,9 @@
 
 这是一个可以用键盘、鼠标和触屏玩的 3D 猪猪擂台游戏。
 
-在线入口：[统一 HTTPS 联机主站](https://pig-ong-arena.pig-ong.workers.dev/) · [公网 IP 单机试玩](http://8.134.14.88:8082/) · [旧 Sites 联机入口](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。公网 IP 直接打开游戏，可玩练习赛和 Ong 大赛。旧 Sites 链接会带上原来的账号来源跳到主站。
+在线入口：[公网 IP HTTPS 联机版](https://8.134.14.88:8082/) · [Cloudflare 联机入口](https://pig-ong-arena.pig-ong.workers.dev/) · [旧 Sites 入口](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。IP 链接直接打开完整游戏，沿用统一账号、好友关系和排行榜。旧 HTTP IP 链接会自动跳到同一 IP 的 HTTPS 页面。
 
-旧玩家在主站选择原注册来源，使用旧用户名和密码。导入保留联机好友、累计出圈数以及饲料。重名账号各自保留。旧浏览器中独立保存的单机档和控制偏好属于原地址。
+旧玩家在登录时选择原注册来源，使用旧用户名和密码。原 8082 账号首次登录请打开 IP HTTPS 入口并选择「旧 8082 地址」。导入保留联机好友、累计出圈数以及饲料。重名账号各自保留。旧浏览器中独立保存的单机档和控制偏好属于原地址。
 
 ## 运行
 
