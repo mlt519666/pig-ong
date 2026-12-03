@@ -2,7 +2,7 @@ import { identityHmac } from './identity-providers.mjs';
 
 const ONLINE_SESSION = 'ong_session';
 const HTTPS_SESSION = '__Host-ong-session';
-const MATCH_WAIT = 8000;
+const MATCH_WAIT = 4000;
 const MATCH_LIVE = 5000;
 const ROOM_LIFE = 90 * 60 * 1000;
 const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
@@ -46,7 +46,8 @@ function safeShape(input, E) {
   }
   if (E.validOutline(input?.outline)) shape.outline = input.outline;
   if (Object.hasOwn(E.OUTFITS, input?.outfit)) shape.outfit = input.outfit;
-  if (input?.crown === true) shape.crown = true;
+  if (input?.crown === true) shape.crown = 'gold';
+  else if (Object.hasOwn(E.CROWNS, input?.crown)) shape.crown = input.crown;
   return shape;
 }
 

@@ -260,10 +260,13 @@
   </dialog>
   <dialog id="wardrobe-dialog" aria-labelledby="wardrobe-title">
     <div class="panel-head"><h2 id="wardrobe-title">猪猪衣柜</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-    <div class="wardrobe-preview"><canvas id="wardrobe-preview" width="320" height="160" aria-label="当前衣装预览"></canvas></div>
+    <div id="wardrobe-stage" class="wardrobe-preview"><canvas id="wardrobe-preview" width="320" height="160" aria-label="当前衣装预览"></canvas></div>
     <form id="wardrobe-form">
       <fieldset id="outfit-options"><legend>衣装</legend></fieldset>
-      <label class="crown-option"><input id="wear-crown" type="checkbox"> 戴上皇冠</label>
+      <div class="wardrobe-controls">
+        <label>皇冠 <select id="wear-crown"><option value="">不戴</option></select></label>
+        <label id="wardrobe-turn-label">旋转预览 <input id="wardrobe-turn" type="range" min="-180" max="180" value="20"></label>
+      </div>
       <p id="wardrobe-status" role="status"></p>
       <button id="wardrobe-save" class="primary full" type="submit">保存衣装</button>
     </form>

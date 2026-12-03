@@ -9,7 +9,17 @@
     ribbon: { name: '草莓围巾', color: '#ed587f', accent: '#fff0f2' },
     sailor: { name: '蓝浪水手', color: '#397cc5', accent: '#f8f6e7' },
     garden: { name: '花园背带', color: '#4c9b78', accent: '#ffe281' },
-    star: { name: '星夜披风', color: '#7955b7', accent: '#ffd96a' }
+    star: { name: '星夜披风', color: '#7955b7', accent: '#ffd96a' },
+    astronaut: { name: '月球宇航服', color: '#eaf3ff', accent: '#64b5d6' },
+    dragon: { name: '薄荷小龙', color: '#4cb99e', accent: '#ffdc80' },
+    racer: { name: '柑橘赛车服', color: '#ef7c34', accent: '#fff3bf' },
+    explorer: { name: '森林探险装', color: '#547052', accent: '#d5a057' }
+  });
+  const CROWNS = Object.freeze({
+    gold: { name: '经典金冠', color: '#ffc842', gem: '#f35b88', points: 6 },
+    crystal: { name: '冰晶王冠', color: '#8ce4ff', gem: '#c9a3fa', points: 5 },
+    blossom: { name: '桃花花冠', color: '#db80ab', gem: '#ffda70', points: 7 },
+    obsidian: { name: '黑曜星冠', color: '#403052', gem: '#ffc05a', points: 4 }
   });
   const MODES = Object.freeze({
     duel: { label: '1v1', slots: 2, teams: 2 },
@@ -126,20 +136,32 @@
     return pool.splice(Math.floor(random() * pool.length), 1)[0];
   }
 
-  function create(profile, bracket = 0, arena = arenas[0]) {
+  const botRumps = [
+    a => 6 * Math.cos(3 * a),
+    a => 8 * Math.max(0, -Math.cos(a)) - 4 * Math.abs(Math.sin(a)),
+    a => 7 * Math.cos(2 * a) - 2 * Math.cos(a),
+    a => 5 * Math.sin(3 * a) + 3 * Math.sin(a)
+  ];
+  function botShape(base, random) {
+    if (random() >= .45) return base;
+    const contour = botRumps[Math.floor(random() * botRumps.length)];
+    return { ...base, clay: contourSamples.map(angle => Math.round(contour(angle) * 10) / 10) };
+  }
+
+  function create(profile, bracket = 0, arena = arenas[0], random = Math.random) {
     const { stamina } = stats(profile);
     const game = {
       time: 0, duration: 40, result: null, effects: [], arena,
       player: pig(-87, Math.PI, { ...profile.shape },
         stamina, Math.max(1, weight(profile))),
-      bot: pig(87, 0, { length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' },
+      bot: pig(87, 0, botShape({ length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' }, random),
         21 + bracket, 10 + bracket * .65),
       bracket
     };
     game.bot.y = bracket * -37;
     Object.assign(game.player, { id: 'player', team: 0 });
     const availableNames = botNames.filter(name => name !== profile.name);
-    Object.assign(game.bot, { id: 'bot', team: 1, bot: true, name: drawBotName(availableNames, Math.random) });
+    Object.assign(game.bot, { id: 'bot', team: 1, bot: true, name: drawBotName(availableNames, random) });
     game.fighters = [game.player, game.bot];
     return game;
   }
@@ -168,8 +190,8 @@
       if (count > 2) spawn.x *= Math.sqrt(widthScale);
       const profile = member?.profile;
       const value = profile ? stats(profile) : { stamina: 21, mass: 11 };
-      const shape = profile?.shape || { ...DEFAULT_SHAPE, length: .95 + index % 4 * .045,
-        width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 };
+      const shape = profile?.shape || botShape({ ...DEFAULT_SHAPE, length: .95 + index % 4 * .045,
+        width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 }, random);
       const fighter = pig(spawn.x, heading, shape, value.stamina, profile ? Math.max(1, weight(profile)) : value.mass);
       return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
         name: member?.name ?? drawBotName(availableNames, random), bot: !member,
@@ -396,7 +418,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
 })();

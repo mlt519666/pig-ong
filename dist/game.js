@@ -955,21 +955,30 @@
     option.append(input, document.createTextNode(outfit.name));
     outfitOptions.append(option);
   }
+  const crownPicker = $('wear-crown');
+  const turnPreview = $('wardrobe-turn');
+  for (const [key, crown] of Object.entries(OngEngine.CROWNS)) crownPicker.add(new Option(crown.name, key));
   function wardrobeShape() {
-    return { ...profile.shape, outfit: wardrobeForm.elements.outfit.value, crown: $('wear-crown').checked };
+    return { ...profile.shape, outfit: wardrobeForm.elements.outfit.value, crown: crownPicker.value };
   }
   function previewWardrobe() {
-    OngView.portrait($('wardrobe-preview'), wardrobeShape());
+    const canvas = $('wardrobe-preview');
+    const shape = wardrobeShape();
+    const is3D = window.OngWardrobe3D?.($('wardrobe-stage'), shape, Number(turnPreview.value));
+    canvas.hidden = !!is3D;
+    $('wardrobe-turn-label').hidden = !is3D;
+    if (!is3D) OngView.portrait(canvas, shape);
   }
   $('wardrobe').onclick = () => {
     $('pig-dialog').close();
     wardrobeForm.elements.outfit.value = profile.shape.outfit || '';
-    $('wear-crown').checked = !!profile.shape.crown;
+    crownPicker.value = profile.shape.crown === true ? 'gold' : profile.shape.crown || '';
     wardrobeNote.textContent = '';
     previewWardrobe();
     wardrobe.showModal();
   };
   wardrobeForm.onchange = previewWardrobe;
+  turnPreview.oninput = previewWardrobe;
   wardrobeForm.onsubmit = async event => {
     event.preventDefault();
     const button = $('wardrobe-save');

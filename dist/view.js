@@ -142,11 +142,12 @@
     }
     oval(c, 38, 0, 8, 9, volume(c, 38, 0, 10, '#ffc5cf', p.a), ink, 2);
     for (const side of [-1, 1]) oval(c, 40, side * 3, 1.3, 1.6, '#76394d');
-    if (p.shape.crown) {
+    const crown = OngEngine.CROWNS[p.shape.crown === true ? "gold" : p.shape.crown];
+    if (crown) {
       ring(c, [{ x: 15, y: 6 }, { x: 13, y: -10 }, { x: 21, y: -6 },
         { x: 26, y: -14 }, { x: 31, y: -6 }, { x: 38, y: -10 }, { x: 35, y: 6 }],
-      1, 1, '#ffd568', '#7e472d', 2);
-      oval(c, 26, 0, 2.7, 3.1, '#ed6898', '#7e472d', .8);
+      1, 1, crown.color, '#7e472d', 2);
+      oval(c, 26, 0, 2.7, 3.1, crown.gem, '#7e472d', .8);
     }
     if (mark) {
       oval(c, offset + 6, 0, 8, 8, '#fff8f1', ink, 1.1);

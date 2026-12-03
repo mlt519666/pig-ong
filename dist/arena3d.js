@@ -7,6 +7,247 @@ const red = new T.Color('#ff5724');
 const marker = new T.Vector3();
 const pigScale = 1.3;
 
+function release(group) {
+  group.removeFromParent();
+  const materials = new Set();
+  group.traverse(node => {
+    if (node.isInstancedMesh) node.dispose();
+    if (node.geometry && node.geometry !== sphere) node.geometry.dispose();
+    for (const material of [node.material].flat()) if (material) materials.add(material);
+  });
+  for (const material of materials) material.dispose();
+}
+
+function sculptedRump(outline) {
+  const bands = 16, vertices = [], indices = [];
+  for (let band = 0; band <= bands; band++) {
+    const angle = Math.PI * band / bands;
+    const radius = Math.max(.001, Math.sin(angle));
+    const height = Math.cos(angle);
+    for (const p of outline) {
+      const rear = Math.max(0, -Math.cos(p.a));
+      const center = Math.max(0, 1 - Math.abs(Math.sin(p.a)) * 4.8);
+      // A shallow groove between the two cheeks, with the sculpted outline underneath.
+      const notch = rear * center * 5.5 * radius;
+      const lift = rear * (1 - center) * 8 * radius;
+      vertices.push(p.x * radius + notch,
+        height * (height > 0 ? 38 : 25) + lift, p.y * radius);
+    }
+  }
+  const count = outline.length;
+  for (let band = 0; band < bands; band++) {
+    for (let i = 0; i < count; i++) {
+      const a = band * count + i, b = band * count + (i + 1) % count;
+      indices.push(a, b, a + count, b, b + count, a + count);
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function pigMesh(p) {
+  const group = new T.Group(), body = new T.Group();
+  group.add(body);
+  const coat = new T.MeshStandardMaterial({ color: p.coat || p.shape.color, roughness: .39, side: T.DoubleSide });
+  const lightPink = new T.MeshStandardMaterial({ color: '#ffbace', roughness: .42 });
+  const dark = new T.MeshStandardMaterial({ color: '#512c4b', roughness: .48 });
+  const batches = new Map([[coat, []], [lightPink, []], [dark, []]]);
+  function ball(material, x, y, z, rx, ry, rz) {
+    const pose = new T.Object3D();
+    pose.position.set(x, y, z);
+    pose.scale.set(rx, ry, rz);
+    batches.get(material).push(pose);
+    return pose;
+  }
+  ball(coat, 0, 27, 0, 30, 23, 24);
+  const outline = E.rearContour(p.shape);
+  const hip = new T.Group();
+  const hipX = E.rearOffset(p.shape) + 10;
+  hip.position.set(hipX, 30, 0);
+  const rump = new T.Mesh(sculptedRump(outline), coat);
+  rump.position.x = -10;
+  hip.add(rump);
+  body.add(hip);
+  ball(coat, 25, 32, 0, 21, 18, 19);
+  ball(lightPink, 42, 30, 0, 9, 10, 12);
+  for (const side of [-1, 1]) {
+    const ear = ball(coat, 17, 48, side * 13, 8, 13, 5);
+    ear.rotation.x = side * .55;
+    ball(lightPink, 21, 49, side * 14, 4, 8, 3).rotation.x = side * .55;
+    ball(dark, 35, 39, side * 14, 2.9, 3.8, 2.8);
+    ball(dark, 49, 32, side * 4, 1.8, 2.5, 1.6);
+  }
+  const outfit = E.OUTFITS[p.shape.outfit];
+  if (outfit) {
+    const cloth = new T.MeshStandardMaterial({ color: outfit.color, roughness: .82 });
+    const trim = new T.MeshStandardMaterial({ color: outfit.accent, roughness: .73 });
+    batches.set(cloth, []);
+    batches.set(trim, []);
+    ball(cloth, 4, 29, 0, p.shape.outfit === 'ribbon' ? 10 : 20, 24.1, 24.7);
+    for (const side of [-1, 1]) {
+      ball(trim, 10, 34, side * 22.3, 3.5, 11, 3).rotation.z = -.36;
+      if (p.shape.outfit === 'garden' || p.shape.outfit === 'star')
+        ball(trim, -3, 35, side * 24, 3, 3, 1.8);
+      if (p.shape.outfit === 'astronaut') {
+        ball(cloth, -5, 35, side * 21, 12, 13, 6);
+        ball(trim, 28, 36, side * 17, 11, 9, 4);
+      }
+      if (p.shape.outfit === 'racer') {
+        ball(trim, -4, 31, side * 23, 11, 4, 3);
+        ball(cloth, 16, 19, side * 19, 7, 6, 7);
+      }
+      if (p.shape.outfit === 'explorer') {
+        ball(trim, 2, 27, side * 23, 8, 8, 5);
+        ball(cloth, -3, 41, side * 17, 11, 7, 7);
+      }
+    }
+    if (p.shape.outfit === 'dragon') {
+      const spikes = new T.InstancedMesh(new T.ConeGeometry(5, 12, 4), trim, 3);
+      const pose = new T.Object3D();
+      for (let index = 0; index < 3; index++) {
+        pose.position.set(7 - 10 * index, 52 - index * 2, 0);
+        pose.updateMatrix();
+        spikes.setMatrixAt(index, pose.matrix);
+      }
+      body.add(spikes);
+    }
+    if (p.shape.outfit === 'star') {
+      const cape = new T.Mesh(new T.ConeGeometry(15, 35, 16, 1, true, 0, Math.PI * 1.55), cloth);
+      cape.rotation.set(Math.PI * .34, 0, -Math.PI * .43);
+      cape.position.set(-12, 44, 0);
+      cloth.side = T.DoubleSide;
+      body.add(cape);
+    }
+  }
+  const crown = E.CROWNS[p.shape.crown === true ? 'gold' : p.shape.crown];
+  if (crown) {
+    const band = new T.MeshStandardMaterial({ color: crown.color, metalness: .38, roughness: .35 });
+    const gem = new T.MeshStandardMaterial({ color: crown.gem, roughness: .28 });
+    const base = new T.Mesh(new T.CylinderGeometry(10, 8, 5, 14), band);
+    base.position.set(26, 52, 0);
+    body.add(base);
+    const flower = p.shape.crown === 'blossom', crystal = p.shape.crown === 'crystal';
+    const points = new T.InstancedMesh(flower ? sphere : crystal ? new T.OctahedronGeometry(1) :
+      new T.ConeGeometry(3.6, 8, 4), band, crown.points);
+    const jewels = new T.InstancedMesh(new T.OctahedronGeometry(2.6), gem, crown.points);
+    const pose = new T.Object3D();
+    for (let index = 0; index < crown.points; index++) {
+      const angle = index * Math.PI * 2 / crown.points;
+      const x = Math.cos(angle), z = Math.sin(angle);
+      pose.position.set(26 + 8 * x, 56, 8 * z);
+      pose.rotation.y = -angle;
+      pose.scale.set(flower ? 4 : crystal ? 3 : 1, flower ? 3.2 : crystal ? 7 : 1, flower ? 4 : crystal ? 3 : 1);
+      pose.updateMatrix();
+      points.setMatrixAt(index, pose.matrix);
+      pose.position.set(26 + 10 * x, flower ? 57 : 54, 10 * z);
+      pose.scale.setScalar(1);
+      pose.updateMatrix();
+      jewels.setMatrixAt(index, pose.matrix);
+    }
+    body.add(points, jewels);
+  }
+  for (const [material, poses] of batches) {
+    const batch = new T.InstancedMesh(sphere, material, poses.length);
+    poses.forEach((pose, index) => {
+      pose.updateMatrix();
+      batch.setMatrixAt(index, pose.matrix);
+    });
+    body.add(batch);
+  }
+  const feet = new T.InstancedMesh(sphere, dark, 4);
+  feet.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  feet.frustumCulled = false;
+  poseFeet(feet, 0, new T.Object3D());
+  body.add(feet);
+  const tail = [];
+  const tailAnchor = p.shape.outline
+    ? outline.reduce((back, point) => point.x < back.x ? point : back) : outline[Math.floor(outline.length / 2)];
+  const tailRoot = tailAnchor.x * .93 - 10 + 6;
+  for (let i = 0; i <= 32; i++) {
+    const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
+    tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, tailAnchor.y * .93 + Math.sin(a) * r));
+  }
+  hip.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
+  const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({
+    color: '#603a63', opacity: .2, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
+  }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(43, 23, 1);
+  shadow.position.y = 2;
+  group.add(shadow);
+  if (p.color) {
+    const team = new T.Mesh(new T.RingGeometry(32, 35, 36),
+      new T.MeshBasicMaterial({ color: p.color, side: T.DoubleSide }));
+    team.rotation.x = -Math.PI / 2;
+    team.scale.y = .78;
+    team.position.y = 2.2;
+    group.add(team);
+  }
+  group.userData = { body, hip, hipX, feet, coat, color: coat.color.clone() };
+  group.scale.setScalar(pigScale);
+  return group;
+}
+
+function poseFeet(feet, lift, pose) {
+  if (feet.userData.lift !== undefined && Math.abs(feet.userData.lift - lift) <= .04) return;
+  feet.userData.lift = lift;
+  pose.scale.set(6, 8, 6);
+  for (let i = 0; i < 4; i++) {
+    pose.position.set(i % 2 ? 17 : -19, 8 + Math.max(0, i % 2 ? -lift : lift), i < 2 ? -14 : 14);
+    pose.updateMatrix();
+    feet.setMatrixAt(i, pose.matrix);
+  }
+  feet.instanceMatrix.needsUpdate = true;
+}
+
+function wardrobePreview(container) {
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(320, 160, false);
+  renderer.setClearColor('#f2e0f4');
+  renderer.domElement.setAttribute('role', 'img');
+  renderer.domElement.setAttribute('aria-label', '猪猪衣装与皇冠的三维预览');
+  container.prepend(renderer.domElement);
+  const scene = new T.Scene();
+  const light = new T.DirectionalLight('#fff4e0', 2.6);
+  light.position.set(90, 140, 110);
+  scene.add(light, new T.HemisphereLight('#fff4fb', '#685279', 2.3));
+  const camera = new T.OrthographicCamera(-160, 160, 80, -80, 1, 1000);
+  let model, signature;
+  return (shape, angle) => {
+    const next = JSON.stringify(shape);
+    if (next !== signature) {
+      if (model) release(model);
+      model = pigMesh({ shape });
+      scene.add(model);
+      model.updateMatrixWorld();
+      const bounds = new T.Box3().setFromObject(model).getBoundingSphere(new T.Sphere());
+      camera.zoom = 74 / bounds.radius;
+      camera.position.copy(bounds.center).add(new T.Vector3(235, 175, 390));
+      camera.lookAt(bounds.center);
+      camera.updateProjectionMatrix();
+      signature = next;
+    }
+    model.rotation.y = angle * Math.PI / 180;
+    renderer.render(scene, camera);
+  };
+}
+
+const previews = new WeakMap();
+globalThis.OngWardrobe3D = (container, shape, angle) => {
+  if (!previews.has(container)) {
+    try { previews.set(container, wardrobePreview(container)); }
+    catch { previews.set(container, null); }
+  }
+  const draw = previews.get(container);
+  if (!draw) return false;
+  draw(shape, angle);
+  return true;
+};
+
 function layer(canvas) {
   const element = document.createElement('canvas');
   element.className = 'arena-mesh';
@@ -48,7 +289,6 @@ function layer(canvas) {
   let quality = 1, lastDraw = 0, samples = 0, slowFrames = 0;
   const visible = new Set();
   const footPose = new T.Object3D();
-  footPose.scale.set(6, 8, 6);
 
   function arenaMesh(arena) {
     const shape = new T.Shape();
@@ -90,149 +330,6 @@ function layer(canvas) {
     center.position.y = 1.5;
     group.add(center);
     group.userData.edge = edge;
-    return group;
-  }
-
-  function release(group) {
-    group.removeFromParent();
-    const materials = new Set();
-    group.traverse(node => {
-      if (node.isInstancedMesh) node.dispose();
-      if (node.geometry && node.geometry !== sphere) node.geometry.dispose();
-      for (const material of [node.material].flat()) if (material) materials.add(material);
-    });
-    for (const material of materials) material.dispose();
-  }
-
-  function sculptedRump(outline) {
-    const bands = 16, vertices = [], indices = [];
-    for (let band = 0; band <= bands; band++) {
-      const angle = Math.PI * band / bands;
-      const radius = Math.max(.001, Math.sin(angle));
-      const height = Math.cos(angle);
-      for (const p of outline) {
-        const rear = Math.max(0, -Math.cos(p.a));
-        const center = Math.max(0, 1 - Math.abs(Math.sin(p.a)) * 4.8);
-        // A shallow groove between the two cheeks, with the sculpted outline underneath.
-        const notch = rear * center * 5.5 * radius;
-        const lift = rear * (1 - center) * 8 * radius;
-        vertices.push(p.x * radius + notch,
-          height * (height > 0 ? 38 : 25) + lift, p.y * radius);
-      }
-    }
-    const count = outline.length;
-    for (let band = 0; band < bands; band++) {
-      for (let i = 0; i < count; i++) {
-        const a = band * count + i, b = band * count + (i + 1) % count;
-        indices.push(a, b, a + count, b, b + count, a + count);
-      }
-    }
-    const geometry = new T.BufferGeometry();
-    geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    return geometry;
-  }
-
-  function pigMesh(p) {
-    const group = new T.Group(), body = new T.Group();
-    group.add(body);
-    const coat = new T.MeshStandardMaterial({ color: p.coat || p.shape.color, roughness: .39, side: T.DoubleSide });
-    const lightPink = new T.MeshStandardMaterial({ color: '#ffbace', roughness: .42 });
-    const dark = new T.MeshStandardMaterial({ color: '#512c4b', roughness: .48 });
-    const batches = new Map([[coat, []], [lightPink, []], [dark, []]]);
-    function ball(material, x, y, z, rx, ry, rz) {
-      const pose = new T.Object3D();
-      pose.position.set(x, y, z);
-      pose.scale.set(rx, ry, rz);
-      batches.get(material).push(pose);
-      return pose;
-    }
-    ball(coat, 0, 27, 0, 30, 23, 24);
-    const outline = E.rearContour(p.shape);
-    const hip = new T.Group();
-    const hipX = E.rearOffset(p.shape) + 10;
-    hip.position.set(hipX, 30, 0);
-    const rump = new T.Mesh(sculptedRump(outline), coat);
-    rump.position.x = -10;
-    hip.add(rump);
-    body.add(hip);
-    ball(coat, 25, 32, 0, 21, 18, 19);
-    ball(lightPink, 42, 30, 0, 9, 10, 12);
-    for (const side of [-1, 1]) {
-      const ear = ball(coat, 17, 48, side * 13, 8, 13, 5);
-      ear.rotation.x = side * .55;
-      ball(lightPink, 21, 49, side * 14, 4, 8, 3).rotation.x = side * .55;
-      ball(dark, 35, 39, side * 14, 2.9, 3.8, 2.8);
-      ball(dark, 49, 32, side * 4, 1.8, 2.5, 1.6);
-    }
-    const outfit = E.OUTFITS[p.shape.outfit];
-    if (outfit) {
-      const cloth = new T.MeshStandardMaterial({ color: outfit.color, roughness: .82 });
-      const trim = new T.MeshStandardMaterial({ color: outfit.accent, roughness: .73 });
-      batches.set(cloth, []);
-      batches.set(trim, []);
-      ball(cloth, 4, 29, 0, p.shape.outfit === 'ribbon' ? 10 : 20, 24.1, 24.7);
-      for (const side of [-1, 1]) {
-        ball(trim, 10, 34, side * 22.3, 3.5, 11, 3).rotation.z = -.36;
-        if (p.shape.outfit === 'garden' || p.shape.outfit === 'star')
-          ball(trim, -3, 35, side * 24, 3, 3, 1.8);
-      }
-    }
-    if (p.shape.crown) {
-      const gold = new T.MeshStandardMaterial({ color: '#ffc842', metalness: .38, roughness: .35 });
-      const base = new T.Mesh(new T.CylinderGeometry(10, 8, 5, 6), gold);
-      base.position.set(26, 52, 0);
-      body.add(base);
-      const points = new T.InstancedMesh(new T.ConeGeometry(3.6, 8, 4), gold, 6);
-      const pose = new T.Object3D();
-      for (let index = 0; index < 6; index++) {
-        const angle = index * Math.PI / 3;
-        pose.position.set(26 + 8 * Math.cos(angle), 57, 8 * Math.sin(angle));
-        pose.rotation.y = -angle;
-        pose.updateMatrix();
-        points.setMatrixAt(index, pose.matrix);
-      }
-      body.add(points);
-    }
-    for (const [material, poses] of batches) {
-      const batch = new T.InstancedMesh(sphere, material, poses.length);
-      poses.forEach((pose, index) => {
-        pose.updateMatrix();
-        batch.setMatrixAt(index, pose.matrix);
-      });
-      body.add(batch);
-    }
-    const feet = new T.InstancedMesh(sphere, dark, 4);
-    feet.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    feet.frustumCulled = false;
-    body.add(feet);
-    const tail = [];
-    const tailAnchor = p.shape.outline
-      ? outline.reduce((back, point) => point.x < back.x ? point : back) : outline[Math.floor(outline.length / 2)];
-    const tailRoot = tailAnchor.x * .93 - 10 + 6;
-    for (let i = 0; i <= 32; i++) {
-      const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
-      tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, tailAnchor.y * .93 + Math.sin(a) * r));
-    }
-    hip.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
-    const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({
-      color: '#603a63', opacity: .2, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
-    }));
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.scale.set(43, 23, 1);
-    shadow.position.y = 2;
-    group.add(shadow);
-    if (p.color) {
-      const team = new T.Mesh(new T.RingGeometry(32, 35, 36),
-        new T.MeshBasicMaterial({ color: p.color, side: T.DoubleSide }));
-      team.rotation.x = -Math.PI / 2;
-      team.scale.y = .78;
-      team.position.y = 2.2;
-      group.add(team);
-    }
-    group.userData = { body, hip, hipX, feet, coat, color: coat.color.clone() };
-    group.scale.setScalar(pigScale);
     return group;
   }
 
@@ -366,16 +463,7 @@ function layer(canvas) {
       hip.rotation.set(-(kick?.side || 0) * swing * .18,
         (kick?.side || 0) * swing * .72, -.48 * swing);
       hip.scale.set(1 - swing * .18, 1 + lift * .17, 1 + swing * .14);
-      const footLift = Math.sin(stride) * speed * 6;
-      if (feet.userData.lift === undefined || Math.abs(feet.userData.lift - footLift) > .04) {
-        feet.userData.lift = footLift;
-        for (let i = 0; i < 4; i++) {
-          footPose.position.set(i % 2 ? 17 : -19, 8 + Math.max(0, i % 2 ? -footLift : footLift), i < 2 ? -14 : 14);
-          footPose.updateMatrix();
-          feet.setMatrixAt(i, footPose.matrix);
-        }
-        feet.instanceMatrix.needsUpdate = true;
-      }
+      poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
       if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,

@@ -310,5 +310,8 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
 .outfit-option { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line);
   border-bottom: 3px solid var(--outfit-color); border-radius: 8px; padding: 4px; cursor: pointer; font-size: .86rem; }
 .outfit-option:has(input:checked) { background: #efe3ff; }
-.crown-option { display: block; margin: 12px 0; }
+.wardrobe-controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 14px; margin: 12px 0; }
+.wardrobe-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.wardrobe-controls input { width: clamp(84px, 18vw, 125px); }
+.wardrobe-preview { overflow: hidden; }
 #wardrobe-status:empty, .form-message:empty { display: none; }
