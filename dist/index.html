@@ -92,7 +92,7 @@
       <p id="rotate-help">横屏能留出更大的擂台和操作空间。</p>
       <div class="side-actions">
         <button id="landscape-fullscreen" class="primary" type="button">横屏全屏</button>
-        <button id="keep-portrait" class="secondary" type="button">继续竖屏</button>
+        <button id="keep-portrait" class="secondary" type="button">继续当前方向</button>
       </div>
     </div>
   </div>
@@ -149,29 +149,38 @@
   <dialog id="online-dialog">
     <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭" hidden>×</button></div>
     <p id="online-status" role="status"></p>
-    <a id="online-top-link" href="https://pig-ong-arena.inquisitivefjord5.chatgpt.site/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
+    <a id="online-top-link" href="https://8.134.14.88:8082/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
-      <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
-      <label id="auth-origin-field" class="input-label" hidden>账号来源<select name="origin"><option value="">主站 / Cloudflare</option></select></label>
+      <label class="input-label"><span id="auth-identifier">用户名</span><input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
       <div class="input-label">
         <label for="auth-password">密码</label>
         <div class="password-field">
           <input id="auth-password" name="password" type="password" required maxlength="128" autocomplete="current-password">
-          <button id="peek-password" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="显示密码">
+          <button id="peek-password" class="peek-secret" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="显示密码">
             <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
             <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
           </button>
         </div>
       </div>
-      <fieldset id="register-recovery" hidden disabled>
-        <legend>设置密码找回</legend>
-        <label class="input-label">校验问题<input name="question" required minlength="4" maxlength="100" autocomplete="off"></label>
-        <label class="input-label">校验答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
-        <p class="dialog-tip">问题可被查看。请填写至少 1 个字符的私密答案。</p>
-      </fieldset>
       <div class="auth-options">
         <label><input id="remember-login" type="checkbox"> 记住登录信息</label>
+        <label id="signup-binding-option" hidden><input id="signup-binding" type="checkbox"> 注册时绑定手机号</label>
       </div>
+      <fieldset id="signup-phone" class="phone-fields" hidden disabled>
+        <legend>验证手机号</legend>
+        <label class="input-label">手机号<input name="phone" type="tel" required maxlength="20" autocomplete="tel-national" placeholder="中国大陆手机号"></label>
+        <label class="input-label" for="signup-code">短信验证码</label>
+        <div class="sms-code-row">
+          <div class="password-field">
+            <input id="signup-code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
+            <button type="button" class="peek-secret" aria-controls="signup-code" aria-pressed="false" aria-label="显示验证码">
+            <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+            <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
+            </button>
+          </div>
+          <button class="icon-button sms-send" type="button">发验证码</button>
+        </div>
+      </fieldset>
       <p id="auth-hint">已注册的玩家可以直接登录。</p>
       <div class="auth-actions">
         <button id="auth-submit" type="submit" class="primary">登录</button>
@@ -179,30 +188,29 @@
         <button id="forgot-password" class="icon-button" type="button">忘记密码</button>
       </div>
     </form>
-    <form id="reset-form" hidden>
-      <label class="input-label">用户名<input name="username" required minlength="2" maxlength="20" autocomplete="username"></label>
-      <label id="reset-origin-field" class="input-label" hidden>账号来源<select name="origin"><option value="">主站 / Cloudflare</option></select></label>
-      <button id="recovery-question" class="secondary" type="button">查看校验问题</button>
-      <p id="recovery-prompt" role="status"></p>
-      <fieldset id="reset-fields" hidden disabled>
-        <label class="input-label">校验答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
-        <label class="input-label">新密码<input name="password" type="password" required minlength="6" maxlength="128" autocomplete="new-password"></label>
-        <button id="reset-submit" class="primary" type="submit">重设密码</button>
-      </fieldset>
-      <button id="reset-back" class="icon-button" type="button">返回登录</button>
+    <form id="phone-form" hidden>
+        <label class="input-label">手机号<input name="phone" type="tel" required maxlength="20" autocomplete="tel-national" placeholder="中国大陆手机号"></label>
+        <label class="input-label" for="phone-code">短信验证码</label>
+        <div class="sms-code-row">
+          <div class="password-field">
+            <input id="phone-code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
+            <button type="button" class="peek-secret" aria-controls="phone-code" aria-pressed="false" aria-label="显示验证码">
+            <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+            <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
+            </button>
+          </div>
+          <button class="icon-button sms-send" type="button">发验证码</button>
+        </div>
+      <label id="phone-new-password" class="input-label" hidden>新密码<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password"></label>
+      <div class="auth-actions">
+        <button id="phone-submit" type="submit" class="primary">确认</button>
+        <button id="phone-back" type="button" class="icon-button">返回</button>
+      </div>
     </form>
+    <button id="sms-login" class="icon-button full" type="button" hidden>手机号验证码登录</button>
     <div id="online-lobby" hidden>
       <div class="online-profile"><strong id="online-me"></strong><button id="online-logout" type="button" class="icon-button">退出登录</button></div>
-      <details id="recovery-settings">
-        <summary>设置密码找回</summary>
-        <form id="recovery-form">
-          <p class="dialog-tip">问题可被查看。请填写至少 1 个字符的私密答案。</p>
-          <label class="input-label">自定义问题<input name="question" required minlength="4" maxlength="100"></label>
-          <label class="input-label">私密答案<input name="answer" type="password" required maxlength="128" autocomplete="off"></label>
-          <label class="input-label">当前密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
-          <button class="primary" type="submit">保存校验问题</button>
-        </form>
-      </details>
+      <button id="phone-bind" class="icon-button" type="button" hidden>绑定手机号</button>
       <div class="lobby-grid">
         <section>
           <h3>好友</h3>
@@ -233,6 +241,14 @@
         </section>
       </div>
     </div>
+  </dialog>
+  <dialog id="unbound-warning" aria-labelledby="unbound-title">
+    <div class="panel-head"><h2 id="unbound-title">未绑定手机号</h2></div>
+    <p>忘记密码后，你将无法找回账号。</p>
+    <form method="dialog" class="auth-actions">
+      <button class="secondary" value="back" autofocus>返回</button>
+      <button class="primary" value="proceed">继续注册</button>
+    </form>
   </dialog>
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>

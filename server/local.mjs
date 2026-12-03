@@ -7,6 +7,7 @@ import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './api.mjs';
+import { createIdentityProviders } from './identity-providers.mjs';
 import '../dist/engine.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,7 +17,8 @@ const databasePath = process.env.ONG_DB || resolve(root, '.ong-data', 'play.sqli
 const publicOrigin = process.env.ONG_PUBLIC_ORIGIN;
 const trustProxy = Boolean(publicOrigin) || process.env.ONG_TRUST_PROXY === '1';
 const pepper = process.env.ONG_PASSWORD_PEPPER || '';
-const legacyPeppers = { ecs: process.env.ONG_LEGACY_ECS_PEPPER, sites: process.env.ONG_LEGACY_SITES_PEPPER };
+const legacyPeppers = { ecs: process.env.ONG_LEGACY_ECS_PEPPER };
+const identities = createIdentityProviders(process.env);
 if (publicOrigin) {
   const url = new URL(publicOrigin);
   if (url.protocol !== 'https:' || url.origin !== publicOrigin || pepper.length < 32) {
@@ -30,6 +32,7 @@ const migration = await readFile(resolve(root, 'drizzle', '0000_online.sql'), 'u
 const recoveryMigration = await readFile(resolve(root, 'drizzle', '0001_recovery.sql'), 'utf8');
 const importsMigration = await readFile(resolve(root, 'drizzle', '0002_account_imports.sql'), 'utf8');
 const idsMigration = await readFile(resolve(root, 'drizzle', '0003_legacy_account_ids.sql'), 'utf8');
+const identityMigration = await readFile(resolve(root, 'drizzle', '0004_identity.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -47,6 +50,10 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 4) {
     sqlite.exec(idsMigration);
     sqlite.exec('PRAGMA user_version=4');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 5) {
+    sqlite.exec(identityMigration);
+    sqlite.exec('PRAGMA user_version=5');
   }
   sqlite.exec('COMMIT');
 } catch (error) {
@@ -106,7 +113,7 @@ createServer(async (req, res) => {
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const request = new Request(url, { method: req.method, headers,
         ...(hasBody ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
-      const response = await gameApi(request, db, pepper, legacyPeppers);
+      const response = await gameApi(request, db, pepper, legacyPeppers, '', identities);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) Readable.fromWeb(response.body).pipe(res);
       else res.end();

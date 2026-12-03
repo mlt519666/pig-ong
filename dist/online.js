@@ -18,13 +18,9 @@
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
   const rankDialog = $('rank-dialog');
-  const resetForm = $('reset-form');
-  const resetFields = $('reset-fields');
-  const recoveryForm = $('recovery-form');
-  const rememberedLogin = 'pig-ong-remembered-login';
-  const rememberedOrigin = 'pig-ong-remembered-origin';
-  let initialOrigin = new URLSearchParams(location.search).get('source') || '';
-  const originLabels = { ecs: '旧 8082 地址', sites: '旧 Sites 地址' };
+  const phoneForm = $('phone-form'), signupPhone = $('signup-phone');
+  const binding = $('signup-binding'), unboundWarning = $('unbound-warning');
+  let phoneAuth = false, phoneMode = 'login';
   const legacyName = 'pig-ong-remembered-name';
   const rememberLogin = $('remember-login');
   const standalone = $('online-top-link');
@@ -34,7 +30,6 @@
     const savedName = savedLogin || localStorage.getItem(legacyName);
     rememberLogin.checked = !!savedLogin;
     if (savedName) forms.auth.elements.username.value = savedName;
-    if (!initialOrigin) initialOrigin = localStorage.getItem(rememberedOrigin) || '';
   } catch { /* Remembering the name is optional. */ }
 
   function showPassword(visible) {
@@ -44,11 +39,32 @@
     $('peek-password').setAttribute('aria-pressed', String(visible));
   }
   $('peek-password').onclick = () => showPassword(forms.auth.elements.password.type === 'password');
+  function revealCode(form, visible) {
+    form.elements.code.type = visible ? 'text' : 'password';
+    const button = form.querySelector('button[aria-controls$="-code"]');
+    button.setAttribute('aria-label', visible ? '隐藏验证码' : '显示验证码');
+    button.setAttribute('aria-pressed', String(visible));
+  }
+  for (const [form, purpose] of [[forms.auth, 'register'], [phoneForm, null]]) {
+    form.querySelector('button[aria-controls$="-code"]').onclick = () => revealCode(form, form.elements.code.type === 'password');
+    const send = form.querySelector('.sms-send');
+    send.onclick = () => actionWith(send, async () => {
+      if (!form.elements.phone.reportValidity()) return;
+      await request('auth/sms', { phone: form.elements.phone.value, purpose: purpose || phoneMode });
+      status('如果该手机号可用于此操作，验证码将发送。请在 5 分钟内填写。');
+    });
+  }
+  binding.onchange = () => {
+    signupPhone.hidden = signupPhone.disabled = !binding.checked;
+    if (!binding.checked) {
+      forms.auth.elements.code.value = '';
+      revealCode(forms.auth, false);
+    }
+  };
   rememberLogin.onchange = () => {
     if (!rememberLogin.checked) {
       try {
         localStorage.removeItem(rememberedLogin);
-        localStorage.removeItem(rememberedOrigin);
         localStorage.removeItem(legacyName);
       } catch { /* Optional. */ }
     }
@@ -64,7 +80,7 @@
       throw new Error('已打开本机文件，请从在线试玩页进入联机。');
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ['login', 'register'].includes(path) ? 15000 : 7500);
+    const timeout = setTimeout(() => controller.abort(), (['login', 'register'].includes(path) || path.startsWith('auth/')) ? 15000 : 7500);
     try {
       const res = await fetch('/api/' + path, {
         ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -97,26 +113,22 @@
     authMode = mode;
     $('online-lobby').hidden = true;
     forms.auth.hidden = false;
-    resetForm.hidden = true;
+    phoneForm.hidden = true;
     showPassword(false);
     const registering = mode === 'register';
-    $('auth-origin-field').hidden = registering || forms.auth.elements.origin.options.length < 2;
-    forms.auth.elements.origin.disabled = registering;
-    const recovery = $('register-recovery');
-    recovery.hidden = recovery.disabled = !registering;
-    if (!registering) {
-      forms.auth.elements.answer.value = '';
-      forms.auth.elements.question.value = '';
-    }
-    $('forgot-password').hidden = registering;
+    $('auth-identifier').textContent = !registering && phoneAuth ? '用户名或手机号' : '用户名';
+    $('signup-binding-option').hidden = !registering || !phoneAuth;
+    binding.checked = false;
+    binding.onchange();
+    $('sms-login').hidden = $('forgot-password').hidden = registering || !phoneAuth;
     const password = forms.auth.elements.password;
     password.autocomplete = registering ? 'new-password' : 'current-password';
     password.minLength = registering ? 6 : 1;
     $('auth-submit').textContent = registering ? '注册并登录' : '登录';
     $('auth-toggle').textContent = registering ? '返回登录' : '注册';
-    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。'
-      : $('auth-origin-field').hidden ? '请输入已注册的用户名和密码。'
-        : '旧账号请选原注册入口，再输入原用户名和密码。';
+    $('auth-hint').textContent = registering
+      ? '用户名 2–20 个字符，密码至少 6 个字符。'
+      : phoneAuth ? '请输入用户名或已绑定的手机号和密码。' : '请输入用户名和密码。短信功能暂未开放。';
     status(registering ? '注册一个联机账号' : '登录联机账号');
   }
 
@@ -147,58 +159,60 @@
   }
 
   $('guide-button').onclick = () => guide.showModal();
-  $('forgot-password').onclick = () => {
-    resetForm.reset();
-    resetForm.elements.username.value = forms.auth.elements.username.value;
-    resetForm.elements.origin.value = forms.auth.elements.origin.value;
-    $('reset-origin-field').hidden = resetForm.elements.origin.options.length < 2;
-    resetFields.hidden = resetFields.disabled = true;
-    $('recovery-prompt').textContent = '';
+  function showPhone(mode) {
+    phoneMode = mode;
+    const reset = mode === 'reset';
+    phoneForm.reset();
+    revealCode(phoneForm, false);
+    $('phone-new-password').hidden = !reset;
+    phoneForm.elements.password.disabled = !reset;
+    phoneForm.elements.password.required = reset;
+    if (/^(?:[+]86)?1[3-9][0-9]{9}$/.test(forms.auth.elements.username.value))
+      phoneForm.elements.phone.value = forms.auth.elements.username.value;
     forms.auth.elements.password.value = '';
-    showPassword(false);
-    forms.auth.hidden = true;
-    resetForm.hidden = false;
-    status('先查看校验问题，再填写答案和新密码。');
-    resetForm.elements.username.focus();
+    forms.auth.hidden = $('online-lobby').hidden = $('sms-login').hidden = true;
+    phoneForm.hidden = false;
+    const labels = { login: '手机号验证码登录', reset: '通过绑定的手机号找回密码', bind: '绑定手机号' };
+    $('phone-submit').textContent = reset ? '重设密码' : mode === 'bind' ? '确认绑定' : '登录';
+    status(labels[mode]);
+    phoneForm.elements.phone.focus();
+  }
+  $('forgot-password').onclick = () => showPhone('reset');
+  $('sms-login').onclick = () => showPhone('login');
+  $('phone-bind').onclick = () => showPhone('bind');
+  $('phone-back').onclick = () => {
+    if (phoneMode === 'bind') {
+      phoneForm.hidden = true;
+      paintLobby();
+      status('和好友打一局。空位由陪练猪补齐。');
+    } else showLogin();
   };
-  $('reset-back').onclick = () => { resetForm.reset(); showLogin(); };
-  resetForm.elements.username.oninput = () => {
-    resetFields.hidden = resetFields.disabled = true;
-    resetForm.elements.answer.value = '';
-    resetForm.elements.password.value = '';
-    $('recovery-prompt').textContent = '';
-  };
-  resetForm.elements.origin.onchange = resetForm.elements.username.oninput;
-  $('recovery-question').onclick = () => actionWith($('recovery-question'), async () => {
-    const input = resetForm.elements.username;
-    if (!input.reportValidity()) return;
-    const username = input.value;
-    const origin = resetForm.elements.origin.value;
-    const { question } = await request('recovery/question', { username, origin });
-    if (resetForm.hidden || input.value !== username || resetForm.elements.origin.value !== origin) return;
-    $('recovery-prompt').textContent = question;
-    resetFields.hidden = resetFields.disabled = false;
-    resetForm.elements.answer.focus();
-  });
-  resetForm.onsubmit = e => {
+  phoneForm.onsubmit = e => {
     e.preventDefault();
-    if (resetFields.disabled) return;
-    actionWith($('reset-submit'), async () => {
-      await request('recovery/reset', Object.fromEntries(new FormData(resetForm)));
-      forms.auth.elements.username.value = resetForm.elements.username.value;
-      forms.auth.elements.origin.value = resetForm.elements.origin.value;
-      resetForm.reset();
-      showLogin();
-      status('密码已重设，请用新密码登录。');
-    });
-  };
-  recoveryForm.onsubmit = e => {
-    e.preventDefault();
-    actionWith(e.submitter, async () => {
-      await request('recovery/setup', Object.fromEntries(new FormData(recoveryForm)));
-      recoveryForm.reset();
-      $('recovery-settings').open = false;
-      status('校验问题已保存。');
+    const mode = phoneMode;
+    actionWith($('phone-submit'), async () => {
+      $('phone-back').disabled = true;
+      try {
+        const fields = Object.fromEntries(new FormData(phoneForm));
+        const result = await request('auth/' + mode, fields);
+        phoneForm.reset();
+        revealCode(phoneForm, false);
+        if (mode === 'reset') {
+          showLogin();
+          status('密码已重设，请用新密码登录。');
+        } else if (mode === 'bind') {
+          me = (await request('me')).me;
+          phoneForm.hidden = true;
+          paintLobby();
+          status('手机号已绑定。');
+        } else {
+          me = (await request('me')).me;
+          if (me?.id !== result.me.id) throw new Error('浏览器没有保存登录会话，请从独立试玩页登录。');
+          enterAccount();
+        }
+      } finally {
+        $('phone-back').disabled = false;
+      }
     });
   };
   $('guide-continue').onclick = async () => {
@@ -209,12 +223,7 @@
     try {
       const session = await request('me');
       me = session.me;
-      const origins = (session.legacyOrigins || []).filter(origin => Object.hasOwn(originLabels, origin));
-      for (const form of [forms.auth, resetForm]) {
-        const select = form.elements.origin;
-        select.replaceChildren(option('', '主站 / Cloudflare'), ...origins.map(origin => option(origin, originLabels[origin])));
-        select.value = origins.includes(initialOrigin) ? initialOrigin : '';
-      }
+      phoneAuth = session.auth?.phone === true;
       if (me) enterAccount();
       else showLogin();
     } catch (error) {
@@ -357,8 +366,9 @@
   }
 
   function paintLobby() {
-    forms.auth.hidden = true;
+    forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = true;
     $('online-lobby').hidden = false;
+    $('phone-bind').hidden = !phoneAuth || me.phoneBound;
     $('online-me').textContent = me.name + ' · 联机饲料 ' + me.feed + ' 袋 · Ong 出 ' + me.rings + ' 只';
     rows('online-friends', hall.friends.map(friend => {
       if (friend.accepted) return row(friend.name);
@@ -478,13 +488,14 @@
     OngAudio.unlock();
     OngGame.endOnline();
     $('online-top-link').hidden = true;
-    forms.auth.hidden = $('online-lobby').hidden = true;
+    forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = $('online-lobby').hidden = true;
     status('正在连接联机服务…');
     $('online-title').textContent = '好友联机';
     $('online-close').hidden = false;
     dialog.showModal();
-    const { me: account } = await request('me');
-    me = account;
+    const session = await request('me');
+    me = session.me;
+    phoneAuth = session.auth?.phone === true;
     if (me) {
       status('和好友打一局。空位由陪练猪补齐。');
       await refresh();
@@ -495,6 +506,14 @@
     const mode = authMode;
     actionWith($('auth-submit'), async () => {
       const fields = Object.fromEntries(new FormData(forms.auth));
+      if (mode === 'register' && !fields.phone) {
+        unboundWarning.returnValue = '';
+        const accepted = new Promise(resolve => unboundWarning.addEventListener('close',
+          () => resolve(unboundWarning.returnValue === 'proceed'), { once: true }));
+        unboundWarning.showModal();
+        if (!await accepted) return;
+        fields.acceptUnbound = true;
+      }
       $('auth-toggle').disabled = true;
       $('forgot-password').disabled = true;
       status(mode === 'register' ? '正在注册…' : '正在登录…');
@@ -510,13 +529,12 @@
         if (rememberLogin.checked) {
           try {
             localStorage.setItem(rememberedLogin, fields.username.trim());
-            localStorage.setItem(rememberedOrigin, fields.origin || '');
             localStorage.removeItem(legacyName);
           } catch { /* Optional. */ }
         }
         forms.auth.elements.password.value = '';
-        forms.auth.elements.answer.value = '';
-        forms.auth.elements.question.value = '';
+        forms.auth.elements.code.value = '';
+        forms.auth.elements.phone.value = '';
         if (!rememberLogin.checked) forms.auth.elements.username.value = '';
         showPassword(false);
         roomId = null;

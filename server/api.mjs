@@ -1,3 +1,5 @@
+import { identityHmac } from './identity-providers.mjs';
+
 const ONLINE_SESSION = 'ong_session';
 const HTTPS_SESSION = '__Host-ong-session';
 const ROOM_LIFE = 90 * 60 * 1000;
@@ -19,12 +21,10 @@ function inputText(value) {
   return typeof value === 'string' ? value.trim().normalize('NFKC') : '';
 }
 
-function recoveryFields(body, password) {
-  const question = inputText(body.question), answer = inputText(body.answer);
-  if (question.length < 4 || question.length > 100 || !answer || answer.length > 128 ||
-    !password || password.length > 128 || answer === inputText(password) || question.includes(answer))
-    fail(400, '请填写 4–100 字的问题，以及与密码不同且至少 1 个字符的私密答案。');
-  return { question, answer };
+function normalizePhone(value) {
+  const phone = inputText(value).replace(/[ -]/g, '');
+  const local = phone.startsWith('+86') ? phone.slice(3) : phone;
+  return /^1[3-9]\d{9}$/.test(local) ? '+86' + local : '';
 }
 
 function profile(row) {
@@ -83,11 +83,13 @@ function publicMatch(game) {
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
-  return async function api(request, db, pepper = '', legacyPeppers = {}, sitesAuth = null, ecsProofKey = '') {
+  return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}) {
     const url = new URL(request.url);
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
     const now = Date.now();
+    const phoneEnabled = Boolean(identity.sendSms && identity.otpKey);
+    const ip = request.headers.get('cf-connecting-ip') || 'local';
     const statement = (sql, ...args) => db.prepare(sql).bind(...args);
     const one = (sql, ...args) => statement(sql, ...args).first();
     const all = async (sql, ...args) => (await statement(sql, ...args).all()).results;
@@ -96,13 +98,6 @@ export function createApi(engine, options = {}) {
       if (!origin) return pepper;
       if (Object.hasOwn(legacyPeppers, origin) && typeof legacyPeppers[origin] === 'string') return legacyPeppers[origin];
       fail(503, '旧站账号服务暂不可用，请稍后再试。');
-    }
-    function importedOrigin(value) {
-      return value === 'ecs' || value === 'sites' ? value : '';
-    }
-    function findAccount(handle, origin) {
-      return origin ? one(`SELECT a.* FROM accounts a JOIN account_imports i ON a.id=i.account_id
-        WHERE i.legacy_handle=? AND i.origin=?`, handle, origin) : one('SELECT * FROM accounts WHERE handle=?', handle);
     }
     async function verifyEcsProof(kind, values) {
       const proof = request.headers.get('x-ong-ecs-proof') || '';
@@ -114,16 +109,11 @@ export function createApi(engine, options = {}) {
         encoder.encode(JSON.stringify([kind, ...values, Number(match[1])])));
       return equalHash(hex(signature), match[2]);
     }
-    async function verifySites(accountId, path, fields) {
-      const legacy = await one("SELECT legacy_id,legacy_handle FROM account_imports WHERE account_id=? AND origin='sites'", accountId);
-      if (!legacy?.legacy_id || !sitesAuth) fail(503, 'Sites 旧账号暂时无法校验。');
-      const result = await sitesAuth(path, { ...fields, username: legacy.legacy_handle });
-      return path === 'login' ? result?.me?.id === legacy.legacy_id : result?.ok === true;
-    }
     const cookies = (request.headers.get('cookie') || '').split(';').map(part => part.trim());
     const findCookie = name => cookies.find(part => part.startsWith(name + '='))?.slice(name.length + 1);
     const legacyCookie = findCookie(ONLINE_SESSION);
-    const cookie = findCookie(HTTPS_SESSION) || legacyCookie;
+    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
+    const cookie = bearer || findCookie(HTTPS_SESSION) || legacyCookie;
     async function limit(bucket, max, windowMs) {
       const slot = Math.floor(now / windowMs);
       const current = await one(`INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1)
@@ -137,80 +127,144 @@ export function createApi(engine, options = {}) {
       return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
     }
-    async function recovery(route, body) {
-      const name = inputText(body.username).toLowerCase();
-      const origin = importedOrigin(body.origin);
-      const ip = request.headers.get('cf-connecting-ip') || 'local';
-      await limit('recovery-ip:' + await digest(ip), 18, 15 * 60_000);
-      await limit('recovery-name:' + await digest(name), 5, 15 * 60_000);
-      const account = await findAccount(name, origin);
-      const me = account && await one(`SELECT a.id,a.password_hash,r.question,r.salt,r.answer_hash,r.iterations,r.answer_origin
-        FROM accounts a JOIN account_recovery r ON r.account_id=a.id WHERE a.id=?`, account.id);
-      if (route === 'question') return response({ question: me?.question || '请输入你设定的找回答案。' });
-      const answer = inputText(body.answer);
+    async function session(account, status, client) {
+      const token = randomHex(32);
+      const saved = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
+        await digest(token), now + SESSION_LIFE, account.id, account.password_hash);
+      if (!saved.meta.changes) fail(409, '账号设置已变化，请重新登录。');
+      const me = { ...profile(account), phoneBound: !!account.phone };
+      if (client === 'wechat' && url.protocol === 'https:') return response({ me, token }, status);
+      return response({ me }, status, { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
+    }
+    async function smsIssue(body, me) {
+      if (!phoneEnabled) fail(503, '短信服务尚未配置。');
+      const phone = normalizePhone(body.phone);
+      const purpose = body.purpose;
+      if (!phone || !['login', 'register', 'reset', 'bind'].includes(purpose)) fail(400, '请输入有效的手机号。');
+      if (purpose === 'bind' && !me) fail(401, '请先登录。');
+      const tag = await identityHmac(identity.otpKey, phone);
+      await limit('sms-ip:' + await digest(ip), 12, 60 * 60_000);
+      await limit('sms-day:' + tag, 7, 24 * 60 * 60_000);
+      await limit('sms-minute:' + tag, 1, 60_000);
+      const existing = await one('SELECT id FROM accounts WHERE phone=?', phone);
+      if ((existing && ['register', 'bind'].includes(purpose)) || (!existing && ['login', 'reset'].includes(purpose)))
+        return response({ ok: true });
+      const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => Math.floor(byte * 10 / 256)).join('');
+      const hash = await identityHmac(identity.otpKey, JSON.stringify([phone, purpose, purpose === 'bind' ? me.id : '', code]));
+      await run(`INSERT INTO sms_challenges(phone,purpose,code_hash,expires_at,attempts) VALUES (?,?,?,?,0)
+        ON CONFLICT(phone,purpose) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,attempts=0`,
+      phone, purpose, hash, now + 5 * 60_000);
+      try { await identity.sendSms(phone, code); } catch {
+        await run('DELETE FROM sms_challenges WHERE phone=? AND purpose=? AND code_hash=?', phone, purpose, hash);
+        fail(502, '短信暂时发不出去，请稍后再试。');
+      }
+      return response({ ok: true });
+    }
+    async function consumeSms(value, purpose, code, accountId = '') {
+      if (!phoneEnabled) fail(503, '短信服务尚未配置。');
+      const phone = normalizePhone(value);
+      if (!phone || typeof code !== 'string' || !/^\d{6}$/.test(code)) fail(400, '请填写手机号和六位验证码。');
+      const hash = await identityHmac(identity.otpKey, JSON.stringify([phone, purpose, accountId, code]));
+      const used = await run(`DELETE FROM sms_challenges WHERE phone=? AND purpose=? AND expires_at>?
+        AND attempts<5 AND code_hash=?`, phone, purpose, now, hash);
+      if (used.meta.changes) return phone;
+      await run('UPDATE sms_challenges SET attempts=attempts+1 WHERE phone=? AND purpose=? AND expires_at>? AND attempts<5',
+        phone, purpose, now);
+      fail(401, '验证码无效或已过期。');
+    }
+    async function phoneFlow(action, body, me) {
+      if (action === 'bind' && !me) fail(401, '请先登录。');
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!answer || answer.length > 128 || password.length < 6 || password.length > 128)
-        fail(400, '请填写有效的找回答案和新密码。');
-      const verified = me?.answer_origin === 'sites' ? await verifySites(me.id, 'recovery/reset', { answer, password })
-        : me?.answer_origin === 'ecs' && ecsProofKey
-          ? await verifyEcsProof('recovery/reset', [name, answer, password])
-          : equalHash(await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
-          me?.iterations || defaultIterations, credentialPepper(me?.answer_origin)), me?.answer_hash || '');
-      if (!me || !verified) fail(401, '校验未通过，或账号未设置找回。');
+      if (action === 'reset' && (password.length < 6 || password.length > 128)) fail(400, '请设置有效的新密码。');
+      const phone = await consumeSms(body.phone, action, body.code, action === 'bind' ? me.id : '');
+      if (action === 'bind') {
+        const bound = await run(`UPDATE accounts SET phone=? WHERE id=? AND phone IS NULL
+          AND NOT EXISTS(SELECT 1 FROM accounts WHERE phone=?)`, phone, me.id, phone);
+        if (!bound.meta.changes) fail(409, '手机号已绑定，请检查账号设置。');
+        return response({ ok: true });
+      }
+      const account = await one('SELECT * FROM accounts WHERE phone=?', phone);
+      if (!account) fail(401, '验证码无效或已过期。');
+      if (action === 'login') return session(account, 200, body.client);
       const salt = randomHex(16);
       const hash = await passwordHash(password, salt, defaultIterations, pepper);
       const [changed] = await db.batch([
-        statement(`UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin='' WHERE id=? AND password_hash=?
-          AND EXISTS(SELECT 1 FROM account_recovery WHERE account_id=? AND answer_hash=?)`,
-        salt, hash, defaultIterations, me.id, me.password_hash, me.id, me.answer_hash),
+        statement("UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin='' WHERE id=? AND phone=? AND password_hash=?",
+          salt, hash, defaultIterations, account.id, phone, account.password_hash),
         statement('DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)',
-          me.id, me.id, hash)
+          account.id, account.id, hash)
       ]);
       if (!changed.meta.changes) fail(409, '账号设置已变化，请重试。');
-      await run('DELETE FROM auth_limits WHERE bucket=?',
-        'login-account-ip:' + await digest(JSON.stringify([name, ip])));
       return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
+    }
+    async function wechatLogin(body, me) {
+      if (body.bind && !me) fail(401, '请先登录游戏账号。');
+      if (!identity.exchangeWechat || url.protocol !== 'https:') fail(503, '微信登录尚未配置。');
+      if (typeof body.code !== 'string' || !/^[\w-]{6,256}$/.test(body.code)) fail(400, '请重新获取微信登录授权。');
+      await limit('wechat-ip:' + await digest(ip), 60, 15 * 60_000);
+      let openId;
+      try { openId = await identity.exchangeWechat(body.code); } catch { fail(502, '暂时连不上微信登录服务。'); }
+      if (!openId) fail(401, '微信登录授权已过期，请重试。');
+      const find = () => one(`SELECT a.* FROM accounts a JOIN wechat_identities w ON a.id=w.account_id
+        WHERE w.app_id=? AND w.open_id=?`, identity.appId, openId);
+      let account = await find();
+      if (body.bind) {
+        if (account?.id === me.id) return response({ ok: true });
+        const linked = await run('INSERT INTO wechat_identities(app_id,open_id,account_id) VALUES (?,?,?) ON CONFLICT DO NOTHING',
+          identity.appId, openId, me.id);
+        if (!linked.meta.changes) fail(409, '微信或游戏账号已有绑定。');
+        return response({ ok: true });
+      }
+      if (!account) {
+        const id = randomHex(12), salt = randomHex(16);
+        const hash = await passwordHash(randomHex(32), salt, defaultIterations, pepper);
+        const name = '微信猪猪-' + id.slice(0, 10);
+        try {
+          await db.batch([
+            statement(`INSERT INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape) VALUES (?,?,?,?,?,?,?)`,
+              id, name, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE)),
+            statement('INSERT INTO wechat_identities(app_id,open_id,account_id) VALUES (?,?,?)', identity.appId, openId, id)
+          ]);
+        } catch (error) { if (!await find()) throw error; }
+        account = await find();
+      }
+      return session(account, 200, 'wechat');
     }
     async function login(body, register) {
       const name = inputText(body.username);
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(name)) fail(400, '用户名需要 2–20 个字母、汉字、数字、下划线或短横线。');
+      const phoneLogin = !register && phoneEnabled ? normalizePhone(name) : '';
+      if (!phoneLogin && !/^[\p{L}\p{N}_-]{2,20}$/u.test(name)) fail(400, '用户名需要 2–20 个字母、汉字、数字、下划线或短横线。');
+      if (register && phoneEnabled && normalizePhone(name)) fail(400, '用户名请选择非手机号的名称。');
       if (register && password.length < 6) fail(400, '注册密码至少需要 6 个字符。');
       if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
-      const origin = register ? '' : importedOrigin(body.origin);
       const ip = request.headers.get('cf-connecting-ip') || 'local';
       await limit((register ? 'register-ip:' : 'login-ip:') + await digest(ip),
         register ? 20 : 60, 15 * 60_000);
       const loginBucket = 'login-account-ip:' + await digest(JSON.stringify([handle, ip]));
-      let account = await findAccount(handle, origin);
+      let account = phoneLogin ? await one('SELECT * FROM accounts WHERE phone=?', phoneLogin) : null;
+      account ||= await one('SELECT * FROM accounts WHERE handle=?', handle);
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');
-        const { question, answer } = recoveryFields(body, password);
         const id = randomHex(12), salt = randomHex(16);
-        const answerSalt = randomHex(16);
-        const [hash, answerHash] = await Promise.all([
-          passwordHash(password, salt, defaultIterations, pepper),
-          passwordHash(answer, answerSalt, defaultIterations, pepper)
-        ]);
-        const [created] = await db.batch([
-          statement(`INSERT INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape)
-            VALUES (?,?,?,?,?,?,?) ON CONFLICT(handle) DO NOTHING`,
-          id, handle, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE)),
-          statement(`INSERT INTO account_recovery(account_id,question,salt,answer_hash,iterations)
-            SELECT id,?,?,?,? FROM accounts WHERE id=?`, question, answerSalt, answerHash, defaultIterations, id)
-        ]);
-        if (!created.meta.changes) fail(409, '这个用户名已被使用。');
+        const hasPhone = Boolean(inputText(body.phone));
+        if (!hasPhone && body.acceptUnbound !== true) fail(400, '请确认未绑定手机号的账号无法找回密码。');
+        const verified = hasPhone ? await consumeSms(body.phone, 'register', body.code) : null;
+        const hash = await passwordHash(password, salt, defaultIterations, pepper);
+        const created = await run('INSERT OR IGNORE INTO accounts(id,handle,display_name,salt,password_hash,iterations,shape,phone) VALUES (?,?,?,?,?,?,?,?)',
+          id, handle, name, salt, hash, defaultIterations, JSON.stringify(E.DEFAULT_SHAPE), verified);
+        if (!created.meta.changes) fail(409, '用户名或手机号已被使用。');
         account = await one('SELECT * FROM accounts WHERE id=?', id);
       } else {
         await limit(loginBucket, 10, 15 * 60_000);
-        const verified = account?.password_origin === 'sites' ? await verifySites(account.id, 'login', { password })
+        const verified = account?.password_origin === 'sites' ? false
           : account?.password_origin === 'ecs' && ecsProofKey
             ? await verifyEcsProof('login', [handle, password])
             : equalHash(await passwordHash(password, account?.salt || '00000000000000000000000000000000',
-            account?.iterations || defaultIterations, credentialPepper(account?.password_origin)), account?.password_hash || '');
+              account?.iterations || defaultIterations, credentialPepper(account?.password_origin)), account?.password_hash || '');
         if (!account || !verified)
-          fail(401, '用户名或密码不正确。请确认使用注册时的试玩地址，或点「忘记密码」。');
+          fail(401, '用户名、手机号或密码不正确。');
         if (account.password_origin) {
           const salt = randomHex(16);
           const hash = await passwordHash(password, salt, defaultIterations, pepper);
@@ -224,13 +278,8 @@ export function createApi(engine, options = {}) {
             fail(409, '账号设置已变化，请重新登录。');
         }
       }
-      const token = randomHex(32);
-      const session = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
-        await digest(token), now + SESSION_LIFE, account.id, account.password_hash);
-      if (!session.meta.changes) fail(409, '账号设置已变化，请重新登录。');
       if (!register) await run('DELETE FROM auth_limits WHERE bucket=?', loginBucket);
-      return response({ me: profile(account) }, register ? 201 : 200,
-        { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
+      return session(account, register ? 201 : 200, body.client);
     }
     async function lobby(me) {
       const [friends, invites, rooms] = await Promise.all([
@@ -387,12 +436,16 @@ export function createApi(engine, options = {}) {
       if (method === 'POST' && route.length === 1 && ['register', 'login'].includes(route[0])) {
         return await login(body, route[0] === 'register');
       }
-      if (method === 'POST' && route.length === 2 && route[0] === 'recovery' && ['question', 'reset'].includes(route[1]))
-        return await recovery(route[1], body);
+      if (route[0] === 'recovery') fail(404, '校验问题功能已关闭。');
       const me = await user();
-      if (route[0] === 'me' && method === 'GET') return response({ available: true, me: me ? profile(me) : null,
-        legacyOrigins: [...Object.keys(legacyPeppers).filter(origin => typeof legacyPeppers[origin] === 'string'),
-          ...(sitesAuth ? ['sites'] : [])] });
+      if (route[0] === 'me' && method === 'GET') return response({ available: true,
+        me: me ? { ...profile(me), phoneBound: !!me.phone } : null,
+        auth: { phone: phoneEnabled, wechat: !!identity.exchangeWechat } });
+      if (method === 'POST' && route.length === 2 && route[0] === 'auth') {
+        if (route[1] === 'sms') return await smsIssue(body, me);
+        if (route[1] === 'wechat') return await wechatLogin(body, me);
+        if (['login', 'bind', 'reset'].includes(route[1])) return await phoneFlow(route[1], body, me);
+      }
       if (method === 'POST' && route[0] === 'logout') {
         const tokens = [...new Set([cookie, legacyCookie])].filter(token => /^[a-f0-9]{64}$/.test(token || ''));
         if (tokens.length) await db.batch(await Promise.all(tokens.map(async token =>
@@ -400,22 +453,7 @@ export function createApi(engine, options = {}) {
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
       }
       if (!me) fail(401, '请先登录。');
-      if (route.length === 2 && route[0] === 'recovery' && route[1] === 'setup' && method === 'POST') {
-        const password = typeof body.password === 'string' ? body.password : '';
-        const { question, answer } = recoveryFields(body, password);
-        await limit('recovery-setup:' + me.id, 5, 15 * 60_000);
-        if (!equalHash(await passwordHash(password, me.salt, me.iterations, credentialPepper(me.password_origin)), me.password_hash))
-          fail(401, '当前密码不正确。');
-        const salt = randomHex(16);
-        const hash = await passwordHash(answer, salt, defaultIterations, pepper);
-        const saved = await run(`INSERT INTO account_recovery(account_id,question,salt,answer_hash,iterations)
-          SELECT id,?,?,?,? FROM accounts WHERE id=? AND password_hash=?
-          ON CONFLICT(account_id) DO UPDATE SET question=excluded.question,salt=excluded.salt,
-            answer_hash=excluded.answer_hash,iterations=excluded.iterations,answer_origin=''`,
-        question, salt, hash, defaultIterations, me.id, me.password_hash);
-        if (!saved.meta.changes) fail(409, '账号设置已变化，请重试。');
-        return response({ ok: true });
-      }
+
       if (route.length === 1 && route[0] === 'leaderboard' && method === 'GET') {
         const page = url.searchParams.get('page') ?? '1';
         if (!/^[1-9]\d{0,8}$/.test(page)) fail(400, '页码无效。');

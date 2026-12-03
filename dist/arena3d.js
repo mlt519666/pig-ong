@@ -337,13 +337,16 @@ function layer(canvas) {
       hip.rotation.set(-(kick?.side || 0) * swing * .18,
         (kick?.side || 0) * swing * .72, -.48 * swing);
       hip.scale.set(1 - swing * .18, 1 + lift * .17, 1 + swing * .14);
-      for (let i = 0; i < 4; i++) {
-        footPose.position.set(i % 2 ? 17 : -19,
-          8 + Math.max(0, Math.sin(stride + (i % 2) * Math.PI)) * speed * 6, i < 2 ? -14 : 14);
-        footPose.updateMatrix();
-        feet.setMatrixAt(i, footPose.matrix);
+      const footLift = Math.sin(stride) * speed * 6;
+      if (feet.userData.lift === undefined || Math.abs(feet.userData.lift - footLift) > .04) {
+        feet.userData.lift = footLift;
+        for (let i = 0; i < 4; i++) {
+          footPose.position.set(i % 2 ? 17 : -19, 8 + Math.max(0, i % 2 ? -footLift : footLift), i < 2 ? -14 : 14);
+          footPose.updateMatrix();
+          feet.setMatrixAt(i, footPose.matrix);
+        }
+        feet.instanceMatrix.needsUpdate = true;
       }
-      feet.instanceMatrix.needsUpdate = true;
       coat.color.copy(color);
       if (E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
       if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,

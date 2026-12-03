@@ -3,3 +3,8 @@ dist/server/
 wrangler.local.jsonc
 .wrangler/
 .env.ecs
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/Builds/
+unity/UserSettings/

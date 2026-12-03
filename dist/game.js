@@ -238,43 +238,72 @@
     };
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) skill.addEventListener(event, stop);
   }
-  const portraitTouch = window.matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 1180px)');
+  const touch = window.matchMedia('(any-pointer: coarse)');
+  const viewport = window.visualViewport;
+  const isTouchPortrait = () => (touch.matches || navigator.maxTouchPoints > 0) &&
+    document.documentElement.clientWidth <= 1180 && window.innerHeight > window.innerWidth;
   const fullscreen = $('fullscreen-button');
+  const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  let optedOut = false, priorPortrait = null, orientationFrame = 0, orientationTimer = 0;
+  function paintOrientation() {
+    orientationFrame = 0;
+    const portrait = isTouchPortrait();
+    if (portrait !== priorPortrait) {
+      priorPortrait = portrait;
+      if (!portrait) optedOut = false;
+      resetInput();
+      if (phase === 'idle') game.arena = fitArena(game.arena);
+    }
+    $('rotate-screen').hidden = !portrait || optedOut || phase === 'active';
+  }
+  function refreshOrientation() {
+    if (!orientationFrame) orientationFrame = requestAnimationFrame(paintOrientation);
+    clearTimeout(orientationTimer);
+    orientationTimer = setTimeout(paintOrientation, 180);
+  }
   async function enterLandscape() {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
-    if (portraitTouch.matches) await window.screen.orientation?.lock?.('landscape');
+    const root = document.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!fullElement() && request) {
+      try { await request.call(root); } catch { /* Orientation lock may still be supported. */ }
+    }
+    if (isTouchPortrait()) {
+      try { await window.screen.orientation?.lock?.('landscape'); } catch { /* Physical rotation remains available. */ }
+    }
+    refreshOrientation();
   }
   fullscreen.onclick = async () => {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
+      if (fullElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
       else await enterLandscape();
     } catch {
-      say(portraitTouch.matches ? '请横放设备，必要时关闭系统方向锁。' : '浏览器当前无法进入全屏。');
+      say(isTouchPortrait() ? '请关闭方向锁后横放设备。' : '浏览器当前无法切换全屏。');
     }
   };
-  document.addEventListener('fullscreenchange', () => {
-    const active = !!document.fullscreenElement;
+  function paintFullscreen() {
+    const active = Boolean(fullElement());
     fullscreen.textContent = active ? '退出全屏' : '全屏';
     fullscreen.setAttribute('aria-pressed', String(active));
-  });
-  {
-    let optedOut = false;
-    const paintOrientation = () => {
-      if (!portraitTouch.matches) optedOut = false;
-      $('rotate-screen').hidden = !portraitTouch.matches || optedOut;
-    };
-    window.addEventListener('resize', paintOrientation);
-    portraitTouch.addEventListener?.('change', paintOrientation);
-    $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
-    $('landscape-fullscreen').onclick = async () => {
-      try {
-        await enterLandscape();
-      } catch { /* Some phones reserve orientation for the device controls. */ }
-      if (portraitTouch.matches) $('rotate-help').textContent = '请横放手机或平板。若屏幕没转动，请先关闭系统的方向锁。';
-      paintOrientation();
-    };
-    paintOrientation();
+    refreshOrientation();
   }
+  document.addEventListener('fullscreenchange', paintFullscreen);
+  document.addEventListener('webkitfullscreenchange', paintFullscreen);
+  window.addEventListener('resize', refreshOrientation);
+  window.addEventListener('orientationchange', refreshOrientation);
+  window.screen.orientation?.addEventListener?.('change', refreshOrientation);
+  viewport?.addEventListener('resize', refreshOrientation);
+  touch.addEventListener?.('change', refreshOrientation);
+  $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
+  $('landscape-fullscreen').onclick = async () => {
+    await enterLandscape();
+    if (isTouchPortrait()) {
+      optedOut = true;
+      paintOrientation();
+      say('可继续竖屏玩。若要横屏，请关闭系统方向锁后横放设备。');
+    }
+  };
+  paintOrientation();
+
 
   function say(message) {
     $('toast').textContent = message;
@@ -376,6 +405,7 @@
     mode = nextMode;
     round = nextRound;
     phase = 'active';
+    paintOrientation();
     accumulator = 0;
     lastHud = '';
     nextPulse = .65;
@@ -488,6 +518,7 @@
       setSkillEditing(false);
       mode = 'online';
       phase = 'active';
+      paintOrientation();
       lastHud = '';
       nextPulse = game.time + .5;
       nextCheer = game.time + 3.2;
