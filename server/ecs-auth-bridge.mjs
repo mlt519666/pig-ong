@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 const origin = 'https://8.134.14.88:8082';
-const relay = 'https://pig-ong-ip-relay.pages.dev';
+const relay = process.env.ONG_ECS_RELAY_ORIGIN || 'https://pig-ong-ip-relay.pages.dev';
 const { ONG_PASSWORD_PEPPER: pepper, ONG_ECS_BRIDGE_TOKEN: relayToken, ONG_ECS_PROOF_KEY: proofKey } = process.env;
 if (!pepper || !relayToken || !proofKey) throw new Error('Configure the legacy verifier and both bridge secrets.');
 
@@ -73,6 +73,8 @@ createServer(async (req, res) => {
     res.writeHead(upstream.status, outgoing);
     res.end(await upstream.text());
   } catch (error) {
+    if (!error.status) console.error('ECS auth bridge request failed', path, error.name,
+      error.cause?.code || error.code || '');
     if (!res.headersSent) reply(res, error.status || 502, error.status ? error.message : '登录服务暂时不可用，请稍后再试。');
     else if (!res.writableEnded) res.end();
   }
