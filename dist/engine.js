@@ -1,6 +1,7 @@
 // The simulation uses arena units and seconds, independent of canvas pixels.
 (() => {
   const R = 264;
+  const SLIDE_DRAG = 4.5;
   const STUN_SECONDS = 1;
   const SPIN_SECONDS = 3;
   const SPIN_COOLDOWN = 5.5;
@@ -234,7 +235,7 @@
         p.a += clamp(angle(Math.atan2(y, x) + Math.PI - p.a), -23 * dt, 23 * dt);
       if (magnitude > .04 && p.stamina > 0 && !p.exhausted) drive(p, x, y, magnitude, dt);
     }
-    const glide = Math.exp(-.18 * dt);
+    const glide = Math.exp(-SLIDE_DRAG * dt);
     p.vx *= glide;
     p.vy *= glide;
     p.x += p.vx * dt;
@@ -275,7 +276,7 @@
         if (p.stamina >= Math.min(2.2, p.maxStamina)) p.exhausted = false;
       }
     } else p.idle = 0;
-    const friction = Math.exp(-.18 * dt);
+    const friction = Math.exp(-SLIDE_DRAG * dt);
     p.vx *= friction;
     p.vy *= friction;
     p.x += p.vx * dt;
@@ -365,6 +366,9 @@
         }
       }
       if (!separated) break;
+    }
+    if (Math.hypot(p.x - pStartX, p.y - pStartY) + Math.hypot(q.x - qStartX, q.y - qStartY) > 4) {
+      p.contactAt = q.contactAt = game.time;
     }
   }
 

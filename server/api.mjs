@@ -89,7 +89,7 @@ function publicMatch(game, compact = false) {
 function advanceBattle(E, state, accountId, control, now, leaving) {
   if (leaving) {
     const pig = state.game.fighters.find(fighter => fighter.id === accountId);
-    if (pig) pig.out = true;
+    if (pig) { pig.out = true; pig.withdrew = true; }
   }
   state.game.duration = null;
   const previous = accountId && state.inputs[accountId];
@@ -111,6 +111,10 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
       }
     }
     advanced = true;
+  }
+  if (leaving && !state.game.result && state.game.fighters.every(pig => pig.bot || pig.withdrew)) {
+    const survivor = state.game.fighters.find(pig => pig.bot && !pig.out);
+    if (survivor) state.game.result = { team: survivor.team, winner: 'bot', reason: 'withdrawal' };
   }
   if (accountId) {
     control.fart ||= !advanced && previous?.control.fart === true;
@@ -202,7 +206,7 @@ export class LiveRoom {
     const session = { accountId, last: 0, echo: null };
     server.accept();
     this.sockets.set(server, session);
-    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 60);
+    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 50);
     server.addEventListener('message', event => {
       if (room.done || room.state.game.result || typeof event.data !== 'string' || event.data.length > 1024) return;
       const now = Date.now();
@@ -308,10 +312,13 @@ export function createApi(engine, options = {}) {
       return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
     }
-    async function session(account, status, client) {
+    async function session(account, status, client, clearedBucket = '') {
       const token = randomHex(32);
-      const saved = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
+      const store = statement("INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?",
         await digest(token), now + SESSION_LIFE, account.id, account.password_hash);
+      const saved = clearedBucket
+        ? (await db.batch([store, statement('DELETE FROM auth_limits WHERE bucket=?', clearedBucket)]))[0]
+        : await store.run();
       if (!saved.meta.changes) fail(409, '账号设置已变化，请重新登录。');
       const me = { ...profile(account), phoneBound: !!account.phone };
       if (client === 'wechat' && url.protocol === 'https:') return response({ me, token }, status);
@@ -421,11 +428,17 @@ export function createApi(engine, options = {}) {
       if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
       const ip = request.headers.get('cf-connecting-ip') || 'local';
-      await limit((register ? 'register-ip:' : 'login-ip:') + await digest(ip),
-        register ? 20 : 60, 15 * 60_000);
-      const loginBucket = 'login-account-ip:' + await digest(JSON.stringify([handle, ip]));
-      let account = phoneLogin ? await one('SELECT * FROM accounts WHERE phone=?', phoneLogin) : null;
-      account ||= await one('SELECT * FROM accounts WHERE handle=?', handle);
+      const [ipKey, accountKey] = await Promise.all([digest(ip), digest(JSON.stringify([handle, ip]))]);
+      const loginBucket = 'login-account-ip:' + accountKey;
+      const accountLookup = phoneLogin
+        ? one("SELECT * FROM accounts WHERE phone=? UNION ALL SELECT * FROM accounts WHERE handle=? LIMIT 1", phoneLogin, handle)
+        : one("SELECT * FROM accounts WHERE handle=?", handle);
+      const [found] = await Promise.all([
+        accountLookup,
+        limit((register ? 'register-ip:' : 'login-ip:') + ipKey, register ? 20 : 60, 15 * 60_000),
+        !register && limit(loginBucket, 10, 15 * 60_000)
+      ]);
+      let account = found;
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');
         const id = randomHex(12), salt = randomHex(16);
@@ -438,7 +451,6 @@ export function createApi(engine, options = {}) {
         if (!created.meta.changes) fail(409, '用户名或手机号已被使用。');
         account = await one('SELECT * FROM accounts WHERE id=?', id);
       } else {
-        await limit(loginBucket, 10, 15 * 60_000);
         const verified = account?.password_origin === 'sites' ? false
           : account?.password_origin === 'ecs' && ecsProofKey
             ? await verifyEcsProof('login', [handle, password])
@@ -459,8 +471,7 @@ export function createApi(engine, options = {}) {
             fail(409, '账号设置已变化，请重新登录。');
         }
       }
-      if (!register) await run('DELETE FROM auth_limits WHERE bucket=?', loginBucket);
-      return session(account, register ? 201 : 200, body.client);
+      return session(account, register ? 201 : 200, body.client, register ? '' : loginBucket);
     }
     async function lobby(me) {
       const [friends, invites, rooms] = await Promise.all([

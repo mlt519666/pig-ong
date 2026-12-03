@@ -22,14 +22,21 @@
   };
   let mode = 'practice', round = 0, phase = 'idle';
   let game = OngEngine.create(profile), pressed = new Set();
-  let drag = null, sculptDrag = null;
+  let drag = null, swipeTail = null, sculptDrag = null;
   let wantFart = false, wantBoost = false, draft = null, sculptView = null;
   let sculptHistory = [];
   let toastTimer, previousArena = null;
   let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
   let nextHud = 0, nextRender = 0, lastRenderPhase;
-  let previousSnapshot = null, snapshotAt = 0, snapshotSpan = 85;
+  const snapshots = [];
+  let endPose = null;
+  let lastPacketAt = 0, packetJitter = 0, visualClock = 0, visualAt = 0;
+  let graphics;
+  function prepareGraphics() {
+    graphics ||= import('./arena3d.js').catch(() => null);
+    return graphics;
+  }
   let prediction = null, correctionX = 0, correctionY = 0;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
@@ -320,7 +327,9 @@
 
   function resetInput() {
     pressed.clear();
-    drag = null;
+    const pointer = drag?.id;
+    drag = swipeTail = null;
+    if (pointer !== undefined && stage.hasPointerCapture(pointer)) stage.releasePointerCapture(pointer);
     releaseStick();
     wantFart = wantBoost = false;
   }
@@ -509,8 +518,9 @@
     const down = (...keys) => keys.some(key => pressed.has(key));
     const x = Number(down('KeyD', 'ArrowRight')) - Number(down('KeyA', 'ArrowLeft'));
     const y = Number(down('KeyS', 'ArrowDown')) - Number(down('KeyW', 'ArrowUp'));
-    return { x: clamp((stickPointer ? stickX : drag?.x || 0) + x, -1, 1),
-      y: clamp((stickPointer ? stickY : drag?.y || 0) + y, -1, 1) };
+    const swipe = drag || (swipeTail?.until > performance.now() ? swipeTail : null);
+    return { x: clamp((stickPointer ? stickX : swipe?.x || 0) + x, -1, 1),
+      y: clamp((stickPointer ? stickY : swipe?.y || 0) + y, -1, 1) };
   }
 
   function readInput() {
@@ -522,32 +532,46 @@
   function correctPrediction(pig, joining, latency) {
     const target = { ...pig }, input = heldInput();
     OngEngine.predictMotion(target, input, Math.min(.16, .024 + latency / 2000));
-    if (joining || !prediction || pig.out || Math.hypot(target.x - prediction.x, target.y - prediction.y) > 105) {
+    if (joining || !prediction) {
       prediction = target;
       correctionX = correctionY = 0;
       return;
     }
     correctionX = target.x - prediction.x;
     correctionY = target.y - prediction.y;
-    if (pig.stun || pig.hit > .12) {
+    if (pig.rearKick?.at !== prediction.rearKick?.at || (!!pig.stun && !prediction.stun)) {
       prediction.vx = pig.vx;
       prediction.vy = pig.vy;
     }
+    prediction.rearKick = pig.rearKick;
     prediction.stamina = pig.stamina;
     prediction.exhausted = pig.exhausted;
     prediction.stun = pig.stun;
     prediction.boost = pig.boost;
-    if (!pig.boost && Math.hypot(input.x, input.y) <= .04) prediction.a = pig.a;
+
   }
 
   function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100) {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
-    const previousFrame = joining ? null : displayMatch(now);
-    previousSnapshot = previousFrame && { time: previousFrame.visualTime ?? previousFrame.time,
-      fighters: new Map(previousFrame.fighters.map(p => [p.id, p])) };
-    snapshotSpan = joining ? 85 : clamp(snapshotSpan * .65 + (now - snapshotAt) * .35, 55, 190);
-    snapshotAt = now;
+    if (snapshot.result && !joining) endPose = new Map(displayMatch(now).fighters.map(pig => [pig.id, pig]));
+    if (joining) {
+      endPose = null;
+      snapshots.length = 0;
+      visualClock = snapshot.time;
+      packetJitter = 0;
+      visualAt = now;
+    } else if (snapshot.time < game.time) return;
+    const previous = snapshots.at(-1);
+    if (!previous || snapshot.time > previous.time) {
+      if (previous) {
+        const transit = now - lastPacketAt - (snapshot.time - previous.time) * 1000;
+        packetJitter = clamp(packetJitter * .82 + Math.abs(transit) * .18, 0, 190);
+      }
+      snapshots.push({ time: snapshot.time, fighters: new Map(snapshot.fighters.map(pig => [pig.id, pig])) });
+      if (snapshots.length > 20) snapshots.shift();
+      lastPacketAt = now;
+    }
     snapshot.keepCoat = kind === 'friends';
     game = attachMatch(snapshot, account.id);
     correctPrediction(game.player, joining, latency);
@@ -605,23 +629,45 @@
   }
 
   function displayMatch(now) {
-    if (mode !== 'online' || game.result) return game;
-    const age = Math.max(0, now - snapshotAt);
-    const weight = clamp(age / snapshotSpan, 0, 1);
-    const extra = Math.min(.18, Math.max(0, age - snapshotSpan) / 1000);
-    const startTime = previousSnapshot?.time ?? game.time;
-    const visualTime = startTime + (game.time - startTime) * weight + extra;
-    return { ...game, visualTime, fighters: game.fighters.map(p => {
-      if (p.out) return p;
-      if (p.id === game.self && prediction) {
+    if (mode !== 'online') return game;
+    if (game.result) {
+      const progress = clamp((now - resultAt) / 160, 0, 1);
+      if (!endPose || progress >= 1) return game;
+      return { ...game, fighters: game.fighters.map(pig => {
+        const from = endPose.get(pig.id) || pig;
+        return { ...pig, x: from.x + (pig.x - from.x) * progress,
+          y: from.y + (pig.y - from.y) * progress, a: from.a + OngEngine.angle(pig.a - from.a) * progress };
+      }) };
+    }
+    const newest = snapshots.at(-1);
+    if (!newest) return game;
+    const elapsed = Math.min(.06, Math.max(0, (now - visualAt) / 1000));
+    visualAt = now;
+    const sincePacket = Math.max(0, (now - lastPacketAt) / 1000);
+    const delay = clamp(.09 + packetJitter * .0014, .09, .27);
+    const target = newest.time + Math.min(sincePacket, delay + .045) - delay;
+    const correction = clamp((target - visualClock) * 4, -.45, 1.05);
+    visualClock = Math.min(newest.time + .045, Math.max(visualClock, visualClock + elapsed * (1 + correction)));
+    while (snapshots.length > 2 && snapshots[1].time <= visualClock) snapshots.shift();
+    const before = snapshots[0], after = snapshots[1] || before;
+    const duration = after.time - before.time;
+    const blend = duration ? clamp((visualClock - before.time) / duration, 0, 1) : 0;
+    const extra = clamp(visualClock - after.time, 0, .045);
+    return { ...game, visualTime: visualClock, fighters: game.fighters.map(p => {
+      if (p.id === game.self && prediction && !p.out) {
         return { ...p, x: prediction.x, y: prediction.y, a: prediction.a,
           vx: prediction.vx, vy: prediction.vy, gait: prediction.gait };
       }
-      const old = previousSnapshot?.fighters.get(p.id) || p;
-      const arc = p.boost ? p.a - old.a : OngEngine.angle(p.a - old.a);
-      return { ...p, x: old.x + (p.x - old.x) * weight + p.vx * extra,
-        y: old.y + (p.y - old.y) * weight + p.vy * extra,
-        a: old.a + arc * weight + p.turn * extra };
+      const from = before.fighters.get(p.id) || p, to = after.fighters.get(p.id) || p;
+      const collision = to.rearKick?.at !== from.rearKick?.at || to.contactAt !== from.contactAt;
+      const pushAhead = collision || to.out || to.stun ? 0 : extra;
+      const arc = from.boost || to.boost ? to.a - from.a : OngEngine.angle(to.a - from.a);
+      const pose = blend < 1 ? from : to;
+      return { ...pose, x: from.x + (to.x - from.x) * blend + to.vx * pushAhead,
+        y: from.y + (to.y - from.y) * blend + to.vy * pushAhead,
+        a: from.a + arc * blend + to.turn * pushAhead,
+        impact: from.impact + (to.impact - from.impact) * blend,
+        gait: from.gait + (to.gait - from.gait) * blend };
     }) };
   }
 
@@ -631,10 +677,12 @@
     if (phase === 'active' && mode === 'online' && prediction && !game.player.out) {
       OngEngine.predictMotion(prediction, heldInput(), delta);
       const ease = 1 - Math.exp(-9 * delta);
-      prediction.x += correctionX * ease;
-      prediction.y += correctionY * ease;
-      correctionX *= 1 - ease;
-      correctionY *= 1 - ease;
+      const shiftX = clamp(correctionX * ease, -175 * delta, 175 * delta);
+      const shiftY = clamp(correctionY * ease, -175 * delta, 175 * delta);
+      prediction.x += shiftX;
+      prediction.y += shiftY;
+      correctionX -= shiftX;
+      correctionY -= shiftY;
     }
     if (phase === 'active') {
       accumulator += mode === 'online' ? 0 : delta;
@@ -711,7 +759,7 @@
       $('frenzy-text').hidden = !frenzy;
       $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
     }
-    if (!document.hidden && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
+    if (!document.hidden && !$('arena-screen').hidden && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
       const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
       lastRenderPhase = phase;
@@ -742,6 +790,8 @@
   stage.tabIndex = 0;
   stage.addEventListener('pointerdown', (e) => {
     if (phase !== 'active' || game.player.out || editingSkills || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    swipeTail = null;
     stage.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, turn: 0, a: null };
   });
@@ -756,6 +806,7 @@
     const max = 27;
     drag.x = dx / Math.max(max, distance);
     drag.y = dy / Math.max(max, distance);
+    window.OngOnline?.sendMovement();
     const a = Math.atan2(dy, dx);
     if (drag.a !== null && distance > 9) drag.turn += OngEngine.angle(a - drag.a);
     drag.a = a;
@@ -768,6 +819,14 @@
       drag.oy = e.clientY - drag.y * 45;
     }
   });
+  function finishSwipe(event) {
+    if (drag?.id !== event.pointerId) return;
+    swipeTail = event.type === 'pointerup' && Math.hypot(drag.x, drag.y) > .04
+      ? { x: drag.x, y: drag.y, until: performance.now() + 85 } : null;
+    drag = null;
+    window.OngOnline?.sendMovement();
+  }
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(event, finishSwipe);
   $('spin').onclick = () => {
     if (phase !== 'active' || editingSkills) return;
     wantBoost = true;
@@ -1009,6 +1068,7 @@
     if (!is3D) OngView.portrait(canvas, shape);
   }
   $('wardrobe').onclick = () => {
+    prepareGraphics().then(() => { if (wardrobe.open) previewWardrobe(); });
     $('pig-dialog').close();
     wardrobeForm.elements.outfit.value = profile.shape.outfit || '';
     crownPicker.value = profile.shape.crown === true ? 'gold' : profile.shape.crown || '';
@@ -1069,6 +1129,7 @@
   globalThis.OngGame = {
     localLevel: () => Math.max(profile.stamina, profile.mass),
     onlineUpdate,
+    prepareGraphics,
     readInput,
     useAccount,
     onlineConnecting: () => setAvailability(true),

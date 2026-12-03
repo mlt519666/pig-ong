@@ -227,19 +227,26 @@
   $('guide-continue').onclick = async () => {
     guide.close();
     if (inside) return;
-    requireLogin('正在检查登录状态…');
-    forms.auth.hidden = true;
+    requireLogin();
+    const previousSession = initialSession;
+    initialSession = null;
     try {
-      const preloaded = initialSession;
-      initialSession = null;
-      const session = await preloaded || await request('me');
-      me = session.me;
+      const session = previousSession ? await previousSession : await request('me');
+      if (!session || !dialog.open || inside || me) return;
       phoneAuth = session.auth?.phone === true;
-      if (me) enterAccount();
-      else showLogin();
+      if (session.me && authMode === 'login' && !$('auth-submit').disabled &&
+          !forms.auth.elements.password.value) {
+        me = session.me;
+        enterAccount();
+      } else if (!forms.auth.hidden) {
+        if (authMode === 'login') {
+          $('forgot-password').hidden = $('sms-login').hidden = !phoneAuth;
+          $('auth-identifier').textContent = phoneAuth ? '用户名或手机号' : '用户名';
+          $('auth-hint').textContent = phoneAuth ? '请输入用户名或绑定的手机号。' : '请输入用户名和密码。短信功能暂未开放。';
+        } else $('signup-binding-option').hidden = !phoneAuth;
+      }
     } catch (error) {
-      showLogin();
-      status(error.message);
+      if (dialog.open && !inside && !$('auth-submit').disabled) status(error.message);
     }
   };
   for (const gate of [guide, dialog, modeDialog]) {
@@ -252,6 +259,7 @@
     if (!me || !Object.hasOwn(modes, $('practice-mode').value)) return;
     forms.room.elements.mode.value = $('practice-mode').value;
     inside = true;
+    OngGame.prepareGraphics();
     arena.hidden = arena.inert = top.inert = false;
     modeDialog.close();
     OngGame.endOnline();
@@ -532,13 +540,19 @@
     let socket;
     try { socket = new WebSocket(url); }
     catch { pollMatch(active); return; }
-    const timeout = setTimeout(() => socket.close(), 2300);
-    let interval, lastPacket = performance.now();
+    const timeout = setTimeout(() => socket.close(), 3500);
+    let interval, lastMove = 0, lastPacket = performance.now();
     function send() {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
       if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return;
       socket.send(JSON.stringify({ ...(active === match ? OngGame.readInput() : {}), sentAt: performance.now() }));
     }
+    active.sendMovement = () => {
+      const now = performance.now();
+      if (now - lastMove < 32) return;
+      lastMove = now;
+      send();
+    };
     socket.onopen = () => {
       clearTimeout(timeout);
       lastPacket = performance.now();
@@ -554,6 +568,7 @@
     socket.onclose = () => {
       clearTimeout(timeout);
       clearInterval(interval);
+      active.sendMovement = null;
       if (playing(active)) pollMatch(active);
     };
   }
@@ -862,6 +877,7 @@
   globalThis.OngOnline = {
     syncLevel,
     findMatch,
+    sendMovement: () => match?.sendMovement?.(),
     async saveShape(shape) {
       const result = await request('shape', { shape });
       if (me) me.shape = result.shape;
