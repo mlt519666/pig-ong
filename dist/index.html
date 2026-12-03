@@ -40,6 +40,9 @@
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
+        <div id="move-stick" class="move-stick" role="img" aria-label="移动摇杆">
+          <span class="stick-knob" aria-hidden="true"></span>
+        </div>
         <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="Space 或长按"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b></button>
         <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
         <div id="overlay" class="overlay">
@@ -64,7 +67,13 @@
             <span class="combat-type protection-type" data-depth="体力与重量保护">体力与重量保护</span>
           </div>
         </div>
-        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false">调整技能键</button>
+        <div id="stick-settings" class="stick-settings" hidden>
+          <label for="stick-opacity">摇杆透明度</label>
+          <input id="stick-opacity" type="range" min="10" max="80" step="5" value="35">
+          <output id="stick-opacity-value" for="stick-opacity">35%</output>
+          <button id="stick-reset" class="icon-button" type="button">重置摇杆</button>
+        </div>
+        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
         <div id="cup-controls" class="cup-controls" hidden>
           <button id="cup-pause" class="icon-button" type="button">暂停</button>
@@ -87,7 +96,7 @@
     <div class="panel-head"><h2 id="guide-title">猪猪上场指南</h2><span class="pill">玩法说明</span></div>
     <p>用屁股把对手 Ong 出圈，留在擂台上的猪猪或队伍获胜。</p>
     <ul class="quick-guide">
-      <li>拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
+      <li>拨动摇杆、拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
       <li>长按「螺旋冲」，或按空格冲刺。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
       <li>登录后选对战规模。想和朋友打，在「好友联机」里加好友、建房和发邀请。</li>
     </ul>

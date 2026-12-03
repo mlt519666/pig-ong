@@ -161,6 +161,7 @@
     }
   }
 
+  const dotPatterns = new WeakMap();
   function arena(canvas, game, time, idle = true, resultAge = 0) {
     const rect = canvas.getBoundingClientRect();
     const ratio = Math.min(devicePixelRatio || 1, 2);
@@ -173,11 +174,17 @@
     const c = canvas.getContext('2d');
     const w = width / ratio, h = height / ratio;
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
-    c.fillStyle = '#d9c4f3';
-    c.fillRect(0, 0, w, h);
-    for (let x = 12; x < w; x += 22) {
-      for (let y = 12; y < h; y += 22) oval(c, x, y, 1.2, 1.2, '#6e43a23a');
+    if (!dotPatterns.has(c)) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 22;
+      const dots = tile.getContext('2d');
+      dots.fillStyle = '#d9c4f3';
+      dots.fillRect(0, 0, 22, 22);
+      oval(dots, 12, 12, 1.2, 1.2, '#6e43a23a');
+      dotPatterns.set(c, c.createPattern(tile, 'repeat'));
     }
+    c.fillStyle = dotPatterns.get(c) || '#d9c4f3';
+    c.fillRect(0, 0, w, h);
     const points = game.arena.points;
     const arenaSize = game.arena.size || 1;
     const stretch = game.arena.widthScale || 1;

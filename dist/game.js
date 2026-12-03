@@ -28,10 +28,18 @@
   let toastTimer, previousArena = null;
   let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
-  let previousSnapshot = null, snapshotAt = 0;
+  let nextHud = 0, nextRender = 0, lastRenderPhase;
+  let previousSnapshot = null, snapshotAt = 0, snapshotSpan = 115;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const stage = $('arena');
+  const stagePanel = $('stage');
+  const stick = $('move-stick');
+  const knob = stick.firstElementChild;
+  const transparency = $('stick-opacity');
+  const defaultStick = { x: .12, y: .68, transparency: 35 };
+  let stickLayout = { ...defaultStick }, stickPointer = null;
+  let stickX = 0, stickY = 0;
   const sculpt = $('sculpt');
   const skillPositions = { spin: { edge: 'left', along: .86 }, fart: { edge: 'right', along: .86 } };
   let editingSkills = false, skillPointer = null;
@@ -44,6 +52,84 @@
       }
     }
   } catch { /* Default positions remain available. */ }
+  try {
+    const saved = JSON.parse(localStorage.getItem('pig-ong-stick'));
+    for (const key of ['x', 'y', 'transparency']) {
+      if (Number.isFinite(saved?.[key])) stickLayout[key] = key === 'transparency'
+        ? clamp(saved[key], 10, 80) : clamp(saved[key], 0, 1);
+    }
+  } catch { /* Default layout remains available. */ }
+
+  function paintStick() {
+    stick.style.setProperty('--stick-x', stickLayout.x * 100 + '%');
+    stick.style.setProperty('--stick-y', stickLayout.y * 100 + '%');
+    stick.style.setProperty('--stick-transparency', stickLayout.transparency / 100);
+    transparency.value = stickLayout.transparency;
+    $('stick-opacity-value').value = stickLayout.transparency + '%';
+  }
+  function saveStick() {
+    try { localStorage.setItem('pig-ong-stick', JSON.stringify(stickLayout)); } catch { /* Keep active layout. */ }
+  }
+  function setStick(x, y, radius = 0) {
+    stickX = x;
+    stickY = y;
+    knob.style.setProperty('--knob-x', x * radius + 'px');
+    knob.style.setProperty('--knob-y', y * radius + 'px');
+  }
+  function releaseStick() {
+    if (!stickPointer) return;
+    const { id } = stickPointer;
+    stickPointer = null;
+    setStick(0, 0);
+    if (stick.hasPointerCapture(id)) stick.releasePointerCapture(id);
+  }
+  function moveStick(event) {
+    const dx = event.clientX - stickPointer.x, dy = event.clientY - stickPointer.y;
+    if (editingSkills) {
+      const rect = stagePanel.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      stickLayout.x = clamp((dx - rect.left) / rect.width, 0, 1);
+      stickLayout.y = clamp((dy - rect.top) / rect.height, 0, 1);
+      paintStick();
+      return;
+    }
+    const distance = Math.hypot(dx, dy);
+    const radius = stickPointer.radius;
+    const amount = clamp((distance / radius - .12) / .88, 0, 1) / Math.max(1, distance);
+    setStick(dx * amount, dy * amount, radius);
+  }
+  stick.addEventListener('pointerdown', event => {
+    if (stickPointer || (!editingSkills && (phase !== 'active' || game.player.out)) ||
+      (event.pointerType === 'mouse' && event.button !== 0)) return;
+    event.preventDefault();
+    const rect = stick.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    stickPointer = { id: event.pointerId, x: editingSkills ? event.clientX - x : x,
+      y: editingSkills ? event.clientY - y : y, radius: rect.width * .28 };
+    stick.setPointerCapture(event.pointerId);
+    if (!editingSkills) moveStick(event);
+  });
+  stick.addEventListener('pointermove', event => {
+    if (stickPointer?.id === event.pointerId) moveStick(event);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    stick.addEventListener(event, e => {
+      if (stickPointer?.id !== e.pointerId) return;
+      if (editingSkills) saveStick();
+      releaseStick();
+    });
+  }
+  transparency.oninput = () => {
+    stickLayout.transparency = transparency.valueAsNumber;
+    paintStick();
+  };
+  transparency.onchange = saveStick;
+  $('stick-reset').onclick = () => {
+    stickLayout = { ...defaultStick };
+    paintStick();
+    saveStick();
+  };
+  paintStick();
 
   function fitArena(arena) {
     const rect = stage.getBoundingClientRect?.();
@@ -62,17 +148,20 @@
 
   function setSkillEditing(value) {
     if (editingSkills === value) return;
+    if (!value) saveStick();
+    resetInput();
     editingSkills = value;
     skillPointer = null;
-    stage.parentElement.classList.toggle('is-editing', value);
-    $('skill-layout').textContent = value ? '完成调整' : '调整技能键';
+    stagePanel.classList.toggle('is-editing', value);
+    $('stick-settings').hidden = !value;
+    $('skill-layout').textContent = value ? '完成调整' : '调整操控';
     $('skill-layout').setAttribute('aria-pressed', String(value));
     $('spin').disabled = $('fart').disabled = !value && phase !== 'active';
     lastHud = '';
   }
   $('skill-layout').onclick = () => {
     setSkillEditing(!editingSkills);
-    if (editingSkills) say('把圆形技能键拖到合适的边缘。');
+    if (editingSkills) say('拖动摇杆可自由摆放，技能键可沿擂台边缘摆放。');
   };
   for (const id of ['spin', 'fart']) {
     const skill = $(id);
@@ -154,11 +243,13 @@
   function resetInput() {
     pressed.clear();
     drag = null;
+    releaseStick();
     spinPointer = false;
     wantFart = wantBoost = false;
   }
 
   function setAvailability(playing) {
+    stagePanel.classList.toggle('is-playing', playing && phase === 'active');
     for (const id of ['change-mode', 'customize', 'feed', 'online-button']) $(id).disabled = playing;
     $('spin').disabled = $('fart').disabled = !playing && !editingSkills;
   }
@@ -190,6 +281,7 @@
       stage.focus({ preventScroll: true });
     } else {
       phase = 'paused';
+      stagePanel.classList.remove('is-playing');
       OngAudio.stopCheer();
       save();
       $('spin').disabled = $('fart').disabled = true;
@@ -322,7 +414,8 @@
     const down = (...keys) => keys.some(key => pressed.has(key));
     const x = Number(down('KeyD', 'ArrowRight')) - Number(down('KeyA', 'ArrowLeft'));
     const y = Number(down('KeyS', 'ArrowDown')) - Number(down('KeyW', 'ArrowUp'));
-    const input = { x: (drag?.x || 0) + x, y: (drag?.y || 0) + y,
+    const input = { x: clamp((stickPointer ? stickX : drag?.x || 0) + x, -1, 1),
+      y: clamp((stickPointer ? stickY : drag?.y || 0) + y, -1, 1),
       spin: spinPointer || down('Space'), fart: wantFart, boost: wantBoost };
     wantFart = wantBoost = false;
     return input;
@@ -330,8 +423,11 @@
 
   function onlineUpdate(snapshot, account, reward = 0) {
     const joining = mode !== 'online' || phase !== 'active';
-    previousSnapshot = joining ? null : game;
-    snapshotAt = performance.now();
+    const now = performance.now();
+    const previousFrame = joining ? null : displayMatch(now);
+    previousSnapshot = previousFrame && new Map(previousFrame.fighters.map(p => [p.id, p]));
+    snapshotSpan = joining ? 115 : clamp(now - snapshotAt, 90, 225);
+    snapshotAt = now;
     game = attachMatch(snapshot, account.id);
     if (joining) {
       setSkillEditing(false);
@@ -381,9 +477,10 @@
 
   function displayMatch(now) {
     if (mode !== 'online' || !previousSnapshot || game.result) return game;
-    const weight = clamp((now - snapshotAt) / 115, 0, 1);
+    const weight = clamp((now - snapshotAt) / snapshotSpan, 0, 1);
+    if (weight === 1) return game;
     return { ...game, fighters: game.fighters.map(p => {
-      const old = previousSnapshot.fighters.find(q => q.id === p.id);
+      const old = previousSnapshot.get(p.id);
       if (!old) return p;
       return { ...p, x: old.x + (p.x - old.x) * weight, y: old.y + (p.y - old.y) * weight,
         a: old.a + OngEngine.angle(p.a - old.a) * weight };
@@ -413,7 +510,12 @@
         OngAudio.cheer('fight');
         nextCheer = game.time + 9;
       }
+    }
+    if (phase === 'active' && (now >= nextHud || !lastHud)) {
+      nextHud = now + 50;
       const p = game.player, q = game.bot;
+      stagePanel.classList.toggle('is-playing', !p.out);
+      if (p.out && !editingSkills) releaseStick();
       const t = game.duration === null ? Math.floor(game.time) : Math.max(0, Math.ceil(game.duration - game.time));
       const pBar = Math.round(100 * p.stamina / (p.maxStamina || 1));
       const qBar = Math.round(100 * q.stamina / q.maxStamina);
@@ -441,7 +543,7 @@
     const player = game.player;
     const showKills = phase !== 'idle' && player.ko > 0 && OngEngine.eligibleForFrenzy(game, player);
     const frenzy = (phase === 'active' || phase === 'paused') && OngEngine.frenzyActive(game, player);
-    $('combat-status').hidden = !showKills;
+    if ($('combat-status').hidden === showKills) $('combat-status').hidden = !showKills;
     const killCount = 'KILL ×' + player.ko;
     if (showKills && $('kill-count').textContent !== killCount) {
       $('kill-count').textContent = killCount;
@@ -450,13 +552,19 @@
         duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350
       });
     }
-    $('frenzy-text').hidden = !frenzy;
-    $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
-    const frame = displayMatch(now);
-    const time = phase === 'paused' ? game.time : now / 1000;
-    const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
-    if (!globalThis.OngArena3D?.(stage, frame, time, phase === 'idle', resultAge)) {
-      OngView.arena(stage, frame, time, phase === 'idle', resultAge);
+    if ($('frenzy-text').hidden === frenzy) {
+      $('frenzy-text').hidden = !frenzy;
+      $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
+    }
+    if (!document.hidden && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
+      const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
+      nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
+      lastRenderPhase = phase;
+      const frame = displayMatch(now);
+      const time = phase === 'paused' ? game.time : now / 1000;
+      if (!globalThis.OngArena3D?.(stage, frame, time, phase === 'idle', resultAge, phase === 'active')) {
+        OngView.arena(stage, frame, time, phase === 'idle', resultAge);
+      }
     }
     requestAnimationFrame(tick);
   }
@@ -478,7 +586,7 @@
 
   stage.tabIndex = 0;
   stage.addEventListener('pointerdown', (e) => {
-    if (phase !== 'active' || game.player.out || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (phase !== 'active' || game.player.out || editingSkills || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
     stage.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, turn: 0, a: null };
   });

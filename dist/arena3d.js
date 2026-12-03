@@ -1,7 +1,7 @@
 import * as T from './vendor/three.module.min.js';
 
 const E = globalThis.OngEngine;
-const sphere = new T.SphereGeometry(1, 24, 16);
+const sphere = new T.SphereGeometry(1, 18, 12);
 const up = new T.Vector3(0, 1, 0);
 const red = new T.Color('#ff5724');
 const marker = new T.Vector3();
@@ -34,7 +34,21 @@ function layer(canvas) {
   trailPose.rotation.x = -Math.PI / 2;
   trail.frustumCulled = false;
   scene.add(trail);
-  let ring, arenaKey, width, height, ratio;
+  let ring, width, height, ratio, sceneRatio;
+  let arenaName, arenaSize, arenaStretch;
+  let viewWidth = 0, viewHeight = 0;
+  const measure = () => {
+    const rect = canvas.getBoundingClientRect();
+    viewWidth = rect.width;
+    viewHeight = rect.height;
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(canvas);
+  let quality = 1, lastDraw = 0, samples = 0, slowFrames = 0;
+  const visible = new Set();
+  const footPose = new T.Object3D();
+  footPose.scale.set(6, 8, 6);
 
   function arenaMesh(arena) {
     const shape = new T.Shape();
@@ -81,10 +95,13 @@ function layer(canvas) {
 
   function release(group) {
     group.removeFromParent();
+    const materials = new Set();
     group.traverse(node => {
+      if (node.isInstancedMesh) node.dispose();
       if (node.geometry && node.geometry !== sphere) node.geometry.dispose();
-      for (const material of new Set([node.material].flat())) material?.dispose();
+      for (const material of [node.material].flat()) if (material) materials.add(material);
     });
+    for (const material of materials) material.dispose();
   }
 
   function sculptedRump(shape) {
@@ -115,12 +132,13 @@ function layer(canvas) {
     const coat = new T.MeshStandardMaterial({ color: p.coat || p.shape.color, roughness: .39, side: T.DoubleSide });
     const lightPink = new T.MeshStandardMaterial({ color: '#ffbace', roughness: .42 });
     const dark = new T.MeshStandardMaterial({ color: '#512c4b', roughness: .48 });
+    const batches = new Map([[coat, []], [lightPink, []], [dark, []]]);
     function ball(material, x, y, z, rx, ry, rz) {
-      const mesh = new T.Mesh(sphere, material);
-      mesh.position.set(x, y, z);
-      mesh.scale.set(rx, ry, rz);
-      body.add(mesh);
-      return mesh;
+      const pose = new T.Object3D();
+      pose.position.set(x, y, z);
+      pose.scale.set(rx, ry, rz);
+      batches.get(material).push(pose);
+      return pose;
     }
     ball(coat, 0, 27, 0, 30, 23, 24);
     const rump = new T.Mesh(sculptedRump(p.shape), coat);
@@ -128,15 +146,25 @@ function layer(canvas) {
     body.add(rump);
     ball(coat, 25, 32, 0, 21, 18, 19);
     ball(lightPink, 42, 30, 0, 9, 10, 12);
-    const feet = [];
     for (const side of [-1, 1]) {
       const ear = ball(coat, 17, 48, side * 13, 8, 13, 5);
       ear.rotation.x = side * .55;
       ball(lightPink, 21, 49, side * 14, 4, 8, 3).rotation.x = side * .55;
       ball(dark, 35, 39, side * 14, 2.9, 3.8, 2.8);
       ball(dark, 49, 32, side * 4, 1.8, 2.5, 1.6);
-      for (const x of [-19, 17]) feet.push(ball(dark, x, 8, side * 14, 6, 8, 6));
     }
+    for (const [material, poses] of batches) {
+      const batch = new T.InstancedMesh(sphere, material, poses.length);
+      poses.forEach((pose, index) => {
+        pose.updateMatrix();
+        batch.setMatrixAt(index, pose.matrix);
+      });
+      body.add(batch);
+    }
+    const feet = new T.InstancedMesh(sphere, dark, 4);
+    feet.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    feet.frustumCulled = false;
+    body.add(feet);
     const tail = [];
     for (let i = 0; i <= 32; i++) {
       const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
@@ -160,6 +188,7 @@ function layer(canvas) {
       group.add(team);
     }
     group.userData = { body, feet, coat, color: coat.color.clone() };
+    group.scale.setScalar(pigScale);
     return group;
   }
 
@@ -180,26 +209,43 @@ function layer(canvas) {
     ctx.fillText(value, sx, sy);
   }
 
-  return function draw(game, time, idle, resultAge) {
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) return;
-    const key = [game.arena.name, game.arena.size, game.arena.widthScale].join('|');
-    const changed = key !== arenaKey;
+  return function draw(game, time, idle, resultAge, active) {
+    if (viewWidth < 2 || viewHeight < 2) return;
+    const elapsed = time - lastDraw;
+    lastDraw = active ? time : 0;
+    if (active && elapsed > 0 && elapsed < .15 && quality > .7) {
+      samples++;
+      if (elapsed > .023) slowFrames++;
+      if (samples === 60) {
+        if (slowFrames >= 18) quality = Math.max(.7, quality - .15);
+        samples = slowFrames = 0;
+      }
+    } else if (!active) {
+      samples = slowFrames = 0;
+    }
+    const changed = game.arena.name !== arenaName || game.arena.size !== arenaSize ||
+      game.arena.widthScale !== arenaStretch;
     if (changed) {
       if (ring) release(ring);
       ring = arenaMesh(game.arena);
       scene.add(ring);
-      arenaKey = key;
+      ({ name: arenaName, size: arenaSize, widthScale: arenaStretch } = game.arena);
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.65);
-    if (changed || rect.width !== width || rect.height !== height || ratio !== dpr) {
-      width = rect.width;
-      height = rect.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const gpuRatio = Math.min(dpr, Math.sqrt(1500000 / (viewWidth * viewHeight))) * quality;
+    const resized = width !== viewWidth || height !== viewHeight;
+    if (resized || sceneRatio !== gpuRatio) {
+      sceneRatio = gpuRatio;
+      renderer.setDrawingBufferSize(viewWidth, viewHeight, sceneRatio);
+    }
+    if (resized || ratio !== dpr) {
+      width = viewWidth;
+      height = viewHeight;
       ratio = dpr;
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(width, height, false);
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
+    }
+    if (resized || changed) {
       const edge = ring.userData.edge;
       let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
       for (const point of edge) {
@@ -211,7 +257,7 @@ function layer(canvas) {
           top = Math.max(top, marker.y);
         }
       }
-      const padding = Math.min(18, Math.max(10, height * .035));
+      const padding = Math.min(18, Math.max(10, height * .035), width / 4, height / 4);
       const scale = Math.min((width - padding * 2) / (right - left + 8),
         (height - padding * 2) / (top - bottom + 8));
       const centerX = (left + right) / 2, centerY = (bottom + top) / 2;
@@ -228,20 +274,26 @@ function layer(canvas) {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
     light.intensity = 2.45 + Math.sin(time * 1.4) * .16;
-    const visible = new Set();
+    visible.clear();
     let trailCount = 0;
     for (const p of game.fighters) {
       const age = p.out ? game.time - p.outAt + resultAge : 0;
       if (age > .5) continue;
       visible.add(p.id);
-      const signature = JSON.stringify([p.shape, p.coat, p.color]);
       let model = pigs.get(p.id);
-      if (model?.userData.signature !== signature) {
-        if (model) release(model);
-        model = pigMesh(p);
-        model.userData.signature = signature;
-        pigs.set(p.id, model);
-        scene.add(model);
+      if (!model || model.userData.shape !== p.shape || model.userData.coatValue !== p.coat ||
+        model.userData.teamColor !== p.color) {
+        const signature = JSON.stringify([p.shape, p.coat, p.color]);
+        if (model?.userData.signature !== signature) {
+          if (model) release(model);
+          model = pigMesh(p);
+          model.userData.signature = signature;
+          pigs.set(p.id, model);
+          scene.add(model);
+        }
+        model.userData.shape = p.shape;
+        model.userData.coatValue = p.coat;
+        model.userData.teamColor = p.color;
       }
       const { body, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
@@ -255,13 +307,18 @@ function layer(canvas) {
         trail.setMatrixAt(trailCount++, trailPose.matrix);
       }
       model.position.set(p.x + p.vx * age * .8, 0, idle ? p.y - 65 : p.y + p.vy * age * .8);
-      model.scale.setScalar(pigScale);
       model.quaternion.setFromAxisAngle(up, -p.a);
       body.position.y = hop + Math.sin(age * Math.PI * 2) * 22;
       body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6;
       body.rotation.x = Math.sin(time * 3 + p.x * .02) * .035;
       body.scale.set(1 - .17 * impact, 1 + .14 * impact, 1 + .07 * impact);
-      feet.forEach((foot, i) => { foot.position.y = 8 + Math.max(0, Math.sin(stride + (i % 2) * Math.PI)) * speed * 6; });
+      for (let i = 0; i < 4; i++) {
+        footPose.position.set(i % 2 ? 17 : -19,
+          8 + Math.max(0, Math.sin(stride + (i % 2) * Math.PI)) * speed * 6, i < 2 ? -14 : 14);
+        footPose.updateMatrix();
+        feet.setMatrixAt(i, footPose.matrix);
+      }
+      feet.instanceMatrix.needsUpdate = true;
       coat.color.copy(color);
       if (E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
       if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
@@ -296,13 +353,13 @@ function layer(canvas) {
 }
 
 const renderers = new WeakMap();
-globalThis.OngArena3D = (canvas, game, time, idle, resultAge) => {
+globalThis.OngArena3D = (canvas, game, time, idle, resultAge, active) => {
   if (!renderers.has(canvas)) {
     try { renderers.set(canvas, layer(canvas)); }
     catch { renderers.set(canvas, null); }
   }
   const draw = renderers.get(canvas);
   if (!draw) return false;
-  draw(game, time, idle, resultAge);
+  draw(game, time, idle, resultAge, active);
   return true;
 };
