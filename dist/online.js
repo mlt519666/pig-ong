@@ -15,6 +15,8 @@
   const rememberedLogin = 'pig-ong-remembered-login';
   const legacyName = 'pig-ong-remembered-name';
   const rememberLogin = $('remember-login');
+  const standalone = $('online-top-link');
+  if (location.protocol !== 'file:') standalone.href = new URL('/', location.href).href;
   try {
     const savedLogin = localStorage.getItem(rememberedLogin);
     const savedName = savedLogin || localStorage.getItem(legacyName);
@@ -96,7 +98,8 @@
     password.minLength = registering ? 6 : 1;
     $('auth-submit').textContent = registering ? '注册并登录' : '登录';
     $('auth-toggle').textContent = registering ? '返回登录' : '注册';
-    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。' : '用已注册的用户名和密码登录。';
+    $('auth-hint').textContent = registering ? '用户名 2–20 个字符，密码至少 6 个字符。'
+      : '请使用在当前试玩地址注册的账号。';
     status(registering ? '注册一个联机账号' : '登录联机账号');
   }
 
@@ -439,31 +442,32 @@
       $('forgot-password').disabled = true;
       status(mode === 'register' ? '正在注册…' : '正在登录…');
       try {
-        await request(mode, fields);
-        forms.auth.elements.password.value = '';
-        ({ me } = await request('me'));
-        if (!me) {
-          $('online-top-link').hidden = false;
+        const { me: expected } = await request(mode, fields);
+        const { me: account } = await request('me');
+        if (account?.id !== expected.id) {
+          standalone.hidden = false;
           if (mode === 'register') showLogin();
-          throw new Error('账号操作成功，但浏览器拦住了登录状态。请在独立试玩页重新登录。');
+          throw new Error('账号已验证，但浏览器没有保存会话。请打开当前地址的独立试玩页后登录。');
         }
+        me = account;
         if (rememberLogin.checked) {
           try {
             localStorage.setItem(rememberedLogin, me.name);
             localStorage.removeItem(legacyName);
           } catch { /* Optional. */ }
-          if (typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
-            try {
-              await navigator.credentials.store(new PasswordCredential({ id: me.name, password: fields.password }));
-            } catch { /* The browser controls password saving and can decline. */ }
-          }
         }
+        forms.auth.elements.password.value = '';
         forms.auth.elements.answer.value = '';
         forms.auth.elements.question.value = '';
         if (!rememberLogin.checked) forms.auth.elements.username.value = '';
         showPassword(false);
         roomId = null;
         enterAccount();
+        if (rememberLogin.checked && typeof window.PasswordCredential === 'function' && navigator.credentials?.store) {
+          try {
+            await navigator.credentials.store(new PasswordCredential({ id: account.name, password: fields.password }));
+          } catch { /* The browser can decline password saving. */ }
+        }
       } finally {
         $('auth-toggle').disabled = false;
         $('forgot-password').disabled = false;

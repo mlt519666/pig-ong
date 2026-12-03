@@ -13,6 +13,7 @@ services:
       ONG_HOST: 0.0.0.0
       ONG_PORT: "8766"
       ONG_DB: /data/play.sqlite
+      ONG_TRUST_PROXY: "1"
     volumes:
       - ./server:/app/server:ro
       - ./dist:/app/dist:ro

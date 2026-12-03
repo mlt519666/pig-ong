@@ -5,6 +5,7 @@ const sphere = new T.SphereGeometry(1, 24, 16);
 const up = new T.Vector3(0, 1, 0);
 const red = new T.Color('#ff5724');
 const marker = new T.Vector3();
+const pigScale = 1.3;
 
 function layer(canvas) {
   const element = document.createElement('canvas');
@@ -22,8 +23,9 @@ function layer(canvas) {
   fill.position.set(400, 270, -300);
   scene.add(new T.HemisphereLight('#fff4fb', '#685279', 2), light, fill);
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 3000);
-  camera.position.set(0, 575, 690);
-  camera.lookAt(0, 0, 12);
+  camera.position.set(0, 690, 690);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
   const pigs = new Map();
   const trailMaterial = new T.MeshBasicMaterial({ color: '#9d61c6', transparent: true, opacity: .38, depthWrite: false });
   const trailGeometry = new T.CircleGeometry(1, 18);
@@ -199,13 +201,27 @@ function layer(canvas) {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
       const edge = ring.userData.edge;
-      const halfWidth = Math.max(...edge.map(p => Math.abs(p.x))) + 15;
-      const halfDepth = Math.max(...edge.map(p => Math.abs(p.z))) * .65 + 38;
-      const span = Math.max(halfDepth, halfWidth * height / width);
-      camera.left = -span * width / height;
-      camera.right = -camera.left;
-      camera.top = span;
-      camera.bottom = -span;
+      let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+      for (const point of edge) {
+        for (const elevation of [-49, 3]) {
+          marker.set(point.x, elevation, point.z).applyMatrix4(camera.matrixWorldInverse);
+          left = Math.min(left, marker.x);
+          right = Math.max(right, marker.x);
+          bottom = Math.min(bottom, marker.y);
+          top = Math.max(top, marker.y);
+        }
+      }
+      const padding = Math.min(18, Math.max(10, height * .035));
+      const scale = Math.min((width - padding * 2) / (right - left + 8),
+        (height - padding * 2) / (top - bottom + 8));
+      const centerX = (left + right) / 2, centerY = (bottom + top) / 2;
+      const halfWidth = width / (2 * scale);
+      const halfHeight = Math.max((top - bottom + 8) * height / (2 * (height - padding * 2)),
+        height / (2 * scale) * .9);
+      camera.left = centerX - halfWidth;
+      camera.right = centerX + halfWidth;
+      camera.top = centerY + halfHeight;
+      camera.bottom = centerY - halfHeight;
       camera.updateProjectionMatrix();
     }
     const ctx = canvas.getContext('2d');
@@ -230,7 +246,8 @@ function layer(canvas) {
       const { body, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
-      const hop = (p.boost ? 12 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 9 * Math.abs(Math.sin(stride));
+      const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
+      const impact = E.clamp(p.impact || 0, 0, 1);
       if (!idle) for (const [i, point] of p.trail.entries()) {
         trailPose.position.set(point.x, 2.3, point.y);
         trailPose.scale.setScalar(6 + i * .65);
@@ -238,18 +255,19 @@ function layer(canvas) {
         trail.setMatrixAt(trailCount++, trailPose.matrix);
       }
       model.position.set(p.x + p.vx * age * .8, 0, idle ? p.y - 65 : p.y + p.vy * age * .8);
+      model.scale.setScalar(pigScale);
       model.quaternion.setFromAxisAngle(up, -p.a);
       body.position.y = hop + Math.sin(age * Math.PI * 2) * 22;
-      body.rotation.z = Math.sin(stride) * speed * .09 + age * 6;
+      body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6;
       body.rotation.x = Math.sin(time * 3 + p.x * .02) * .035;
-      body.scale.set(1 - .085 * (p.impact || 0), 1 + .08 * (p.impact || 0), 1);
+      body.scale.set(1 - .17 * impact, 1 + .14 * impact, 1 + .07 * impact);
       feet.forEach((foot, i) => { foot.position.y = 8 + Math.max(0, Math.sin(stride + (i % 2) * Math.PI)) * speed * 6; });
       coat.color.copy(color);
       if (E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
       if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
-        model.position.x, model.position.z, 64 + hop, '#533661', 12);
-      if (p.stun) paintLabel(ctx, '✦', p.x, p.y, 83 + Math.sin(time * 9) * 4, '#c28712', 17);
-      else if (p.exhausted && !p.out) paintLabel(ctx, '💧', p.x, p.y, 77, '#368baa', 13);
+        model.position.x, model.position.z, (64 + hop) * pigScale, '#533661', 12);
+      if (p.stun) paintLabel(ctx, '✦', p.x, p.y, (83 + hop) * pigScale + Math.sin(time * 9) * 4, '#c28712', 17);
+      else if (p.exhausted && !p.out) paintLabel(ctx, '💧', p.x, p.y, (77 + hop) * pigScale, '#368baa', 13);
     }
     for (const [id, model] of pigs) {
       if (!visible.has(id)) { release(model); pigs.delete(id); }

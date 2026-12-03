@@ -133,6 +133,8 @@ export function createApi(engine, options = {}) {
           me.id, me.id, hash)
       ]);
       if (!changed.meta.changes) fail(409, '账号设置已变化，请重试。');
+      await run('DELETE FROM auth_limits WHERE bucket=?',
+        'login-account-ip:' + await digest(JSON.stringify([name, ip])));
       return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
     }
     async function login(body, register) {
@@ -143,8 +145,9 @@ export function createApi(engine, options = {}) {
       if (!password || password.length > 128) fail(400, '请输入有效的密码。');
       const handle = name.toLowerCase();
       const ip = request.headers.get('cf-connecting-ip') || 'local';
-      await limit('ip:' + await digest(ip), register ? 20 : 55, 15 * 60_000);
-      await limit('name:' + await digest(handle), 10, 15 * 60_000);
+      await limit((register ? 'register-ip:' : 'login-ip:') + await digest(ip),
+        register ? 20 : 60, 15 * 60_000);
+      const loginBucket = 'login-account-ip:' + await digest(JSON.stringify([handle, ip]));
       let account = await one('SELECT * FROM accounts WHERE handle=?', handle);
       if (register) {
         if (account) fail(409, '这个用户名已被使用。');
@@ -165,14 +168,17 @@ export function createApi(engine, options = {}) {
         if (!created.meta.changes) fail(409, '这个用户名已被使用。');
         account = await one('SELECT * FROM accounts WHERE id=?', id);
       } else {
+        await limit(loginBucket, 10, 15 * 60_000);
         const hash = await passwordHash(password, account?.salt || '00000000000000000000000000000000',
           account?.iterations || defaultIterations, pepper);
-        if (!account || !equalHash(hash, account.password_hash)) fail(401, '用户名或密码不正确。');
+        if (!account || !equalHash(hash, account.password_hash))
+          fail(401, '用户名或密码不正确。请确认使用注册时的试玩地址，或点「忘记密码」。');
       }
       const token = randomHex(32);
       const session = await run(`INSERT INTO sessions SELECT ?,id,? FROM accounts WHERE id=? AND password_hash=?`,
         await digest(token), now + SESSION_LIFE, account.id, account.password_hash);
       if (!session.meta.changes) fail(409, '账号设置已变化，请重新登录。');
+      if (!register) await run('DELETE FROM auth_limits WHERE bucket=?', loginBucket);
       return response({ me: profile(account) }, register ? 201 : 200,
         { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
     }

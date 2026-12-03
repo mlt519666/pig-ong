@@ -14,6 +14,7 @@ const port = Number(process.env.ONG_PORT || 8766);
 const host = process.env.ONG_HOST || '127.0.0.1';
 const databasePath = process.env.ONG_DB || resolve(root, '.ong-data', 'play.sqlite');
 const publicOrigin = process.env.ONG_PUBLIC_ORIGIN;
+const trustProxy = Boolean(publicOrigin) || process.env.ONG_TRUST_PROXY === '1';
 const pepper = process.env.ONG_PASSWORD_PEPPER || '';
 if (publicOrigin) {
   const url = new URL(publicOrigin);
@@ -81,7 +82,7 @@ createServer(async (req, res) => {
     const headers = new Headers(req.headers);
     headers.delete('cf-connecting-ip');
     const proxyIp = req.headers['x-real-ip'];
-    headers.set('cf-connecting-ip', publicOrigin && typeof proxyIp === 'string' && isIP(proxyIp)
+    headers.set('cf-connecting-ip', trustProxy && typeof proxyIp === 'string' && isIP(proxyIp)
       ? proxyIp : req.socket.remoteAddress || 'local');
     const origin = publicOrigin || 'http://' + (req.headers.host || 'localhost');
     const path = req.url || '/';
