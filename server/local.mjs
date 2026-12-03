@@ -72,7 +72,7 @@ const staticFiles = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   ...Object.fromEntries(['fight', 'victory'].map(id =>
     ['/sounds/' + id + '.mp3', ['sounds/' + id + '.mp3', 'audio/mpeg']])),
-  ...Object.fromEntries(['engine', 'view', 'audio', 'game', 'online'].map(name =>
+  ...Object.fromEntries(['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'vendor/three.module.min'].map(name =>
     ['/' + name + '.js', [name + '.js', 'text/javascript; charset=utf-8']]))
 };
 

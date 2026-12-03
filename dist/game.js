@@ -445,14 +445,19 @@
     const killCount = 'KILL ×' + player.ko;
     if (showKills && $('kill-count').textContent !== killCount) {
       $('kill-count').textContent = killCount;
+      $('kill-count').dataset.depth = killCount;
       $('kill-count').animate?.([{ scale: '1.22', opacity: .65 }, { scale: '1', opacity: 1 }], {
         duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350
       });
     }
     $('frenzy-text').hidden = !frenzy;
     $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
-    OngView.arena(stage, displayMatch(now), phase === 'paused' ? game.time : now / 1000, phase === 'idle',
-      phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0);
+    const frame = displayMatch(now);
+    const time = phase === 'paused' ? game.time : now / 1000;
+    const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
+    if (!globalThis.OngArena3D?.(stage, frame, time, phase === 'idle', resultAge)) {
+      OngView.arena(stage, frame, time, phase === 'idle', resultAge);
+    }
     requestAnimationFrame(tick);
   }
 

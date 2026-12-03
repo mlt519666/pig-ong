@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
   <script defer src="view.js"></script>
+  <script type="module" src="arena3d.js"></script>
   <script defer src="audio.js"></script>
   <script defer src="game.js"></script>
   <script defer src="online.js"></script>
@@ -57,7 +58,11 @@
         <button id="change-mode" class="icon-button" type="button">更换规模</button>
         <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
         <div class="combat-status" role="status" id="combat-status" hidden>
-          <strong id="kill-count"></strong><span id="frenzy-text" hidden>狂热 · 体力与重量保护</span>
+          <strong id="kill-count" class="combat-type"></strong>
+          <div id="frenzy-text" hidden>
+            <strong class="combat-type" data-depth="狂热">狂热</strong>
+            <span class="combat-type protection-type" data-depth="体力与重量保护">体力与重量保护</span>
+          </div>
         </div>
         <button id="skill-layout" class="icon-button" type="button" aria-pressed="false">调整技能键</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
