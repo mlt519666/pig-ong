@@ -4,11 +4,11 @@
 
 ## 已部署的 IP 入口
 
-当前入口为 `http://8.134.14.88:8082/`。服务器项目目录为 `/opt/pig-ong-arena/pig-ong`，使用 `compose.ip.yml` 和 `deploy/nginx.ip.conf`。Nginx 将宿主机 8082 映射到容器 80，所有页面和 API 转发到 `game:8766`。后端只在 Compose 网络内提供服务。
+当前入口为 `http://8.134.14.88:8082/`。它直接运行静态单机试玩版。服务器项目目录为 `/opt/pig-ong-arena/pig-ong`，使用 `compose.ip.yml` 和服务器本地覆盖文件 `/opt/pig-ong-arena/ip-preview/compose.yml`。Nginx 将宿主机 8082 映射到容器 80，并从 `/opt/pig-ong-arena/ip-preview/www` 提供游戏文件。
 
-在服务器项目目录执行 `docker compose -p pig-ong-arena -f compose.ip.yml up -d` 可启动或更新。账号数据库保存在 `.ong-data/play.sqlite`，密钥保存在 `.env.ecs`。请保留并备份这两个位置。
+在服务器项目目录执行 `docker compose -p pig-ong-arena -f compose.ip.yml -f /opt/pig-ong-arena/ip-preview/compose.yml up -d` 可恢复该入口。旧账号数据库保存在 `.ong-data/play.sqlite`，密钥保存在 `.env.ecs`。请保留并备份这两个位置。统一账号和联机由 Cloudflare HTTPS 主站提供。
 
-2026 年 12 月 3 日已从外网验证注册、好友邀请、双方加入 4v4 和全站排行榜。HTTP 入口适用于当前 IP 验收，浏览器部分密码管理功能需 HTTPS。公网接入仍需符合服务商的适用要求。
+如要用 IP 提供统一登录，需要先完成公网证书验证。当前 Let’s Encrypt 测试环境报告连接 443 超时。游戏入口仍可继续使用 8082。
 
 ## 1. 域名与安全组
 

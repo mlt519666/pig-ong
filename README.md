@@ -2,7 +2,7 @@
 
 这是一个可以用键盘、鼠标和触屏玩的 3D 猪猪擂台游戏。
 
-在线入口：[统一 HTTPS 试玩主站](https://pig-ong-arena.pig-ong.workers.dev/) · [旧 8082 入口](http://8.134.14.88:8082/) · [旧 Sites 入口](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。旧链接会带上原来的账号来源，跳到同一个主站。
+在线入口：[统一 HTTPS 联机主站](https://pig-ong-arena.pig-ong.workers.dev/) · [公网 IP 单机试玩](http://8.134.14.88:8082/) · [旧 Sites 联机入口](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。公网 IP 直接打开游戏，可玩练习赛和 Ong 大赛。旧 Sites 链接会带上原来的账号来源跳到主站。
 
 旧玩家在主站选择原注册来源，使用旧用户名和密码。导入保留联机好友、累计出圈数以及饲料。重名账号各自保留。旧浏览器中独立保存的单机档和控制偏好属于原地址。
 
@@ -44,7 +44,7 @@ v0.11.3 给屁股加了上翘的双瓣轮廓。被顶中的猪猪会沿受力方
 
 ## Cloudflare 部署
 
-主站 Worker 使用 `DB` 绑定的 Cloudflare D1 保存账号、好友、房间和榜单。旧 8082 入口使用 `deploy/nginx.unified.conf` 跳转。导入账号的原名与来源保存在 `account_imports`，即使重名也有独立的身份。
+主站 Worker 使用 `DB` 绑定的 Cloudflare D1 保存账号、好友、房间和榜单。导入账号的原名与来源保存在 `account_imports`，即使重名也有独立的身份。
 
 旧 8082 的哈希校验使用 Worker 私密绑定 `ONG_LEGACY_ECS_PEPPER`。旧 Sites 账号的首次密码校验仍由原 Sites 的 HTTPS 接口执行，成功后主站计算自己的哈希供后续登录。普通新部署无需启用 `ONG_LEGACY_SITES_AUTH`。
 
