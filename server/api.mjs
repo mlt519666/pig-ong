@@ -75,7 +75,7 @@ function sanitizeInput(input) {
 }
 
 function publicMatch(game) {
-  return { fighters: game.fighters.map(({ lastHit, ...pig }) => pig), arena: game.arena, time: game.time,
+  return { fighters: game.fighters.map(({ lastHit, frenzyHits, ...pig }) => pig), arena: game.arena, time: game.time,
     duration: game.duration, result: game.result, effects: game.effects, modeKey: game.modeKey };
 }
 

@@ -15,6 +15,17 @@
     }
   }
 
+  function volume(c, x, y, radius, color, heading = 0) {
+    const dx = Math.cos(heading + 2.3) * radius * .34;
+    const dy = -Math.sin(heading + 2.3) * radius * .34;
+    const shade = c.createRadialGradient(x + dx, y + dy, radius * .06, x, y, radius);
+    shade.addColorStop(0, '#fff5df');
+    shade.addColorStop(.32, color);
+    shade.addColorStop(.75, color);
+    shade.addColorStop(1, '#69435f');
+    return shade;
+  }
+
   function line(c, points, color, width) {
     c.beginPath();
     c.moveTo(...points[0]);
@@ -63,23 +74,28 @@
     const stride = Math.sin(p.gait || 0) * motion;
     const impact = p.impact || 0;
     const squish = 1 - .075 * impact;
+    const lift = editing ? 0 : 2 + Math.sin(time * (3 + motion * 8) + p.x * .04) * (1.6 + 2 * motion);
     c.save();
     c.translate(p.x + 3, p.y + 7);
     c.rotate(p.a);
-    oval(c, -1, 0, 48, 23, '#35214340');
+    const shadow = c.createRadialGradient(-1, 0, 0, -1, 0, 49);
+    shadow.addColorStop(0, '#35214368');
+    shadow.addColorStop(1, '#35214300');
+    c.scale(1, .58);
+    oval(c, -1, 0, 53, 49, shadow);
     c.restore();
     c.save();
-    c.translate(p.x, p.y);
+    c.translate(p.x, p.y - lift);
     c.rotate(p.a);
     c.scale(squish, 1 + .035 * impact);
-    oval(c, 2, 0, 28, 27, color, ink);
+    oval(c, 2, 0, 28, 27, volume(c, 2, 0, 29, color, p.a), ink);
     for (const side of [-1, 1]) {
       oval(c, 8 + side * stride * 8, side * (23 - Math.max(0, side * stride) * 2.6),
-        8, 5, '#703553', ink, 2, side * (.35 + stride * .24));
+        8, 5, '#865469', ink, 2, side * (.35 + stride * .24));
     }
     const rump = 25 * p.shape.width;
     rearPath(c, rearContour(p.shape), offset, j);
-    c.fillStyle = color;
+    c.fillStyle = volume(c, offset, 0, Math.max(rump * 1.16, 30 * p.shape.length), color, p.a);
     c.fill();
     c.strokeStyle = editing ? '#7442ab' : ink;
     c.lineWidth = 2.6;
@@ -102,16 +118,16 @@
     });
     line(c, spiral, '#882953', 2.4);
     c.restore();
-    oval(c, 24, 0, 20, 20, color, ink);
+    oval(c, 24, 0, 20, 20, volume(c, 24, 0, 21, color, p.a), ink);
     for (const side of [-1, 1]) {
       const earAngle = side * (.55 + stride * .22 + impact * .3);
-      oval(c, 18, side * 13, 8, 6, color, ink, 2.1, earAngle);
+      oval(c, 18, side * 13, 8, 6, volume(c, 18, side * 13, 9, color, p.a), ink, 2.1, earAngle);
       oval(c, 18, side * 13, 4, 2, '#7a355d55', null, 0, earAngle);
       const blink = !editing && (time + p.x * .018) % 4.6 > 4.47;
       oval(c, 29, side * 9, 2.2, blink || impact > .72 ? .9 : 2.9, ink);
       oval(c, 26, side * 13, 3.5, 2.4, '#f26c945e');
     }
-    oval(c, 38, 0, 8, 9, '#ffe4e6', ink, 2);
+    oval(c, 38, 0, 8, 9, volume(c, 38, 0, 10, '#ffc5cf', p.a), ink, 2);
     for (const side of [-1, 1]) oval(c, 40, side * 3, 1.3, 1.6, '#76394d');
     if (mark) {
       oval(c, offset + 6, 0, 8, 8, '#fff8f1', ink, 1.1);
@@ -166,20 +182,30 @@
     const arenaSize = game.arena.size || 1;
     const stretch = game.arena.widthScale || 1;
     const edgeX = Math.max(...points.map(p => Math.abs(p.x))) * 1.035 * arenaSize * stretch + 4;
-    const edgeY = Math.max(...points.map(p => Math.abs(p.y))) * 1.035 * arenaSize + 10;
+    const edgeY = Math.max(...points.map(p => Math.abs(p.y))) * 1.035 * arenaSize + 25;
     const gutter = Math.min(12, w * .12, h * .12);
     const scaleX = (w / 2 - gutter) / edgeX;
     const scaleY = (h / 2 - gutter) / edgeY;
     const scale = Math.min(scaleX, scaleY);
-    c.translate(w / 2, h / 2 - 2);
+    c.translate(w / 2, h / 2 - 4);
     const wide = w > h && game.arena.widthScale !== undefined;
     c.scale(wide ? scaleX : scale, wide ? scaleY : scale);
-    ring(c, points, 1.035 * arenaSize, stretch, '#50316954', null, 0, 8);
-    ring(c, points, 1.035 * arenaSize, stretch, '#f4aeca', ink, 4);
-    ring(c, points, arenaSize, stretch, '#fbdfaa', '#fff1cf', 5);
+    ring(c, points, 1.045 * arenaSize, stretch, '#50316954', null, 0, 23);
+    const rim = c.createLinearGradient(0, -edgeY, 0, edgeY);
+    rim.addColorStop(0, '#fff0f6');
+    rim.addColorStop(.52, '#f6a6c8');
+    rim.addColorStop(1, '#9b547d');
+    ring(c, points, 1.035 * arenaSize, stretch, '#884668', ink, 4, 17);
+    ring(c, points, 1.035 * arenaSize, stretch, rim, ink, 4, 10);
+    ring(c, points, 1.035 * arenaSize, stretch, rim, ink, 4);
+    const floor = c.createLinearGradient(-edgeX * .4, -edgeY, edgeX * .35, edgeY);
+    floor.addColorStop(0, '#fff2c5');
+    floor.addColorStop(.5 + Math.sin(time * 1.25) * .1, '#f7daad');
+    floor.addColorStop(1, '#dfaa76');
+    ring(c, points, arenaSize, stretch, floor, '#fff1cf', 5);
     c.save();
     c.setLineDash([9, 9]);
-    ring(c, points, .94 * arenaSize, stretch, '#f8deac', '#a36a583e');
+    ring(c, points, .94 * arenaSize, stretch, '#ffffff00', '#a36a5868');
     c.restore();
     oval(c, 0, 0, 174 * arenaSize * stretch, 174 * arenaSize, '#f7d79b', '#ad6c4a39', 2);
     oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
@@ -188,7 +214,7 @@
     points.filter((_, i) => i % Math.max(1, Math.floor(points.length / 12)) === 0)
       .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize * stretch, y * .84 * arenaSize,
         i % 3 === 0 ? 25 : 20, '#ae735a77'));
-    for (const p of game.fighters) {
+    for (const p of [...game.fighters].sort((a, b) => a.y - b.y)) {
       const outAge = p.out ? game.time - p.outAt + resultAge : 0;
       if (p.out && outAge > .5) continue;
       p.trail.forEach((point, i) => {

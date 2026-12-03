@@ -163,7 +163,10 @@
     ];
   }
 
-  function steer(p, input, dt) {
+  const eligibleForFrenzy = (game, pig) => game.fighters.filter(other => other.team !== pig.team).length >= 3;
+  const frenzyActive = (game, pig) => !pig.out && (pig.frenzyUntil || 0) > game.time;
+
+  function steer(p, input, dt, staminaCost) {
     p.hit = Math.max(0, p.hit - dt);
     p.wobble *= Math.exp(-7 * dt);
     p.impact = (p.impact || 0) * Math.exp(-6 * dt);
@@ -180,7 +183,7 @@
         const speed = Math.min(1, magnitude) * (p.boost ? 1.45 : 1);
         p.vx += x / magnitude * 940 * speed * dt;
         p.vy += y / magnitude * 940 * speed * dt;
-        p.stamina = Math.max(0, p.stamina - dt);
+        p.stamina = Math.max(0, p.stamina - staminaCost);
         p.wobble = Math.max(p.wobble, .24);
       }
       if (input.spin) p.wobble = .75;
@@ -320,7 +323,10 @@
       }
       if (input.fart && !p.exhausted && p.stamina > 0) fart(p, foes, game.effects);
     }
-    for (const { p, input } of controls) steer(p, input, dt);
+    for (const { p, input } of controls) {
+      const protectedTime = clamp((p.frenzyUntil || 0) - (game.time - dt), 0, dt);
+      steer(p, input, dt, dt - protectedTime);
+    }
     for (let i = 0; i < active.length; i++) {
       for (let j = i + 1; j < active.length; j++) resolve(active[i], active[j], game);
     }
@@ -331,7 +337,17 @@
       p.outAt = game.time;
       if (p.lastHit && game.time - p.lastHit.time < 3) {
         const attacker = game.fighters.find(q => q.id === p.lastHit.id);
-        if (attacker) attacker.ko++;
+        if (attacker) {
+          attacker.ko++;
+          if (eligibleForFrenzy(game, attacker) && !attacker.out && !frenzyActive(game, attacker)) {
+            attacker.frenzyHits = (attacker.frenzyHits || []).filter(time => game.time - time <= 10);
+            attacker.frenzyHits.push(game.time);
+            if (attacker.frenzyHits.length >= 3) {
+              attacker.frenzyUntil = game.time + 3;
+              attacker.frenzyHits = [];
+            }
+          }
+        }
       }
     }
     for (const e of game.effects) e.life -= dt;
@@ -351,5 +367,5 @@
 
   globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset };
+    rearContour, rearOffset, eligibleForFrenzy, frenzyActive };
 })();

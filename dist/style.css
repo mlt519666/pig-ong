@@ -51,6 +51,19 @@ h2 { font-size: 20px; font-weight: 950; }
 .meter { height: 6px; margin-top: 4px; background: #eadbeb; border-radius: 7px; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 100%; background: #ce5d93; border-radius: 7px; }
 .enemy .meter i { margin-left: auto; background: #d29525; }
+.combat-status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+#kill-count { display: inline-block; color: #a62910; white-space: nowrap; font-weight: 1000;
+  font-style: italic; font-size: clamp(17px, 2.4vw, 25px); letter-spacing: -.04em;
+  text-shadow: 0 1px #ffe052, 0 -2px 5px #ff9b1d; animation: kill-glow .85s ease-in-out infinite alternate; }
+#frenzy-text { border-radius: 7px; padding: 3px 6px; background: #7d231a; color: #fff3c8; font-weight: 850; }
+.meter.is-frenzy { background: #722419; box-shadow: 0 0 7px #ff441a; }
+.meter.is-frenzy i { background: repeating-linear-gradient(105deg,#ec1c19 0 8px,#ff671a 11px,#ffe05a 15px,#ec1c19 22px);
+  background-size: 44px 100%; animation: frenzy-fire .38s linear infinite; }
+@keyframes kill-glow { to { color: #d6370c; text-shadow: 0 1px #ffdf5c, 0 -4px 10px #ff651a; } }
+@keyframes frenzy-fire { to { background-position: 44px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #kill-count, .meter.is-frenzy i { animation: none; }
+}
 .timer { font: 900 19px ui-monospace, Consolas, monospace; border-radius: 8px; padding: 5px 8px; background: #291f38; color: #fff4d7; }
 .stage { position: relative; min-height: 0; background: #dac7f6; }
 #arena { display: block; width: 100%; height: 100%; touch-action: none; }
