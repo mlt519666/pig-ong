@@ -2,7 +2,9 @@
 
 这是一个可以用键盘、鼠标和触屏玩的 2D 猪猪对抗原型。
 
-在线入口：[Cloudflare 联机版](https://pig-ong-arena.pig-ong.workers.dev/) · [Sites 备用联机版](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。两处账号和战绩独立，好友约局请使用同一入口。
+在线入口：[云服务器 IP 联机版](http://8.134.14.88:8082/) · [Cloudflare 联机版](https://pig-ong-arena.pig-ong.workers.dev/) · [Sites 备用联机版](https://pig-ong-arena.inquisitivefjord5.chatgpt.site/)。各入口的账号和战绩独立，好友约局请使用同一入口。
+
+云服务器入口已在 2026 年 12 月 3 日从外网验证注册、登录会话、好友邀请、双客户端 4v4 和排行榜。该入口使用 HTTP，浏览器密码管理器的主动保存功能可能受浏览器限制。服务器持续运行时地址持续提供服务。
 
 ## 运行
 

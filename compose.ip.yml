@@ -1,0 +1,29 @@
+services:
+  game:
+    image: node:24-alpine
+    user: node
+    working_dir: /app
+    command: ["node", "server/local.mjs"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    env_file:
+      - .env.ecs
+    environment:
+      ONG_HOST: 0.0.0.0
+      ONG_PORT: "8766"
+      ONG_DB: /data/play.sqlite
+    volumes:
+      - ./server:/app/server:ro
+      - ./dist:/app/dist:ro
+      - ./drizzle:/app/drizzle:ro
+      - ./.ong-data:/data
+  gateway:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      - game
+    ports:
+      - "8082:80"
+    volumes:
+      - ./deploy/nginx.ip.conf:/etc/nginx/conf.d/default.conf:ro

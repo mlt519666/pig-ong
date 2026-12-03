@@ -2,6 +2,14 @@
 
 游戏使用 Node.js 24 和 SQLite。下列配置将游戏端口绑定在服务器回环地址，由云服务器上的 HTTPS 反向代理提供对外访问。游戏数据和哈希密钥需要持久化。Cloudflare D1 与本部署的 SQLite 各自存储账号和战绩。
 
+## 已部署的 IP 入口
+
+当前入口为 `http://8.134.14.88:8082/`。服务器项目目录为 `/opt/pig-ong-arena/pig-ong`，使用 `compose.ip.yml` 和 `deploy/nginx.ip.conf`。Nginx 将宿主机 8082 映射到容器 80，所有页面和 API 转发到 `game:8766`。后端只在 Compose 网络内提供服务。
+
+在服务器项目目录执行 `docker compose -p pig-ong-arena -f compose.ip.yml up -d` 可启动或更新。账号数据库保存在 `.ong-data/play.sqlite`，密钥保存在 `.env.ecs`。请保留并备份这两个位置。
+
+2026 年 12 月 3 日已从外网验证注册、好友邀请、双方加入 4v4 和全站排行榜。HTTP 入口适用于当前 IP 验收，浏览器部分密码管理功能需 HTTPS。公网接入仍需符合服务商的适用要求。
+
 ## 1. 域名与安全组
 
 将域名的 A 记录指向 `8.134.14.88`。如果机器位于中国大陆，先确认域名已通过所需的 ICP 备案和接入流程。公开端口与端口映射都不能代替备案。
