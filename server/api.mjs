@@ -2,6 +2,8 @@ import { identityHmac } from './identity-providers.mjs';
 
 const ONLINE_SESSION = 'ong_session';
 const HTTPS_SESSION = '__Host-ong-session';
+const MATCH_WAIT = 8000;
+const MATCH_LIVE = 5000;
 const ROOM_LIFE = 90 * 60 * 1000;
 const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
 const WIN_FEED = 2;
@@ -43,6 +45,8 @@ function safeShape(input, E) {
     shape.clay = input.clay.map(value => Number.isFinite(value) ? E.clamp(value, -10, 17) : 0);
   }
   if (E.validOutline(input?.outline)) shape.outline = input.outline;
+  if (Object.hasOwn(E.OUTFITS, input?.outfit)) shape.outfit = input.outfit;
+  if (input?.crown === true) shape.crown = true;
   return shape;
 }
 
@@ -297,7 +301,19 @@ export function createApi(engine, options = {}) {
           WHERE m.account_id=? AND r.status<>'done' AND r.created_at>? ORDER BY r.created_at DESC LIMIT 12`,
         me.id, now - ROOM_LIFE)
       ]);
-      return { me: profile(me), friends, invites, rooms };
+      return { me: { ...profile(me), phoneBound: !!me.phone }, friends, invites, rooms };
+    }
+    async function friendProfiles(me) {
+      const after = url.searchParams.get('after') || '';
+      if (after && !matchId.test(after)) fail(400, '好友分页位置无效。');
+      const rows = await all("SELECT a.id,a.display_name AS name,a.handle AS username,a.shape,a.rings, " +
+        "(SELECT count(*) FROM payouts p WHERE p.account_id=a.id) AS games, " +
+        "(SELECT count(*) FROM payouts p WHERE p.account_id=a.id AND p.feed>0) AS wins " +
+        "FROM friendships f JOIN accounts a ON a.id=CASE WHEN f.requester=? THEN f.recipient ELSE f.requester END " +
+        "WHERE f.accepted=1 AND (f.requester=? OR f.recipient=?) AND a.id>? ORDER BY a.id LIMIT 25",
+      me.id, me.id, me.id, after);
+      const friends = rows.slice(0, 24).map(friend => ({ ...friend, shape: safeShape(JSON.parse(friend.shape), E) }));
+      return response({ friends, next: rows.length > 24 ? friends.at(-1).id : '' });
     }
     async function members(room) {
       return all(`SELECT a.*,m.team FROM room_members m JOIN accounts a ON a.id=m.account_id
@@ -307,13 +323,82 @@ export function createApi(engine, options = {}) {
       return { id: room.id, mode: room.mode, status: room.status, host: room.host,
         members: accounts.map(a => ({ id: a.id, name: a.display_name, team: a.team })) };
     }
-    async function battle(room, me, input) {
+    async function matchmaking(me, body) {
+      if (route.length === 2 && route[1] === 'cancel') {
+        const removed = await run('DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL', me.id);
+        if (removed.meta.changes) return response({ cancelled: true });
+        const assigned = await one(`SELECT m.room_id AS id FROM matchmaking m JOIN rooms r ON r.id=m.room_id
+          WHERE m.account_id=? AND r.status='active' AND r.created_at>?`, me.id, now - ROOM_LIFE);
+        return response(assigned || { cancelled: true });
+      }
+      const { mode, kind } = body;
+      if (route.length !== 1 || !Object.hasOwn(E.MODES, mode) || !['practice', 'cup'].includes(kind))
+        fail(400, '请选择有效的匹配玩法。');
+      const assigned = await one(`SELECT m.room_id AS id FROM matchmaking m JOIN rooms r ON r.id=m.room_id
+        WHERE m.account_id=? AND r.status='active' AND r.created_at>?`, me.id, now - ROOM_LIFE);
+      if (assigned) return response(assigned);
+      if (body.poll !== true) await limit('matchmaking:' + me.id, 30, 60_000);
+      const ticket = await one(`INSERT INTO matchmaking(account_id,mode,kind,joined_at,last_seen)
+        VALUES (?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
+        mode=excluded.mode,kind=excluded.kind,last_seen=excluded.last_seen,room_id=NULL,
+        joined_at=CASE WHEN matchmaking.mode<>excluded.mode OR matchmaking.kind<>excluded.kind
+          OR matchmaking.last_seen<? OR matchmaking.room_id IS NOT NULL THEN excluded.joined_at ELSE matchmaking.joined_at END
+        WHERE matchmaking.room_id IS NULL OR NOT EXISTS(
+          SELECT 1 FROM rooms r WHERE r.id=matchmaking.room_id AND r.status='active' AND r.created_at>?)
+        RETURNING joined_at`, me.id, mode, kind, now, now, now - MATCH_LIVE, now - ROOM_LIFE);
+      if (!ticket) {
+        const updated = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
+        return response(updated || { waiting: true });
+      }
+      const size = E.MODES[mode].slots;
+      const waiting = await all(`SELECT q.account_id,q.joined_at,a.*
+        FROM matchmaking q JOIN accounts a ON a.id=q.account_id
+        WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=?
+        ORDER BY q.joined_at,q.account_id LIMIT ?`, mode, kind, now - MATCH_LIVE, size);
+      if (waiting.length >= 2 && (waiting.length === size || waiting[0].joined_at <= now - MATCH_WAIT)) {
+        const id = randomHex(12);
+        const roster = waiting.map((account, index) => ({
+          id: account.id, name: account.display_name, profile: profile(account), team: index % (E.MODES[mode].teams || 1)
+        }));
+        const game = E.createMatch(roster, mode, E.nextArena());
+        if (kind === 'cup') game.duration = null;
+        const state = JSON.stringify({ game, clock: now, started: now, acc: 0, inputs: {}, rewards: {} });
+        const ids = roster.map(player => player.id);
+        const slots = ids.map(() => '?').join(',');
+        const created = statement(`INSERT INTO rooms(id,host,mode,status,created_at,state,kind)
+          SELECT ?,?,?,'active',?,?,? WHERE (SELECT count(*) FROM matchmaking
+          WHERE room_id IS NULL AND mode=? AND kind=? AND last_seen>=? AND account_id IN (${slots}))=?`,
+        id, ids[0], mode, now, state, kind, mode, kind, now - MATCH_LIVE, ...ids, ids.length);
+        await db.batch([
+          created,
+          ...roster.map(player => statement(`INSERT INTO room_members(room_id,account_id,joined_at,team)
+            SELECT id,?,?,? FROM rooms WHERE id=?`, player.id, now, player.team, id)),
+          statement(`UPDATE matchmaking SET room_id=? WHERE account_id IN (${slots})
+            AND EXISTS(SELECT 1 FROM rooms WHERE id=?)`, id, ...ids, id)
+        ]);
+        const status = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
+        if (status?.id) return response(status);
+      }
+      if (waiting.length === 1 && waiting[0].id === me.id && ticket.joined_at <= now - MATCH_WAIT) {
+        const removed = await run(`DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL
+          AND mode=? AND kind=? AND joined_at=? AND NOT EXISTS(SELECT 1 FROM matchmaking q
+            WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=? AND q.account_id<>?)`,
+        me.id, mode, kind, ticket.joined_at, mode, kind, now - MATCH_LIVE, me.id);
+        if (removed.meta.changes) return response({ fallback: true });
+      }
+      return response({ waiting: true, found: waiting.length, size });
+    }
+    async function battle(room, me, input, leaving = false) {
       const control = sanitizeInput(input);
       for (let attempt = 0; attempt < 7; attempt++) {
         const state = JSON.parse(room.state);
         if (room.status === 'done') return response({
-          game: publicMatch(state.game), reward: state.rewards[me.id] || 0
+          game: publicMatch(state.game), kind: room.kind, reward: state.rewards[me.id] || 0
         });
+        if (leaving) {
+          const pig = state.game.fighters.find(fighter => fighter.id === me.id);
+          if (pig) pig.out = true;
+        }
         const previous = state.inputs[me.id];
         const clock = Math.max(now, state.clock);
         const elapsed = Math.min(.28, (clock - state.clock) / 1000);
@@ -323,6 +408,7 @@ export function createApi(engine, options = {}) {
           .map(([id, saved]) => [id, saved.control]));
         state.acc = Math.min(.32, state.acc + elapsed);
         let advanced = false;
+        if (leaving && state.acc < 1 / 60) state.acc = 1 / 60;
         while (state.acc >= 1 / 60 && !state.game.result) {
           E.updateMatch(state.game, inputs, 1 / 60);
           state.acc -= 1 / 60;
@@ -338,7 +424,7 @@ export function createApi(engine, options = {}) {
         state.inputs[me.id] = { at: clock, control };
         state.clock = clock;
         const game = state.game;
-        if (!game.result && clock - state.started > (game.duration + 8) * 1000) {
+        if (!game.result && game.duration !== null && clock - state.started > (game.duration + 8) * 1000) {
           game.result = { team: null, winner: 'draw', reason: 'time' };
         }
         if (game.result) {
@@ -350,11 +436,11 @@ export function createApi(engine, options = {}) {
           p.id, state.rewards[p.id] || 0, p.ko, room.id, room.revision));
           const results = await db.batch([...settlement, statement(`UPDATE rooms SET state=?,status='done',revision=revision+1
             WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision)]);
-          if (results.at(-1).meta.changes) return response({ game: publicMatch(game), reward: state.rewards[me.id] || 0 });
+          if (results.at(-1).meta.changes) return response({ game: publicMatch(game), kind: room.kind, reward: state.rewards[me.id] || 0 });
         } else {
           const saved = await run(`UPDATE rooms SET state=?,revision=revision+1
             WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision);
-          if (saved.meta.changes) return response({ game: publicMatch(game) });
+          if (saved.meta.changes) return response({ game: publicMatch(game), kind: room.kind });
         }
         room = await one('SELECT * FROM rooms WHERE id=?', room.id);
       }
@@ -392,6 +478,11 @@ export function createApi(engine, options = {}) {
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
       if (route.length === 2 && method === 'GET') return response(roomSummary(room, await members(room)));
+      if (action === 'leave' && method === 'POST' && room.status !== 'waiting') {
+        await battle(room, me, {}, true);
+        await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
+        return response({ ok: true });
+      }
       if (action === 'input' && method === 'POST') {
         if (room.status === 'waiting') fail(409, '比赛还未开始。');
         return battle(room, me, body);
@@ -448,6 +539,7 @@ export function createApi(engine, options = {}) {
       }
       if (method === 'POST' && route[0] === 'logout') {
         const tokens = [...new Set([cookie, legacyCookie])].filter(token => /^[a-f0-9]{64}$/.test(token || ''));
+        if (me) await run('DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL', me.id);
         if (tokens.length) await db.batch(await Promise.all(tokens.map(async token =>
           statement('DELETE FROM sessions WHERE token_hash=?', await digest(token)))));
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
@@ -467,12 +559,15 @@ export function createApi(engine, options = {}) {
           })) });
       }
       if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
+      if (route[0] === 'matchmaking' && method === 'POST') return await matchmaking(me, body);
       if (route[0] === 'rooms') return await roomsHandler(me, body);
       if (route[0] === 'shape' && method === 'POST') {
         const shape = safeShape(body.shape, E);
         await run('UPDATE accounts SET shape=? WHERE id=?', JSON.stringify(shape), me.id);
         return response({ shape });
       }
+      if (route[0] === 'friends' && route[1] === 'profiles' && route.length === 2 && method === 'GET')
+        return await friendProfiles(me);
       if (route[0] === 'friends' && method === 'POST') {
         if (route[1] === 'accept') {
           if (!matchId.test(body.id || '')) fail(400, '请选择好友申请。');

@@ -5,6 +5,12 @@
   const SCULPT_POINTS = 32;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
+  const OUTFITS = Object.freeze({
+    ribbon: { name: '草莓围巾', color: '#ed587f', accent: '#fff0f2' },
+    sailor: { name: '蓝浪水手', color: '#397cc5', accent: '#f8f6e7' },
+    garden: { name: '花园背带', color: '#4c9b78', accent: '#ffe281' },
+    star: { name: '星夜披风', color: '#7955b7', accent: '#ffd96a' }
+  });
   const MODES = Object.freeze({
     duel: { label: '1v1', slots: 2, teams: 2 },
     solo: { label: '个人混战', slots: 10, teams: 0 },
@@ -390,7 +396,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
+  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
 })();

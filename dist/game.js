@@ -343,13 +343,25 @@
     $('weight-warning').hidden = mode !== 'cup' || OngEngine.weight(profile) > OngEngine.WEIGHT_FLOOR + 1e-8;
   }
 
-  function startCup() {
-    if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+  function chargeCupWear() {
     const wear = OngEngine.cupWear(OngEngine.weight(profile));
     if (wear > 0) {
       profile.wearCents = (profile.wearCents || 0) + wear * 100;
       save();
     }
+  }
+
+  function queueCup() {
+    if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+    window.OngOnline.findMatch($('practice-mode').value, 'cup', startCup);
+  }
+
+  function queuePractice() {
+    window.OngOnline.findMatch($('practice-mode').value, 'practice', beginPractice);
+  }
+
+  function startCup() {
+    chargeCupWear();
     cupActive = true;
     begin('cup', profile.cupRounds || 0);
   }
@@ -444,7 +456,7 @@
     $('start').textContent = label;
     $('start').onclick = action;
     $('cup').textContent = 'Ong 大赛';
-    $('cup').onclick = startCup;
+    $('cup').onclick = queueCup;
     $('cup').hidden = !secondary;
     $('overlay').hidden = false;
   }
@@ -482,7 +494,7 @@
       : game.modeKey ? '你 Ong 出 ' + game.player.ko + ' 只猪。' + (won && !cup ? '奖励 +2 袋饲料。' : '')
       : won ? '你的出圈数 +1。' : '再试一次，绕到对手侧面用屁股顶。';
     overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
-      cup ? '再挑战一局' : '再开一局', cup ? startCup : beginPractice);
+      cup ? '再挑战一局' : '再开一局', cup ? queueCup : queuePractice);
     if (cup) {
       $('cup').textContent = '回到练习';
       $('cup').onclick = showIdle;
@@ -505,7 +517,7 @@
     return input;
   };
 
-  function onlineUpdate(snapshot, account, reward = 0) {
+  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends') {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     const previousFrame = joining ? null : displayMatch(now);
@@ -517,17 +529,19 @@
     if (joining) {
       setSkillEditing(false);
       mode = 'online';
+      if (kind === 'cup') chargeCupWear();
       phase = 'active';
       paintOrientation();
       lastHud = '';
       nextPulse = game.time + .5;
       nextCheer = game.time + 3.2;
       OngAudio.stopCheer();
-      $('timer').setAttribute('aria-label', '剩余时间');
+      $('timer').setAttribute('aria-label', kind === 'cup' ? '已用时间' : '剩余时间');
       heardEffects.clear();
       resetInput();
       $('arena-name').textContent = game.arena.name;
-      $('round-state').textContent = '好友 · ' + OngEngine.MODES[game.modeKey].label;
+      const prefix = { friends: '好友', practice: '在线匹配', cup: 'Ong 大赛' };
+      $('round-state').textContent = (prefix[kind] || prefix.friends) + ' · ' + OngEngine.MODES[game.modeKey].label;
       $('player-name').textContent = account.name;
       $('bot-name').textContent = '对方在场';
       showFighterColors();
@@ -557,7 +571,12 @@
     $('leave-spectate').hidden = true;
     overlay('ROUND OVER', draw ? '这局打成了平手！' : won ? '你的队伍获胜！' : '对方获胜',
       '你 Ong 出 ' + game.player.ko + ' 只猪。' + (reward ? '奖励 +' + reward + ' 袋饲料。' : ''),
-      '回好友大厅', () => $('online-button').click(), false);
+      kind === 'friends' ? '回好友大厅' : '再匹配一局',
+      kind === 'friends' ? () => $('online-button').click() : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
+    if (kind === 'cup') {
+      $('cup').textContent = '回到练习';
+      $('cup').onclick = showIdle;
+    }
     if (won) OngAudio.cheer('victory');
   }
 
@@ -719,8 +738,8 @@
     wantFart = true;
     stage.focus({ preventScroll: true });
   };
-  $('start').onclick = beginPractice;
-  $('cup').onclick = startCup;
+  $('start').onclick = queuePractice;
+  $('cup').onclick = queueCup;
   $('cup-pause').onclick = toggleCupPause;
   $('cup-exit').onclick = exitCup;
   $('leave-spectate').onclick = () => {
@@ -771,6 +790,7 @@
       data.profiles.push(profile);
     }
     profile.name = account.name;
+    profile.shape = copyShape(account.shape);
     data.active = profile.id;
     save();
   }
@@ -795,7 +815,7 @@
     $('match-info').textContent = '原地休息可回体力，耗尽时仍能转屁股。';
     setAvailability(false);
     renderCupControls();
-    overlay('READY TO ONG?', '屁股准备好了吗？', '拖动猪猪屁股，朝对手顶过去！', '开打！', beginPractice);
+    overlay('READY TO ONG?', '屁股准备好了吗？', '拖动猪猪屁股，朝对手顶过去！', '开打！', queuePractice);
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
@@ -811,6 +831,7 @@
   }
   $('customize').onclick = () => {
     draft = copyShape(profile.shape);
+    $('sculpt-message').textContent = '';
     sculptHistory = [];
     renderDraft();
     $('shape-dialog').showModal();
@@ -892,21 +913,73 @@
     renderDraft();
   };
   $('shape-reset').onclick = () => {
-    draft = { ...DEFAULT_SHAPE };
+    draft = { ...DEFAULT_SHAPE, outfit: draft.outfit, crown: draft.crown };
     sculptHistory = [];
     renderDraft();
   };
-  $('shape-save').onclick = () => {
-    profile.shape = copyShape(draft);
+  async function saveAppearance(appearance) {
+    const shape = await window.OngOnline.saveShape(appearance);
+    profile.shape = copyShape(shape);
     save();
-    window.dispatchEvent(new CustomEvent('ong-shape-saved', { detail: profile.shape }));
     renderProfile();
     if (phase === 'idle') {
       game = OngEngine.create(profile);
       game.arena = fitArena(game.arena);
     }
-    $('shape-dialog').close();
-    say('造型已保存，下次上场会用这只猪。');
+  }
+
+  $('shape-save').onclick = async () => {
+    const button = $('shape-save');
+    button.disabled = true;
+    try {
+      await saveAppearance(draft);
+      $('shape-dialog').close();
+      say('造型已保存，下次上场会用这只猪。');
+    } catch (error) {
+      $('sculpt-message').textContent = error.message;
+    } finally { button.disabled = false; }
+  };
+
+  const wardrobe = $('wardrobe-dialog');
+  const wardrobeForm = $('wardrobe-form');
+  const wardrobeNote = $('wardrobe-status');
+  const outfitOptions = $('outfit-options');
+  for (const [key, outfit] of [['', { name: '原装', color: DEFAULT_SHAPE.color }], ...Object.entries(OngEngine.OUTFITS)]) {
+    const option = document.createElement('label');
+    option.className = 'outfit-option';
+    option.style.setProperty('--outfit-color', outfit.color);
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'outfit';
+    input.value = key;
+    option.append(input, document.createTextNode(outfit.name));
+    outfitOptions.append(option);
+  }
+  function wardrobeShape() {
+    return { ...profile.shape, outfit: wardrobeForm.elements.outfit.value, crown: $('wear-crown').checked };
+  }
+  function previewWardrobe() {
+    OngView.portrait($('wardrobe-preview'), wardrobeShape());
+  }
+  $('wardrobe').onclick = () => {
+    $('pig-dialog').close();
+    wardrobeForm.elements.outfit.value = profile.shape.outfit || '';
+    $('wear-crown').checked = !!profile.shape.crown;
+    wardrobeNote.textContent = '';
+    previewWardrobe();
+    wardrobe.showModal();
+  };
+  wardrobeForm.onchange = previewWardrobe;
+  wardrobeForm.onsubmit = async event => {
+    event.preventDefault();
+    const button = $('wardrobe-save');
+    button.disabled = true;
+    try {
+      await saveAppearance(wardrobeShape());
+      wardrobe.close();
+      say('衣装已保存。');
+    } catch (error) { wardrobeNote.textContent = error.message; }
+    finally { button.disabled = false; }
   };
 
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',

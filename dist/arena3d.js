@@ -166,6 +166,35 @@ function layer(canvas) {
       ball(dark, 35, 39, side * 14, 2.9, 3.8, 2.8);
       ball(dark, 49, 32, side * 4, 1.8, 2.5, 1.6);
     }
+    const outfit = E.OUTFITS[p.shape.outfit];
+    if (outfit) {
+      const cloth = new T.MeshStandardMaterial({ color: outfit.color, roughness: .82 });
+      const trim = new T.MeshStandardMaterial({ color: outfit.accent, roughness: .73 });
+      batches.set(cloth, []);
+      batches.set(trim, []);
+      ball(cloth, 4, 29, 0, p.shape.outfit === 'ribbon' ? 10 : 20, 24.1, 24.7);
+      for (const side of [-1, 1]) {
+        ball(trim, 10, 34, side * 22.3, 3.5, 11, 3).rotation.z = -.36;
+        if (p.shape.outfit === 'garden' || p.shape.outfit === 'star')
+          ball(trim, -3, 35, side * 24, 3, 3, 1.8);
+      }
+    }
+    if (p.shape.crown) {
+      const gold = new T.MeshStandardMaterial({ color: '#ffc842', metalness: .38, roughness: .35 });
+      const base = new T.Mesh(new T.CylinderGeometry(10, 8, 5, 6), gold);
+      base.position.set(26, 52, 0);
+      body.add(base);
+      const points = new T.InstancedMesh(new T.ConeGeometry(3.6, 8, 4), gold, 6);
+      const pose = new T.Object3D();
+      for (let index = 0; index < 6; index++) {
+        const angle = index * Math.PI / 3;
+        pose.position.set(26 + 8 * Math.cos(angle), 57, 8 * Math.sin(angle));
+        pose.rotation.y = -angle;
+        pose.updateMatrix();
+        points.setMatrixAt(index, pose.matrix);
+      }
+      body.add(points);
+    }
     for (const [material, poses] of batches) {
       const batch = new T.InstancedMesh(sphere, material, poses.length);
       poses.forEach((pose, index) => {

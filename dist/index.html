@@ -21,6 +21,8 @@
       <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
       <button id="ranking" class="icon-button" type="button">排行榜</button>
       <button id="online-button" class="icon-button online-action" type="button">好友联机</button>
+      <button id="friends-button" class="icon-button" type="button">好友列表</button>
+      <button id="logout-button" class="icon-button" type="button">退出登录</button>
       <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
       <button id="guide-button" class="icon-button" type="button">说明书</button>
     </div>
@@ -130,7 +132,7 @@
           <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
           <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
         </div>
-        <div class="side-actions"><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
+        <div class="side-actions"><button id="wardrobe" class="secondary" type="button">换装</button><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
   </dialog>
   <dialog id="rank-dialog">
         <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
@@ -250,8 +252,30 @@
       <button class="primary" value="proceed">继续注册</button>
     </form>
   </dialog>
+  <dialog id="friends-dialog" aria-labelledby="friends-title">
+    <div class="panel-head"><h2 id="friends-title">好友列表</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <p id="friends-status" role="status"></p>
+    <ul id="friends-cards" class="friends-cards"></ul>
+    <button id="friends-more" class="icon-button full" type="button" hidden>查看更多好友</button>
+  </dialog>
+  <dialog id="wardrobe-dialog" aria-labelledby="wardrobe-title">
+    <div class="panel-head"><h2 id="wardrobe-title">猪猪衣柜</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <div class="wardrobe-preview"><canvas id="wardrobe-preview" width="320" height="160" aria-label="当前衣装预览"></canvas></div>
+    <form id="wardrobe-form">
+      <fieldset id="outfit-options"><legend>衣装</legend></fieldset>
+      <label class="crown-option"><input id="wear-crown" type="checkbox"> 戴上皇冠</label>
+      <p id="wardrobe-status" role="status"></p>
+      <button id="wardrobe-save" class="primary full" type="submit">保存衣装</button>
+    </form>
+  </dialog>
+  <dialog id="matchmaking-dialog" aria-labelledby="matchmaking-title">
+    <div class="panel-head"><h2 id="matchmaking-title">正在找对手</h2></div>
+    <p id="matchmaking-status" role="status"></p>
+    <button id="matchmaking-cancel" class="secondary full" type="button">取消匹配</button>
+  </dialog>
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <p id="sculpt-message" class="form-message" role="status"></p>
     <canvas id="sculpt" width="620" height="320" aria-label="橡皮泥画框，在框内拖拽屁股边缘可改变局部轮廓"></canvas>
     <p class="dialog-tip">抓住紫色轮廓，往任意方向拉捏。可以从螺旋开始，再拖出自己的形状。</p>
     <details class="shape-options">

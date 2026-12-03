@@ -17,6 +17,9 @@
   };
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
+  const friendsDialog = $('friends-dialog'), queueDialog = $('matchmaking-dialog');
+  const queueNote = $('matchmaking-status'), cancelQueue = $('matchmaking-cancel');
+  let finding = null;
   const rankDialog = $('rank-dialog');
   const phoneForm = $('phone-form'), signupPhone = $('signup-phone');
   const binding = $('signup-binding'), unboundWarning = $('unbound-warning');
@@ -141,6 +144,11 @@
   function requireLogin(message) {
     me = hall = roomId = null;
     inside = false;
+    finding = match = null;
+    detached.clear();
+    if (friendsDialog.open) friendsDialog.close();
+    if (queueDialog.open) queueDialog.close();
+    OngGame.endOnline();
     notice.hidden = true;
     arena.hidden = arena.inert = top.inert = true;
     $('online-close').hidden = true;
@@ -440,7 +448,7 @@
     const previous = detached.get(id);
     match = previous || { id, account: me, failures: 0, edges: {}, first: true };
     detached.delete(id);
-    dialog.close();
+    if (dialog.open) dialog.close();
     OngGame.onlineConnecting();
     if (!previous) pollMatch(match);
   }
@@ -455,7 +463,8 @@
       active.failures = 0;
       active.edges = {};
       active.first = false;
-      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward);
+      active.kind = data.kind;
+      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind);
       if (data.game.result) {
         if (active === match) { match = null; roomId = null; }
         detached.delete(active.id);
@@ -478,8 +487,11 @@
   }
   window.addEventListener('ong-leave-spectate', () => {
     if (!match) return;
-    match.edges = {};
-    detached.set(match.id, match);
+    const left = match;
+    left.edges = {};
+    if (left.kind === 'friends') detached.set(left.id, left);
+    else request('rooms/' + left.id + '/leave', {})
+      .catch(error => OngGame.notify(error.message));
     match = null;
     roomId = null;
   });
@@ -551,11 +563,149 @@
     });
   };
   $('auth-toggle').onclick = () => showLogin(authMode === 'login' ? 'register' : 'login');
-  $('online-logout').onclick = () => actionWith($('online-logout'), async () => {
+  async function logout() {
+    const active = match;
+    match = null;
+    if (active) {
+      try { await request('rooms/' + active.id + '/leave', {}); }
+      catch (error) {
+        if (![401, 403, 404].includes(error.status)) {
+          match = active;
+          pollMatch(active);
+          throw error;
+        }
+      }
+    }
     await request('logout', {});
-    detached.clear();
     requireLogin('已退出登录。');
+  }
+
+  for (const id of ['online-logout', 'logout-button']) {
+    $(id).onclick = () => actionWith($(id), async () => {
+      try { await logout(); }
+      catch (error) { if (dialog.open) throw error; OngGame.notify(error.message); }
+    });
+  }
+
+  const friendMore = $('friends-more');
+  let friendCursor = '', friendLoad = 0;
+  async function loadFriends() {
+    const status = $('friends-status'), cards = $('friends-cards');
+    const version = ++friendLoad;
+    friendMore.disabled = true;
+    status.textContent = '正在读取好友资料…';
+    try {
+      const data = await request('friends/profiles?after=' + encodeURIComponent(friendCursor));
+      if (!friendsDialog.open || version !== friendLoad) return;
+      friendCursor = data.next;
+      cards.append(...data.friends.map(friend => {
+        const item = document.createElement('li');
+        item.className = 'friend-card';
+        const preview = document.createElement('canvas');
+        preview.width = 190;
+        preview.height = 120;
+        preview.setAttribute('aria-label', friend.name + ' 保存的猪猪造型');
+        const info = document.createElement('div'), name = document.createElement('strong');
+        const record = document.createElement('p');
+        name.textContent = friend.name;
+        info.append(name);
+        if (friend.username !== friend.name) {
+          const handle = document.createElement('p');
+          handle.textContent = '@' + friend.username;
+          info.append(handle);
+        }
+        record.textContent = '联机 ' + friend.games + ' 场 · 获胜 ' + friend.wins + ' 场 · 出圈 ' + friend.rings + ' 只';
+        info.append(record);
+        item.append(preview, info);
+        OngView.portrait(preview, friend.shape);
+        return item;
+      }));
+      const count = cards.childElementCount;
+      friendMore.hidden = !friendCursor;
+      status.textContent = count ? (friendCursor ? '已显示 ' : '共 ') + count + ' 位好友'
+        : '还没有好友，可以在「好友联机」里添加。';
+    } catch (error) {
+      if (version !== friendLoad) return;
+      if (error.status === 401) requireLogin('登录已过期，请重新登录。');
+      else status.textContent = error.message;
+    } finally { if (version === friendLoad) friendMore.disabled = false; }
+  }
+  $('friends-button').onclick = () => {
+    $('friends-cards').replaceChildren();
+    friendMore.hidden = true;
+    friendCursor = '';
+    friendsDialog.showModal();
+    loadFriends();
+  };
+  friendsDialog.addEventListener('close', () => { friendLoad++; });
+  friendMore.onclick = loadFriends;
+
+  function closeQueue(ticket) {
+    if (finding !== ticket) return false;
+    finding = null;
+    queueDialog.close();
+    return true;
+  }
+
+  async function findMatch(mode, kind, fallback) {
+    if (finding || match || !me) return;
+    const ticket = { sending: false, timer: null, stopping: false };
+    finding = ticket;
+    cancelQueue.disabled = false;
+    queueNote.textContent = modes[mode].label + ' · 正在寻找在线玩家，空位将由陪练补齐。';
+    queueDialog.showModal();
+    OngAudio.unlock();
+    async function poll() {
+      if (finding !== ticket || ticket.stopping) return;
+      ticket.sending = true;
+      try {
+        const result = await request('matchmaking', { mode, kind, poll: ticket.started });
+        ticket.started = true;
+        if (finding !== ticket) return;
+        if (result.id) {
+          closeQueue(ticket);
+          beginMatch(result.id);
+        } else if (result.fallback && !ticket.stopping) {
+          closeQueue(ticket);
+          fallback();
+          OngGame.notify('暂时没有同模式的在线玩家，已安排陪练猪。');
+        } else if (!ticket.stopping) {
+          queueNote.textContent = modes[mode].label + ' · 已找到 ' + (result.found || 1) + ' / ' + modes[mode].slots + ' 位玩家';
+          ticket.timer = setTimeout(poll, 1050);
+        }
+      } catch (error) {
+        if (!closeQueue(ticket)) return;
+        if (error.status === 401) requireLogin('登录已过期，请重新登录。');
+        else OngGame.notify(error.message);
+      } finally { ticket.sending = false; }
+    }
+    ticket.poll = poll;
+    await poll();
+  }
+
+  cancelQueue.onclick = async () => {
+    const ticket = finding;
+    if (!ticket || ticket.stopping) return;
+    ticket.stopping = cancelQueue.disabled = true;
+    clearTimeout(ticket.timer);
+    queueNote.textContent = '正在取消匹配…';
+    while (ticket.sending && finding === ticket) await new Promise(resolve => setTimeout(resolve, 50));
+    if (finding !== ticket) return;
+    try {
+      const result = await request('matchmaking/cancel', {});
+      if (closeQueue(ticket) && result.id) beginMatch(result.id);
+    } catch (error) {
+      if (error.status === 401) return requireLogin('登录已过期，请重新登录。');
+      ticket.stopping = cancelQueue.disabled = false;
+      queueNote.textContent = error.message;
+      ticket.timer = setTimeout(ticket.poll, 1200);
+    }
+  };
+  queueDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    cancelQueue.click();
   });
+
   forms.friend.onsubmit = e => {
     e.preventDefault();
     actionWith(e.submitter, async () => {
@@ -587,8 +737,13 @@
     await request('rooms/' + id + '/start', {});
     beginMatch(id);
   });
-  window.addEventListener('ong-shape-saved', e => {
-    if (me) request('shape', { shape: e.detail }).catch(error => OngGame.notify(error.message));
-  });
+  globalThis.OngOnline = {
+    findMatch,
+    async saveShape(shape) {
+      const result = await request('shape', { shape });
+      if (me) me.shape = result.shape;
+      return result.shape;
+    }
+  };
   setInterval(refresh, 1400);
 })();

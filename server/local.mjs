@@ -33,6 +33,7 @@ const recoveryMigration = await readFile(resolve(root, 'drizzle', '0001_recovery
 const importsMigration = await readFile(resolve(root, 'drizzle', '0002_account_imports.sql'), 'utf8');
 const idsMigration = await readFile(resolve(root, 'drizzle', '0003_legacy_account_ids.sql'), 'utf8');
 const identityMigration = await readFile(resolve(root, 'drizzle', '0004_identity.sql'), 'utf8');
+const matchmakingMigration = await readFile(resolve(root, 'drizzle', '0005_matchmaking.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -54,6 +55,10 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 5) {
     sqlite.exec(identityMigration);
     sqlite.exec('PRAGMA user_version=5');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 6) {
+    sqlite.exec(matchmakingMigration);
+    sqlite.exec('PRAGMA user_version=6');
   }
   sqlite.exec('COMMIT');
 } catch (error) {

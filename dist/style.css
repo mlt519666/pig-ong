@@ -297,3 +297,18 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
   .match-options p { line-height: 1.15; }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+
+.friends-cards { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.friend-card { display: grid; grid-template-columns: minmax(100px, 36%) 1fr; align-items: center; gap: 10px;
+  border: 1px solid var(--line); border-radius: 12px; padding: 7px; }
+.friend-card canvas, .wardrobe-preview canvas { display: block; width: 100%; height: auto; }
+.friend-card canvas, .wardrobe-preview { background: #f2e0f4; border-radius: 10px; }
+.friend-card p { margin: 3px 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.friend-card strong { overflow-wrap: anywhere; }
+.wardrobe-preview { width: min(100%, 320px); margin: 0 auto 16px; }
+#outfit-options { display: flex; flex-wrap: wrap; gap: 6px; border: 1px solid var(--line); border-radius: 10px; margin: 0; }
+.outfit-option { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line);
+  border-bottom: 3px solid var(--outfit-color); border-radius: 8px; padding: 4px; cursor: pointer; font-size: .86rem; }
+.outfit-option:has(input:checked) { background: #efe3ff; }
+.crown-option { display: block; margin: 12px 0; }
+#wardrobe-status:empty, .form-message:empty { display: none; }

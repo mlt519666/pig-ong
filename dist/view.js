@@ -93,6 +93,19 @@
       oval(c, 8 + side * stride * 8, side * (23 - Math.max(0, side * stride) * 2.6),
         8, 5, '#865469', ink, 2, side * (.35 + stride * .24));
     }
+    const outfit = OngEngine.OUTFITS[p.shape.outfit];
+    if (outfit) {
+      const waist = p.shape.outfit === 'ribbon' ? 8 : 17;
+      oval(c, 4, 0, waist, 27, volume(c, 4, 0, 23, outfit.color, p.a), ink, 1.8);
+      line(c, [[7, -24], [12, -13], [12, 13], [7, 24]], outfit.accent, 2.5);
+      if (p.shape.outfit === 'garden') {
+        oval(c, 9, 0, 5, 6, outfit.accent, ink, 1);
+      } else if (p.shape.outfit === 'star') {
+        label(c, '✦', 3, 0, 15, outfit.accent);
+      } else if (p.shape.outfit === 'sailor') {
+        line(c, [[12, -9], [5, 0], [12, 9]], outfit.accent, 2.2);
+      }
+    }
     const rump = 25 * p.shape.width;
     rearPath(c, rearContour(p.shape), offset, j);
     c.fillStyle = volume(c, offset, 0, Math.max(rump * 1.16, 30 * p.shape.length), color, p.a);
@@ -129,6 +142,12 @@
     }
     oval(c, 38, 0, 8, 9, volume(c, 38, 0, 10, '#ffc5cf', p.a), ink, 2);
     for (const side of [-1, 1]) oval(c, 40, side * 3, 1.3, 1.6, '#76394d');
+    if (p.shape.crown) {
+      ring(c, [{ x: 15, y: 6 }, { x: 13, y: -10 }, { x: 21, y: -6 },
+        { x: 26, y: -14 }, { x: 31, y: -6 }, { x: 38, y: -10 }, { x: 35, y: 6 }],
+      1, 1, '#ffd568', '#7e472d', 2);
+      oval(c, 26, 0, 2.7, 3.1, '#ed6898', '#7e472d', .8);
+    }
     if (mark) {
       oval(c, offset + 6, 0, 8, 8, '#fff8f1', ink, 1.1);
       label(c, mark, offset + 6, .5, 11, p.color);
