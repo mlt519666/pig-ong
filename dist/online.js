@@ -501,8 +501,65 @@
     if (!previous) pollMatch(match);
   }
 
+  function playing(active) {
+    return active === match || detached.get(active.id) === active;
+  }
+
+  function applySnapshot(active, data, latency) {
+    if (!playing(active)) return true;
+    active.failures = 0;
+    active.edges = {};
+    active.first = false;
+    active.kind = data.kind;
+    if (data.ticket) active.ticket = data.ticket;
+    active.shapes ||= new Map();
+    for (const fighter of data.game.fighters) {
+      if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
+      fighter.shape = active.shapes.get(fighter.id);
+    }
+    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency);
+    if (!data.game.result) return false;
+    if (active === match) { match = null; roomId = null; }
+    detached.delete(active.id);
+    return true;
+  }
+
+  function startStream(active) {
+    active.triedStream = true;
+    const url = new URL('/api/rooms/' + active.id + '/stream', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('ticket', active.ticket);
+    let socket;
+    try { socket = new WebSocket(url); }
+    catch { pollMatch(active); return; }
+    const timeout = setTimeout(() => socket.close(), 2300);
+    let interval, lastPacket = performance.now();
+    function send() {
+      if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
+      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return;
+      socket.send(JSON.stringify({ ...(active === match ? OngGame.readInput() : {}), sentAt: performance.now() }));
+    }
+    socket.onopen = () => {
+      clearTimeout(timeout);
+      lastPacket = performance.now();
+      send();
+      interval = setInterval(send, 44);
+    };
+    socket.onmessage = event => {
+      lastPacket = performance.now();
+      const data = JSON.parse(event.data);
+      const latency = Number.isFinite(data.echo) ? Math.max(0, performance.now() - data.echo - 30) : 80;
+      if (applySnapshot(active, data, latency)) socket.close();
+    };
+    socket.onclose = () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
+      if (playing(active)) pollMatch(active);
+    };
+  }
+
   async function pollMatch(active) {
-    if (active !== match && detached.get(active.id) !== active) return;
+    if (!playing(active)) return;
     const sentAt = performance.now();
     const input = active.first || active !== match ? {} : OngGame.readInput();
     input.compact = !!active.shapes;
@@ -511,20 +568,9 @@
     input.boost ||= active.edges.boost;
     try {
       const data = await request('rooms/' + active.id + '/input', input);
-      active.failures = 0;
-      active.edges = {};
-      active.first = false;
-      active.kind = data.kind;
-      if (data.ticket) active.ticket = data.ticket;
-      active.shapes ||= new Map();
-      for (const fighter of data.game.fighters) {
-        if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
-        fighter.shape = active.shapes.get(fighter.id);
-      }
-      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, performance.now() - sentAt);
-      if (data.game.result) {
-        if (active === match) { match = null; roomId = null; }
-        detached.delete(active.id);
+      if (applySnapshot(active, data, performance.now() - sentAt)) return;
+      if (active.ticket && !active.triedStream && typeof WebSocket === 'function') {
+        startStream(active);
         return;
       }
     } catch (error) {

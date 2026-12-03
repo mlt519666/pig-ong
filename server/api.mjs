@@ -92,7 +92,7 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
     if (pig) pig.out = true;
   }
   state.game.duration = null;
-  const previous = state.inputs[accountId];
+  const previous = accountId && state.inputs[accountId];
   const clock = Math.max(now, state.clock);
   const elapsed = Math.min(.6, (clock - state.clock) / 1000);
   // The command received now applies to the next interval. Edges survive zero-step requests.
@@ -112,9 +112,11 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
     }
     advanced = true;
   }
-  control.fart ||= !advanced && previous?.control.fart === true;
-  control.boost ||= !advanced && previous?.control.boost === true;
-  state.inputs[accountId] = { at: clock, control };
+  if (accountId) {
+    control.fart ||= !advanced && previous?.control.fart === true;
+    control.boost ||= !advanced && previous?.control.boost === true;
+    state.inputs[accountId] = { at: clock, control };
+  }
   state.clock = clock;
 }
 
@@ -126,6 +128,9 @@ export class LiveRoom {
     this.loading = null;
     this.settling = null;
     this.checkpointAt = 0;
+    this.sockets = new Map();
+    this.ticking = false;
+    this.timer = null;
   }
 
   async load(id, accountId) {
@@ -157,9 +162,76 @@ export class LiveRoom {
     room.done = true;
   }
 
+  async sync(room, now) {
+    if (room.state.game.result) {
+      this.settling ||= this.settle(room).finally(() => { this.settling = null; });
+      await this.settling;
+    } else if (now - this.checkpointAt >= 2000) {
+      const first = !this.checkpointAt;
+      this.checkpointAt = now;
+      await this.storage.put('game', { at: now, state: structuredClone(room.state) });
+      if (first) await this.storage.setAlarm(room.createdAt + ROOM_LIFE);
+    }
+  }
+
+  async broadcast(room) {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      if (!room.done) {
+        const now = Date.now();
+        if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
+        await this.sync(room, now);
+      }
+      const snapshot = publicMatch(room.state.game, true);
+      for (const [socket, session] of this.sockets) {
+        if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
+        socket.send(JSON.stringify({ game: snapshot, kind: room.kind,
+          reward: room.state.rewards[session.accountId] || 0, echo: session.echo }));
+        if (room.done) socket.close(1000, 'finished');
+      }
+    } catch {
+      for (const socket of this.sockets.keys()) socket.close(1011, 'sync failed');
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  connect(room, accountId) {
+    const [client, server] = Object.values(new WebSocketPair());
+    const session = { accountId, last: 0, echo: null };
+    server.accept();
+    this.sockets.set(server, session);
+    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 60);
+    server.addEventListener('message', event => {
+      if (room.done || room.state.game.result || typeof event.data !== 'string' || event.data.length > 1024) return;
+      const now = Date.now();
+      if (now - session.last < 24) return;
+      try {
+        const input = JSON.parse(event.data);
+        if (!input || typeof input !== 'object') return;
+        session.last = now;
+        session.echo = Number.isFinite(input.sentAt) ? input.sentAt : null;
+        advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(input), now, false);
+      } catch { /* Ignore malformed input packets. */ }
+    });
+    const disconnect = () => {
+      this.sockets.delete(server);
+      if (!this.sockets.size) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+    };
+    server.addEventListener('close', disconnect);
+    server.addEventListener('error', disconnect);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
   async fetch(request) {
     const id = new URL(request.url).pathname.slice(1);
-    const { accountId, action, body } = await request.json();
+    const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+    const { accountId, action, body } = upgrade
+      ? { accountId: request.headers.get('X-Room-Account') } : await request.json();
     if (!this.room) {
       this.loading ||= this.load(id, accountId).finally(() => { this.loading = null; });
       const loaded = await this.loading;
@@ -171,18 +243,10 @@ export class LiveRoom {
     if (!room.state.game.fighters.some(pig => pig.id === accountId && !pig.bot))
       return response({ error: '你尚未加入这个房间。' }, 403);
 
+    if (upgrade) return room.done ? response({ error: '比赛已结束。' }, 409) : this.connect(room, accountId);
     if (!room.done) {
       if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
-      if (room.state.game.result) {
-        this.settling ||= this.settle(room).finally(() => { this.settling = null; });
-        await this.settling;
-      } else if (now - this.checkpointAt >= 2000) {
-        const first = !this.checkpointAt;
-        this.checkpointAt = now;
-        const checkpoint = { at: now, state: structuredClone(room.state) };
-        await this.storage.put('game', checkpoint);
-        if (first) await this.storage.setAlarm(room.createdAt + ROOM_LIFE);
-      }
+      await this.sync(room, now);
     }
     if (action === 'leave') {
       await this.db.prepare('DELETE FROM matchmaking WHERE account_id=? AND room_id=?').bind(accountId, id).run();
@@ -646,6 +710,16 @@ export function createApi(engine, options = {}) {
       }
       const origin = request.headers.get('origin');
       if (method === 'POST' && origin && origin !== url.origin) fail(403, '请求来源无效。');
+      if (liveRooms && method === 'GET' && route.length === 3 && route[0] === 'rooms' &&
+          route[2] === 'stream' && matchId.test(route[1])) {
+        if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') fail(426, '需要 WebSocket 连接。');
+        if (origin && origin !== url.origin) fail(403, '请求来源无效。');
+        const accountId = await ticketAccount(route[1], url.searchParams.get('ticket'));
+        if (!accountId) fail(401, '对战连接凭据已过期。');
+        return await liveRooms.getByName(route[1]).fetch('https://room.internal/' + route[1], {
+          headers: { Upgrade: 'websocket', 'X-Room-Account': accountId }
+        });
+      }
       const body = method === 'POST' ? await readJson(request) : {};
       if (method === 'POST' && route.length === 1 && ['register', 'login'].includes(route[0])) {
         return await login(body, route[0] === 'register');

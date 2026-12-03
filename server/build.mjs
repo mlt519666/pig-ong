@@ -41,7 +41,7 @@ export default {
       'Content-Type': asset.type,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      'Content-Security-Policy': "default-src 'self'; connect-src 'self' wss://8.134.14.88:8082 " + new URL(request.url).origin.replace(/^https:/, 'wss:') + "; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     } });
   }
 };

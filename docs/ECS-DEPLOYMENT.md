@@ -8,6 +8,9 @@
 
 在服务器项目目录执行 `docker compose -p pig-ong-arena -f compose.ip.yml -f /opt/pig-ong-arena/ip-full/compose.yml up -d` 可恢复该网关。旧账号数据库和校验密钥分别保存在 `.ong-data/play.sqlite` 和 `.env.ecs`。统一账号与联机使用 Cloudflare D1。首次用旧 8082 账号登录时，ECS 校验密码后向主站提交短期签名证明。
 
+游戏代理使用 HTTP/1.1 转发 WebSocket。在公开的 HTTPS 代理段透传 Upgrade 和 Connection 头，并保留空 Upgrade 请求的上游长连接。配置后用容器内的 **nginx -t** 校验，再平滑重载。对战长连接使用 **/api/rooms/房间号/stream**。
+
+
 IP 证书由 Let’s Encrypt 签发。服务 `pig-ong-ip-renew.timer` 定期检查续签，续签后重新加载 Nginx。保留公网 TCP 443 供证书挑战，并保留 TCP 8082 供玩家访问。
 
 ## 1. 域名与安全组
