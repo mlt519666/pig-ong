@@ -39,7 +39,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/')) return api(request, env.DB, env.ONG_PASSWORD_PEPPER, {
       ecs: env.ONG_LEGACY_ECS_PEPPER
-    }, env.ONG_LEGACY_SITES_AUTH === '1' ? authenticateSites : null);
+    }, env.ONG_LEGACY_SITES_AUTH === '1' ? authenticateSites : null, env.ONG_ECS_PROOF_KEY);
     const key = path === '/' ? '/index.html' : path;
     const asset = Object.hasOwn(assets, key) && assets[key];
     if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 });

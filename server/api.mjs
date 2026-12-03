@@ -83,7 +83,7 @@ function publicMatch(game) {
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
-  return async function api(request, db, pepper = '', legacyPeppers = {}, sitesAuth = null) {
+  return async function api(request, db, pepper = '', legacyPeppers = {}, sitesAuth = null, ecsProofKey = '') {
     const url = new URL(request.url);
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
@@ -103,6 +103,16 @@ export function createApi(engine, options = {}) {
     function findAccount(handle, origin) {
       return origin ? one(`SELECT a.* FROM accounts a JOIN account_imports i ON a.id=i.account_id
         WHERE i.legacy_handle=? AND i.origin=?`, handle, origin) : one('SELECT * FROM accounts WHERE handle=?', handle);
+    }
+    async function verifyEcsProof(kind, values) {
+      const proof = request.headers.get('x-ong-ecs-proof') || '';
+      const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(proof);
+      if (!ecsProofKey || !match || Math.abs(now - Number(match[1])) > 30_000) return false;
+      const key = await crypto.subtle.importKey('raw', encoder.encode(ecsProofKey),
+        { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const signature = await crypto.subtle.sign('HMAC', key,
+        encoder.encode(JSON.stringify([kind, ...values, Number(match[1])])));
+      return equalHash(hex(signature), match[2]);
     }
     async function verifySites(accountId, path, fields) {
       const legacy = await one("SELECT legacy_id,legacy_handle FROM account_imports WHERE account_id=? AND origin='sites'", accountId);
@@ -142,7 +152,9 @@ export function createApi(engine, options = {}) {
       if (!answer || answer.length > 128 || password.length < 6 || password.length > 128)
         fail(400, '请填写有效的找回答案和新密码。');
       const verified = me?.answer_origin === 'sites' ? await verifySites(me.id, 'recovery/reset', { answer, password })
-        : equalHash(await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
+        : me?.answer_origin === 'ecs' && ecsProofKey
+          ? await verifyEcsProof('recovery/reset', [name, answer, password])
+          : equalHash(await passwordHash(answer, me?.salt || '00000000000000000000000000000000',
           me?.iterations || defaultIterations, credentialPepper(me?.answer_origin)), me?.answer_hash || '');
       if (!me || !verified) fail(401, '校验未通过，或账号未设置找回。');
       const salt = randomHex(16);
@@ -193,18 +205,23 @@ export function createApi(engine, options = {}) {
       } else {
         await limit(loginBucket, 10, 15 * 60_000);
         const verified = account?.password_origin === 'sites' ? await verifySites(account.id, 'login', { password })
-          : equalHash(await passwordHash(password, account?.salt || '00000000000000000000000000000000',
+          : account?.password_origin === 'ecs' && ecsProofKey
+            ? await verifyEcsProof('login', [handle, password])
+            : equalHash(await passwordHash(password, account?.salt || '00000000000000000000000000000000',
             account?.iterations || defaultIterations, credentialPepper(account?.password_origin)), account?.password_hash || '');
         if (!account || !verified)
           fail(401, '用户名或密码不正确。请确认使用注册时的试玩地址，或点「忘记密码」。');
-        if (account.password_origin === 'sites') {
+        if (account.password_origin) {
           const salt = randomHex(16);
           const hash = await passwordHash(password, salt, defaultIterations, pepper);
-          await run("UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin='' WHERE id=? AND password_origin='sites'",
-            salt, hash, defaultIterations, account.id);
+          await run(`UPDATE accounts SET salt=?,password_hash=?,iterations=?,password_origin=''
+            WHERE id=? AND password_hash=? AND password_origin=?`,
+            salt, hash, defaultIterations, account.id, account.password_hash, account.password_origin);
           account = await one('SELECT * FROM accounts WHERE id=?', account.id);
-          const checked = await passwordHash(password, account.salt, account.iterations, pepper);
-          if (!equalHash(checked, account.password_hash)) fail(409, '账号设置已变化，请重新登录。');
+          if (!account || account.password_origin) fail(409, '账号设置已变化，请重新登录。');
+          if (account.password_hash !== hash && !equalHash(
+            await passwordHash(password, account.salt, account.iterations, pepper), account.password_hash))
+            fail(409, '账号设置已变化，请重新登录。');
         }
       }
       const token = randomHex(32);

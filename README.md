@@ -46,7 +46,7 @@ v0.11.3 给屁股加了上翘的双瓣轮廓。被顶中的猪猪会沿受力方
 
 主站 Worker 使用 `DB` 绑定的 Cloudflare D1 保存账号、好友、房间和榜单。导入账号的原名与来源保存在 `account_imports`，即使重名也有独立的身份。
 
-旧 8082 的哈希校验使用 Worker 私密绑定 `ONG_LEGACY_ECS_PEPPER`。旧 Sites 账号的首次密码校验仍由原 Sites 的 HTTPS 接口执行，成功后主站计算自己的哈希供后续登录。普通新部署无需启用 `ONG_LEGACY_SITES_AUTH`。
+旧 8082 账号的首次登录可经 ECS 校验原密码。ECS 在源数据库校验后签出短期证明，主站使用私密绑定 `ONG_ECS_PROOF_KEY` 验证并更新密码哈希。旧 Sites 账号的首次密码校验仍由原 Sites 的 HTTPS 接口执行。两个来源都保留原用户名和密码。
 
 1. 运行 `pnpm dlx wrangler login`，在浏览器登录 Cloudflare 并允许 Wrangler 访问。
 2. 把 `wrangler.example.jsonc` 复制为 `wrangler.local.jsonc`。运行 `pnpm dlx wrangler d1 create pig-ong --config wrangler.local.jsonc`，把输出的 D1 数据库 ID 填入 `database_id`。
