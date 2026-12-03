@@ -29,7 +29,8 @@
   let last = 0, accumulator = 0, nextPulse = 0;
   let lastHud = '';
   let nextHud = 0, nextRender = 0, lastRenderPhase;
-  let previousSnapshot = null, snapshotAt = 0, snapshotSpan = 115;
+  let previousSnapshot = null, snapshotAt = 0, snapshotSpan = 85;
+  let prediction = null, correctionX = 0, correctionY = 0;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const stage = $('arena');
@@ -504,26 +505,52 @@
     if (won) OngAudio.cheer('victory');
   }
 
-  const readInput = () => {
+  function heldInput() {
     const down = (...keys) => keys.some(key => pressed.has(key));
     const x = Number(down('KeyD', 'ArrowRight')) - Number(down('KeyA', 'ArrowLeft'));
     const y = Number(down('KeyS', 'ArrowDown')) - Number(down('KeyW', 'ArrowUp'));
-    const input = { x: clamp((stickPointer ? stickX : drag?.x || 0) + x, -1, 1),
-      y: clamp((stickPointer ? stickY : drag?.y || 0) + y, -1, 1),
-      fart: wantFart, boost: wantBoost };
+    return { x: clamp((stickPointer ? stickX : drag?.x || 0) + x, -1, 1),
+      y: clamp((stickPointer ? stickY : drag?.y || 0) + y, -1, 1) };
+  }
+
+  function readInput() {
+    const input = { ...heldInput(), fart: wantFart, boost: wantBoost };
     wantFart = wantBoost = false;
     return input;
-  };
+  }
 
-  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends') {
+  function correctPrediction(pig, joining, latency) {
+    const target = { ...pig }, input = heldInput();
+    OngEngine.predictMotion(target, input, Math.min(.16, .024 + latency / 2000));
+    if (joining || !prediction || pig.out || Math.hypot(target.x - prediction.x, target.y - prediction.y) > 105) {
+      prediction = target;
+      correctionX = correctionY = 0;
+      return;
+    }
+    correctionX = target.x - prediction.x;
+    correctionY = target.y - prediction.y;
+    if (pig.stun || pig.hit > .12) {
+      prediction.vx = pig.vx;
+      prediction.vy = pig.vy;
+    }
+    prediction.stamina = pig.stamina;
+    prediction.exhausted = pig.exhausted;
+    prediction.stun = pig.stun;
+    prediction.boost = pig.boost;
+    if (!pig.boost && Math.hypot(input.x, input.y) <= .04) prediction.a = pig.a;
+  }
+
+  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100) {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     const previousFrame = joining ? null : displayMatch(now);
     previousSnapshot = previousFrame && { time: previousFrame.visualTime ?? previousFrame.time,
       fighters: new Map(previousFrame.fighters.map(p => [p.id, p])) };
-    snapshotSpan = joining ? 115 : clamp(now - snapshotAt, 90, 225);
+    snapshotSpan = joining ? 85 : clamp(snapshotSpan * .65 + (now - snapshotAt) * .35, 55, 190);
     snapshotAt = now;
+    snapshot.keepCoat = kind === 'friends';
     game = attachMatch(snapshot, account.id);
+    correctPrediction(game.player, joining, latency);
     if (joining) {
       setSkillEditing(false);
       mode = 'online';
@@ -578,21 +605,37 @@
   }
 
   function displayMatch(now) {
-    if (mode !== 'online' || !previousSnapshot || game.result) return game;
-    const weight = clamp((now - snapshotAt) / snapshotSpan, 0, 1);
-    if (weight === 1) return game;
-    const visualTime = previousSnapshot.time + (game.time - previousSnapshot.time) * weight;
+    if (mode !== 'online' || game.result) return game;
+    const age = Math.max(0, now - snapshotAt);
+    const weight = clamp(age / snapshotSpan, 0, 1);
+    const extra = Math.min(.18, Math.max(0, age - snapshotSpan) / 1000);
+    const startTime = previousSnapshot?.time ?? game.time;
+    const visualTime = startTime + (game.time - startTime) * weight + extra;
     return { ...game, visualTime, fighters: game.fighters.map(p => {
-      const old = previousSnapshot.fighters.get(p.id);
-      if (!old) return p;
-      return { ...p, x: old.x + (p.x - old.x) * weight, y: old.y + (p.y - old.y) * weight,
-        a: old.a + OngEngine.angle(p.a - old.a) * weight };
+      if (p.out) return p;
+      if (p.id === game.self && prediction) {
+        return { ...p, x: prediction.x, y: prediction.y, a: prediction.a,
+          vx: prediction.vx, vy: prediction.vy, gait: prediction.gait };
+      }
+      const old = previousSnapshot?.fighters.get(p.id) || p;
+      const arc = p.boost ? p.a - old.a : OngEngine.angle(p.a - old.a);
+      return { ...p, x: old.x + (p.x - old.x) * weight + p.vx * extra,
+        y: old.y + (p.y - old.y) * weight + p.vy * extra,
+        a: old.a + arc * weight + p.turn * extra };
     }) };
   }
 
   function tick(now) {
     const delta = last ? Math.min(.06, (now - last) / 1000) : 0;
     last = now;
+    if (phase === 'active' && mode === 'online' && prediction && !game.player.out) {
+      OngEngine.predictMotion(prediction, heldInput(), delta);
+      const ease = 1 - Math.exp(-9 * delta);
+      prediction.x += correctionX * ease;
+      prediction.y += correctionY * ease;
+      correctionX *= 1 - ease;
+      correctionY *= 1 - ease;
+    }
     if (phase === 'active') {
       accumulator += mode === 'online' ? 0 : delta;
       while (accumulator >= 1 / 120 && phase === 'active' && mode !== 'online') {

@@ -465,7 +465,7 @@ function layer(canvas) {
       hip.scale.set(1 - swing * .18, 1 + lift * .17, 1 + swing * .14);
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
-      if (E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
+      if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
       if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
         model.position.x, model.position.z, (64 + hop) * pigScale, '#533661', 12);
       if (p.stun) paintLabel(ctx, '✦', p.x, p.y, (83 + hop) * pigScale + Math.sin(time * 9) * 4, '#c28712', 17);

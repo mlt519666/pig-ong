@@ -503,7 +503,10 @@
 
   async function pollMatch(active) {
     if (active !== match && detached.get(active.id) !== active) return;
+    const sentAt = performance.now();
     const input = active.first || active !== match ? {} : OngGame.readInput();
+    input.compact = !!active.shapes;
+    input.ticket = active.ticket;
     input.fart ||= active.edges.fart;
     input.boost ||= active.edges.boost;
     try {
@@ -512,7 +515,13 @@
       active.edges = {};
       active.first = false;
       active.kind = data.kind;
-      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind);
+      if (data.ticket) active.ticket = data.ticket;
+      active.shapes ||= new Map();
+      for (const fighter of data.game.fighters) {
+        if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
+        fighter.shape = active.shapes.get(fighter.id);
+      }
+      if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, performance.now() - sentAt);
       if (data.game.result) {
         if (active === match) { match = null; roomId = null; }
         detached.delete(active.id);
@@ -531,7 +540,8 @@
         return;
       }
     }
-    setTimeout(() => pollMatch(active), active === match ? 115 : 230);
+    const cadence = active === match ? 70 : 250;
+    setTimeout(() => pollMatch(active), active.failures ? 200 : Math.max(12, cadence - (performance.now() - sentAt)));
   }
   window.addEventListener('ong-leave-spectate', () => {
     if (!match) return;

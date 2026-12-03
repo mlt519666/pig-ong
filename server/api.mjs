@@ -80,15 +80,127 @@ function sanitizeInput(input) {
     fart: input?.fart === true, boost: input?.boost === true };
 }
 
-function publicMatch(game) {
-  return { fighters: game.fighters.map(({ lastHit, frenzyHits, ...pig }) => pig), arena: game.arena, time: game.time,
+function publicMatch(game, compact = false) {
+  return { fighters: game.fighters.map(({ lastHit, frenzyHits, shape, ...pig }) =>
+    compact ? pig : { ...pig, shape }), arena: game.arena, time: game.time,
     duration: game.duration, result: game.result, effects: game.effects, modeKey: game.modeKey };
+}
+
+function advanceBattle(E, state, accountId, control, now, leaving) {
+  if (leaving) {
+    const pig = state.game.fighters.find(fighter => fighter.id === accountId);
+    if (pig) pig.out = true;
+  }
+  state.game.duration = null;
+  const previous = state.inputs[accountId];
+  const clock = Math.max(now, state.clock);
+  const elapsed = Math.min(.6, (clock - state.clock) / 1000);
+  // The command received now applies to the next interval. Edges survive zero-step requests.
+  const inputs = Object.fromEntries(Object.entries(state.inputs)
+    .filter(([, saved]) => clock - saved.at < 480)
+    .map(([id, saved]) => [id, saved.control]));
+  state.acc = Math.min(.62, state.acc + elapsed);
+  let advanced = false;
+  if (leaving && state.acc < 1 / 60) state.acc = 1 / 60;
+  while (state.acc >= 1 / 60 && !state.game.result) {
+    E.updateMatch(state.game, inputs, 1 / 60);
+    state.acc -= 1 / 60;
+    if (!advanced) {
+      for (const saved of Object.values(state.inputs)) {
+        saved.control.fart = saved.control.boost = false;
+      }
+    }
+    advanced = true;
+  }
+  control.fart ||= !advanced && previous?.control.fart === true;
+  control.boost ||= !advanced && previous?.control.boost === true;
+  state.inputs[accountId] = { at: clock, control };
+  state.clock = clock;
+}
+
+export class LiveRoom {
+  constructor(ctx, env) {
+    this.storage = ctx.storage;
+    this.db = env.DB;
+    this.room = null;
+    this.loading = null;
+    this.settling = null;
+    this.checkpointAt = 0;
+  }
+
+  async load(id, accountId) {
+    const room = await this.db.prepare("SELECT r.* FROM rooms r JOIN room_members m ON m.room_id=r.id " +
+      "WHERE r.id=? AND m.account_id=? AND r.created_at>?").bind(id, accountId, Date.now() - ROOM_LIFE).first();
+    if (!room || room.status === 'waiting') return room;
+    const checkpoint = room.status === 'active' && await this.storage.get('game');
+    this.room = { id, kind: room.kind, createdAt: room.created_at, done: room.status === 'done',
+      state: checkpoint?.state ?? JSON.parse(room.state) };
+    this.checkpointAt = checkpoint?.at ?? 0;
+    if (room.kind === 'friends') {
+      for (const pig of this.room.state.game.fighters) if (!pig.bot) pig.coat = pig.shape.color;
+    }
+    return this.room;
+  }
+
+  async settle(room) {
+    const { game } = room.state;
+    const humans = game.fighters.filter(pig => !pig.bot);
+    room.state.rewards = Object.fromEntries(humans.filter(pig => pig.team === game.result.team)
+      .map(pig => [pig.id, WIN_FEED]));
+    await this.db.batch([
+      ...humans.map(pig => this.db.prepare("INSERT OR IGNORE INTO payouts(room_id,account_id,feed,rings) " +
+        "SELECT id,?,?,? FROM rooms WHERE id=? AND status='active'")
+        .bind(pig.id, room.state.rewards[pig.id] || 0, pig.ko, room.id)),
+      this.db.prepare("UPDATE rooms SET state=?,status='done',revision=revision+1 WHERE id=? AND status='active'")
+        .bind(JSON.stringify(room.state), room.id)
+    ]);
+    room.done = true;
+  }
+
+  async fetch(request) {
+    const id = new URL(request.url).pathname.slice(1);
+    const { accountId, action, body } = await request.json();
+    if (!this.room) {
+      this.loading ||= this.load(id, accountId).finally(() => { this.loading = null; });
+      const loaded = await this.loading;
+      if (!this.room) return response({ error: loaded?.status === 'waiting' ? '比赛还未开始。' : '房间不存在或你尚未加入。' },
+        loaded?.status === 'waiting' ? 409 : 404);
+    }
+    const room = this.room, now = Date.now();
+    if (now - room.createdAt > ROOM_LIFE) return response({ error: '房间已过期。' }, 404);
+    if (!room.state.game.fighters.some(pig => pig.id === accountId && !pig.bot))
+      return response({ error: '你尚未加入这个房间。' }, 403);
+
+    if (!room.done) {
+      if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
+      if (room.state.game.result) {
+        this.settling ||= this.settle(room).finally(() => { this.settling = null; });
+        await this.settling;
+      } else if (now - this.checkpointAt >= 2000) {
+        const first = !this.checkpointAt;
+        this.checkpointAt = now;
+        const checkpoint = { at: now, state: structuredClone(room.state) };
+        await this.storage.put('game', checkpoint);
+        if (first) await this.storage.setAlarm(room.createdAt + ROOM_LIFE);
+      }
+    }
+    if (action === 'leave') {
+      await this.db.prepare('DELETE FROM matchmaking WHERE account_id=? AND room_id=?').bind(accountId, id).run();
+      return response({ ok: true });
+    }
+    return response({ game: publicMatch(room.state.game, body.compact === true), kind: room.kind,
+      reward: room.state.rewards[accountId] || 0 });
+  }
+
+  async alarm() {
+    await this.storage.deleteAll();
+  }
 }
 
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
-  return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}) {
+  return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}, liveRooms = null) {
     const url = new URL(request.url);
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
@@ -331,7 +443,7 @@ export function createApi(engine, options = {}) {
         seed ^= seed << 5;
         return (seed >>> 0) / 4294967296;
       };
-      return E.createMatch(roster, room.mode, arena, random);
+      return E.createMatch(roster, room.mode, arena, random, room.kind === 'friends');
     }
     function roomSummary(room, accounts) {
       const game = room.state ? JSON.parse(room.state).game : roomGame(room, accounts, E.nextArena());
@@ -413,36 +525,8 @@ export function createApi(engine, options = {}) {
         if (room.status === 'done') return response({
           game: publicMatch(state.game), kind: room.kind, reward: state.rewards[me.id] || 0
         });
-        if (leaving) {
-          const pig = state.game.fighters.find(fighter => fighter.id === me.id);
-          if (pig) pig.out = true;
-        }
-        const previous = state.inputs[me.id];
-        const clock = Math.max(now, state.clock);
-        const elapsed = Math.min(.28, (clock - state.clock) / 1000);
-        // The command received now applies to the next interval. Edges survive zero-step requests.
-        const inputs = Object.fromEntries(Object.entries(state.inputs)
-          .filter(([, saved]) => clock - saved.at < 480)
-          .map(([id, saved]) => [id, saved.control]));
-        state.acc = Math.min(.32, state.acc + elapsed);
-        let advanced = false;
-        if (leaving && state.acc < 1 / 60) state.acc = 1 / 60;
-        while (state.acc >= 1 / 60 && !state.game.result) {
-          E.updateMatch(state.game, inputs, 1 / 60);
-          state.acc -= 1 / 60;
-          if (!advanced) {
-            for (const saved of Object.values(state.inputs)) {
-              saved.control.fart = saved.control.boost = false;
-            }
-          }
-          advanced = true;
-        }
-        control.fart ||= !advanced && previous?.control.fart === true;
-        control.boost ||= !advanced && previous?.control.boost === true;
-        state.inputs[me.id] = { at: clock, control };
-        state.clock = clock;
+        advanceBattle(E, state, me.id, control, now, leaving);
         const game = state.game;
-        game.duration = null;
         if (game.result) {
           const humans = game.fighters.filter(p => !p.bot);
           state.rewards = Object.fromEntries(humans.filter(p => p.team === game.result.team)
@@ -462,6 +546,21 @@ export function createApi(engine, options = {}) {
       }
       fail(409, '对局状态正在同步，请重试。');
     }
+    function forwardRoom(id, accountId, action, body) {
+      return liveRooms.getByName(id).fetch('https://room.internal/' + id, {
+        method: 'POST', body: JSON.stringify({ accountId, action, body })
+      });
+    }
+    function signRoomTicket(id, accountId, expires) {
+      return identityHmac(pepper, JSON.stringify(['live-room', id, accountId, expires, cookie]));
+    }
+    async function ticketAccount(id, ticket) {
+      if (!pepper || !/^[a-f0-9]{64}$/.test(cookie || '') || typeof ticket !== 'string') return null;
+      const match = /^([a-f0-9]{24})[.](\d{13})[.]([a-f0-9]{64})$/.exec(ticket);
+      if (!match || Number(match[2]) <= now) return null;
+      return equalHash(match[3], await signRoomTicket(id, match[1], match[2])) ? match[1] : null;
+    }
+
     async function roomsHandler(me, body) {
       if (route.length === 1 && method === 'POST') {
         if (!Object.hasOwn(E.MODES, body.mode)) fail(400, '请选择有效的对局模式。');
@@ -474,6 +573,13 @@ export function createApi(engine, options = {}) {
         return response({ id }, 201);
       }
       const [, id, action] = route;
+      if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave'].includes(action)) {
+        const result = await forwardRoom(id, me.id, action, body);
+        if (!result.ok || action !== 'input' || !pepper) return result;
+        const expires = String(now + 20_000);
+        const ticket = me.id + '.' + expires + '.' + await signRoomTicket(id, me.id, expires);
+        return response({ ...await result.json(), ticket });
+      }
       if (!matchId.test(id || '')) fail(404, '房间不存在。');
       const room = await one('SELECT * FROM rooms WHERE id=? AND created_at>?', id, now - ROOM_LIFE);
       if (!room) fail(404, '房间不存在或已过期。');
@@ -545,6 +651,11 @@ export function createApi(engine, options = {}) {
         return await login(body, route[0] === 'register');
       }
       if (route[0] === 'recovery') fail(404, '校验问题功能已关闭。');
+      if (liveRooms && method === 'POST' && route.length === 3 && route[0] === 'rooms' &&
+          route[2] === 'input' && matchId.test(route[1])) {
+        const accountId = await ticketAccount(route[1], body.ticket);
+        if (accountId) return await forwardRoom(route[1], accountId, 'input', body);
+      }
       const me = await user();
       if (route[0] === 'me' && method === 'GET') return response({ available: true,
         me: me ? { ...profile(me), phoneBound: !!me.phone } : null,

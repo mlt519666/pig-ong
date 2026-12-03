@@ -168,7 +168,7 @@
     return game;
   }
 
-  function createMatch(roster, modeKey, arena, random = Math.random) {
+  function createMatch(roster, modeKey, arena, random = Math.random, preserveAppearance = false) {
     const mode = MODES[modeKey];
     if (!mode || !roster.length || roster.length > mode.slots) throw new Error('Invalid roster');
     const count = modeKey === 'solo' ? Math.max(roster.length, 4 + Math.floor(random() * 7)) : mode.slots;
@@ -197,7 +197,7 @@
       const fighter = pig(spawn.x, heading, shape, value.stamina, profile ? Math.max(1, weight(profile)) : value.mass);
       return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
         name: member?.name ?? drawBotName(availableNames, random), bot: !member,
-        team, color: COLORS[team], coat: COATS[team], mark: MARKS[team] });
+        team, color: COLORS[team], coat: member && preserveAppearance ? shape.color : COATS[team], mark: MARKS[team] });
     });
     return {
       fighters, time: 0, duration: null, result: null, effects: [], modeKey,
@@ -219,6 +219,29 @@
   const eligibleForFrenzy = (game, pig) => game.fighters.filter(other => other.team !== pig.team).length >= 3;
   const frenzyActive = (game, pig) => !pig.out && (pig.frenzyUntil || 0) > game.time;
 
+  function drive(p, x, y, magnitude, dt) {
+    const speed = Math.min(1, magnitude) * (p.boost ? 258 : 184);
+    const ease = 1 - Math.exp(-8 * dt);
+    p.vx += (x / magnitude * speed - p.vx) * ease;
+    p.vy += (y / magnitude * speed - p.vy) * ease;
+  }
+
+  function predictMotion(p, input, dt) {
+    const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
+    if (!p.stun) {
+      if (p.boost) p.a += 19 * dt;
+      else if (magnitude > .04)
+        p.a += clamp(angle(Math.atan2(y, x) + Math.PI - p.a), -23 * dt, 23 * dt);
+      if (magnitude > .04 && p.stamina > 0 && !p.exhausted) drive(p, x, y, magnitude, dt);
+    }
+    const glide = Math.exp(-.18 * dt);
+    p.vx *= glide;
+    p.vy *= glide;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.gait += Math.hypot(p.vx, p.vy) * dt / 15;
+  }
+
   function steer(p, input, dt, staminaCost) {
     p.hit = Math.max(0, p.hit - dt);
     p.wobble *= Math.exp(-7 * dt);
@@ -234,9 +257,7 @@
       else if (magnitude > .04) p.turn = clamp(angle(Math.atan2(y, x) + Math.PI - p.a) / dt, -23, 23);
       p.a += p.turn * dt;
       if (moving) {
-        const speed = Math.min(1, magnitude) * (p.boost ? 1.45 : 1);
-        p.vx += x / magnitude * 940 * speed * dt;
-        p.vy += y / magnitude * 940 * speed * dt;
+        drive(p, x, y, magnitude, dt);
         p.stamina = Math.max(0, p.stamina - staminaCost);
         p.wobble = Math.max(p.wobble, .24);
       }
@@ -247,14 +268,14 @@
       // Exhaustion stops active movement. Later external hits can still displace the pig.
       p.vx = p.vy = 0;
     }
-    if (!moving && !p.stun && Math.hypot(p.vx, p.vy) < 22 && (magnitude <= .04 || p.exhausted)) {
+    if (!moving && !p.stun && (magnitude <= .04 || p.exhausted)) {
       p.idle += dt;
       if (p.idle >= .7) {
         p.stamina = Math.min(p.maxStamina, p.stamina + dt * 1.3);
         if (p.stamina >= Math.min(2.2, p.maxStamina)) p.exhausted = false;
       }
     } else p.idle = 0;
-    const friction = Math.exp(-5 * dt);
+    const friction = Math.exp(-.18 * dt);
     p.vx *= friction;
     p.vy *= friction;
     p.x += p.vx * dt;
@@ -426,6 +447,6 @@
   }
 
   globalThis.OngEngine = { R, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
-    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
+    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
 })();
