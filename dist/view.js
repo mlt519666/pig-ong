@@ -291,7 +291,9 @@
   function portrait(canvas, shape, editing = false) {
     const c = canvas.getContext('2d');
     c.clearRect(0, 0, canvas.width, canvas.height);
-    const scale = editing ? 3.05 : shape.outline ? 1.15 : 1.63;
+    const left = Math.min(...rearContour(shape).map(point => point.x + rearOffset(shape)));
+    const scale = editing ? 3.05 : Math.min(shape.outline ? 1.15 : 1.63,
+      (canvas.width - 12) / (2 * Math.max(55, Math.abs(left) + 9)), (canvas.height - 10) / 67);
     const x = editing ? canvas.width * .55 : canvas.width / 2, y = canvas.height / 2;
     c.save();
     c.translate(x, y);

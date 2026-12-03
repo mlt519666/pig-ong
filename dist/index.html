@@ -19,12 +19,11 @@
     <div class="top-actions">
       <button id="sound" class="icon-button" type="button" aria-pressed="true">音效 开</button>
       <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
-      <button id="ranking" class="icon-button" type="button">排行榜</button>
-      <button id="online-button" class="icon-button online-action" type="button">好友联机</button>
       <button id="friends-button" class="icon-button" type="button">好友列表</button>
-      <button id="logout-button" class="icon-button" type="button">退出登录</button>
-      <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
+      <button id="online-button" class="icon-button online-action" type="button">联机 ONG</button>
+      <button id="ranking" class="icon-button" type="button">排行榜</button>
       <button id="guide-button" class="icon-button" type="button">说明书</button>
+      <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
     </div>
   </header>
   <main id="arena-screen" hidden inert>
@@ -38,15 +37,19 @@
       </div>
       <div class="hud">
         <div class="fighter"><span id="player-dot" class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
-        <div id="timer" class="timer" aria-label="剩余时间">00:40</div>
+        <div id="timer" class="timer" aria-label="已用时间">00:00</div>
         <div class="fighter enemy"><span id="bot-dot" class="dot yellow"></span><div><b id="bot-name">对手</b><div class="meter"><i id="bot-bar"></i></div></div></div>
+      </div>
+      <div class="arena-actions" aria-label="擂台设置">
+        <button id="change-mode" class="icon-button" type="button">更换规模</button>
+        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
         <div id="move-stick" class="move-stick" role="img" aria-label="移动摇杆">
           <span class="stick-knob" aria-hidden="true"></span>
         </div>
-        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="Space 或长按"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b></button>
+        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 3 秒"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden><i></i></span><small id="spin-time" hidden></small></button>
         <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
         <div id="overlay" class="overlay">
           <div class="overlay-card">
@@ -59,10 +62,7 @@
             </div>
           </div>
         </div>
-      </div>
       <div class="match-options">
-        <button id="change-mode" class="icon-button" type="button">更换规模</button>
-        <p id="match-info" aria-live="polite">原地休息可回体力，耗尽时仍能转屁股。</p>
         <div class="combat-status" role="status" id="combat-status" hidden>
           <strong id="kill-count" class="combat-type"></strong>
           <div id="frenzy-text" hidden>
@@ -71,7 +71,8 @@
           </div>
         </div>
         <div id="stick-settings" class="stick-settings" hidden>
-          <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="fart">臭屁键</option></select>
+          <button id="stick-choice" class="icon-button" type="button">摇杆开关</button>
+          <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="spin">螺旋冲</option><option value="fart">臭屁键</option></select>
           <label for="stick-size">大小</label><input id="stick-size" type="range" min="65" max="150" step="5" value="100">
           <output id="stick-size-value" for="stick-size">100%</output>
           <label for="stick-opacity">透明度</label>
@@ -79,12 +80,12 @@
           <output id="stick-opacity-value" for="stick-opacity">35%</output>
           <button id="stick-reset" class="icon-button" type="button">重置控件</button>
         </div>
-        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
         <div id="cup-controls" class="cup-controls" hidden>
           <button id="cup-pause" class="icon-button" type="button">暂停</button>
           <button id="cup-exit" class="icon-button" type="button">退出大赛</button>
         </div>
+      </div>
       </div>
     </section>
   </main>
@@ -103,8 +104,8 @@
     <p>用屁股把对手 Ong 出圈，留在擂台上的猪猪或队伍获胜。</p>
     <ul class="quick-guide">
       <li>拨动摇杆、拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
-      <li>长按「螺旋冲」，或按空格冲刺。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
-      <li>登录后选对战规模。想和朋友打，在「好友联机」里加好友、建房和发邀请。</li>
+      <li>点「螺旋冲」或按空格，高速旋转 3 秒，随后冷却 5.5 秒。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
+      <li>登录后选对战规模。想和朋友打，在「联机 ONG」里建房和发邀请。</li>
     </ul>
     <div class="side-actions">
       <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">完整说明书 ↗</a>
@@ -132,11 +133,11 @@
           <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
           <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
         </div>
-        <div class="side-actions"><button id="wardrobe" class="secondary" type="button">换装</button><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button></div>
+        <div class="side-actions"><button id="wardrobe" class="secondary" type="button">换装</button><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button><button id="logout-button" class="icon-button" type="button">退出登录</button></div>
   </dialog>
   <dialog id="rank-dialog">
         <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-        <p class="dialog-tip">统计所有账号在好友联机中 Ong 出对手的次数。</p>
+        <p class="dialog-tip">统计所有账号在联机对局中 Ong 出对手的次数。</p>
         <p id="rank-status" role="status"></p>
         <div class="rank-head"><span>猪猪</span><span>联机出圈</span></div>
         <ol id="ranks"></ol>
@@ -211,28 +212,24 @@
     </form>
     <button id="sms-login" class="icon-button full" type="button" hidden>手机号验证码登录</button>
     <div id="online-lobby" hidden>
-      <div class="online-profile"><strong id="online-me"></strong><button id="online-logout" type="button" class="icon-button">退出登录</button></div>
+      <p id="online-me" class="online-profile"></p>
       <button id="phone-bind" class="icon-button" type="button" hidden>绑定手机号</button>
       <div class="lobby-grid">
         <section>
-          <h3>好友</h3>
-          <form id="friend-form" class="inline-form">
-            <input name="username" maxlength="20" aria-label="好友用户名" placeholder="好友用户名" required>
-            <button class="secondary">添加</button>
-          </form>
-          <ul id="online-friends" class="online-list"></ul>
-          <h3>收到的邀请</h3>
-          <ul id="online-invites" class="online-list"></ul>
-        </section>
-        <section>
-          <h3>房间</h3>
+          <h3>创建或加入房间</h3>
           <form id="room-form" class="inline-form">
             <select name="mode" aria-label="在线房间模式"></select>
             <button class="primary">创建房间</button>
           </form>
+          <form id="join-room-form" class="inline-form">
+            <input id="room-code" aria-label="房间号" placeholder="输入房间号" required>
+            <button class="secondary">加入房间</button>
+          </form>
+          <ul id="room-join-invites" class="online-list"></ul>
           <ul id="online-rooms" class="online-list"></ul>
           <div id="room-details" hidden>
-            <p id="room-members"></p>
+            <div class="room-heading"><p id="room-members"></p><button id="copy-room" class="icon-button" type="button">复制房间号</button></div>
+            <ul id="room-roster" class="room-roster"></ul>
             <form id="invite-form" class="inline-form" hidden>
               <select name="friend" aria-label="邀请好友"></select>
               <select name="team" aria-label="分配队伍" hidden></select>
@@ -254,6 +251,13 @@
   </dialog>
   <dialog id="friends-dialog" aria-labelledby="friends-title">
     <div class="panel-head"><h2 id="friends-title">好友列表</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+              <form id="friend-form" class="inline-form">
+            <input name="username" maxlength="20" aria-label="好友用户名" placeholder="好友用户名" required>
+            <button class="secondary">添加</button>
+          </form>
+          <ul id="online-friends" class="online-list"></ul>
+          <h3>收到的邀请</h3>
+          <ul id="online-invites" class="online-list"></ul>
     <p id="friends-status" role="status"></p>
     <ul id="friends-cards" class="friends-cards"></ul>
     <button id="friends-more" class="icon-button full" type="button" hidden>查看更多好友</button>
@@ -270,6 +274,11 @@
       <p id="wardrobe-status" role="status"></p>
       <button id="wardrobe-save" class="primary full" type="submit">保存衣装</button>
     </form>
+  </dialog>
+  <dialog id="stick-dialog" aria-labelledby="stick-title">
+    <div class="panel-head"><h2 id="stick-title">移动摇杆</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <p>可以关闭摇杆，直接在擂台上划动来移动猪猪。键盘操作也可继续使用。</p>
+    <form method="dialog" class="side-actions"><button id="stick-on" class="primary">使用摇杆</button><button id="stick-off" class="secondary">关闭摇杆</button></form>
   </dialog>
   <dialog id="matchmaking-dialog" aria-labelledby="matchmaking-title">
     <div class="panel-head"><h2 id="matchmaking-title">正在找对手</h2></div>

@@ -2,6 +2,8 @@
 (() => {
   const R = 264;
   const STUN_SECONDS = 1;
+  const SPIN_SECONDS = 3;
+  const SPIN_COOLDOWN = 5.5;
   const SCULPT_POINTS = 32;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
@@ -151,7 +153,7 @@
   function create(profile, bracket = 0, arena = arenas[0], random = Math.random) {
     const { stamina } = stats(profile);
     const game = {
-      time: 0, duration: 40, result: null, effects: [], arena,
+      time: 0, duration: null, result: null, effects: [], arena,
       player: pig(-87, Math.PI, { ...profile.shape },
         stamina, Math.max(1, weight(profile))),
       bot: pig(87, 0, botShape({ length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' }, random),
@@ -198,7 +200,7 @@
         team, color: COLORS[team], coat: COATS[team], mark: MARKS[team] });
     });
     return {
-      fighters, time: 0, duration: count === 2 ? 40 : 65, result: null, effects: [], modeKey,
+      fighters, time: 0, duration: null, result: null, effects: [], modeKey,
       arena: { ...arena, widthScale, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
     };
   }
@@ -227,7 +229,8 @@
     p.turn = 0;
     const moving = !p.stun && !p.exhausted && p.stamina > 0 && magnitude > .04;
     if (!p.stun) {
-      if (input.spin) p.turn = 10;
+      if (p.boost) p.turn = 19;
+      else if (input.spin) p.turn = 10;
       else if (magnitude > .04) p.turn = clamp(angle(Math.atan2(y, x) + Math.PI - p.a) / dt, -23, 23);
       p.a += p.turn * dt;
       if (moving) {
@@ -241,7 +244,6 @@
     }
     if (p.stamina <= 1e-9 && !p.exhausted) {
       p.exhausted = true;
-      p.boost = 0;
       // Exhaustion stops active movement. Later external hits can still displace the pig.
       p.vx = p.vy = 0;
     }
@@ -371,8 +373,8 @@
     });
     for (const { p, foes, input } of controls) {
       if (input.boost && !p.stun && p.stamina > 0 && !p.exhausted && !p.boostWait) {
-        p.boost = .65;
-        p.boostWait = 1.2;
+        p.boost = SPIN_SECONDS;
+        p.boostWait = SPIN_SECONDS + SPIN_COOLDOWN;
       }
       if (input.fart && !p.exhausted && p.stamina > 0) fart(p, foes, game.effects);
     }
@@ -407,10 +409,15 @@
     game.effects = game.effects.filter(e => e.life > 0);
     const survivingTeams = new Set(active.filter(p => !p.out).map(p => p.team));
     if (survivingTeams.size <= 1) {
-      const team = survivingTeams.values().next().value ?? null;
-      game.result = { team, winner: team === null ? 'draw' : team === 0 ? 'player' : 'bot', reason: 'ring' };
-    } else if (game.duration !== null && game.time >= game.duration) {
-      game.result = { team: null, winner: 'draw', reason: 'time' };
+      const finalists = active.length ? active : game.fighters;
+      // If all finalists fall in the same step, the closest one to the arena center wins.
+      const distanceFromCenter = p => Math.hypot(p.x / (game.arena.widthScale || 1), p.y);
+      const last = finalists.reduce((best, pig) => {
+        const difference = distanceFromCenter(pig) - distanceFromCenter(best);
+        return difference < 0 || (difference === 0 && pig.ko > best.ko) ? pig : best;
+      });
+      const team = survivingTeams.values().next().value ?? last.team;
+      game.result = { team, winner: team === 0 ? 'player' : 'bot', reason: 'ring' };
     }
   }
 
@@ -418,7 +425,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
+  globalThis.OngEngine = { R, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, update, updateMatch, nextArena, outside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
 })();

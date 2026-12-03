@@ -1,105 +1,25 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="猪猪 ONG！的玩法、耐力赛、各模式和好友联机说明。">
-  <title>猪猪 ONG！玩家说明书</title>
-  <style>
-    :root { color: #281c38; background: #faf4eb; font: 17px/1.65 system-ui, "Microsoft YaHei", sans-serif; }
-    * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px 16px 50px; }
-    main { max-width: 760px; margin: auto; }
-    header { padding: clamp(18px, 5vw, 36px); background: #ede0ff; border: 2px solid; border-radius: 22px; box-shadow: 0 5px; }
-    h1, h2 { line-height: 1.2; }
-    h1 { margin: 9px 0; font-size: clamp(30px, 7vw, 52px); letter-spacing: -.04em; }
-    h2 { margin: 0 0 10px; font-size: 23px; }
-    p { margin: 0 0 10px; }
-    p:last-child { margin-bottom: 0; }
-    section { margin-top: 18px; background: #fffaf5; border: 1px solid #d9bedf; border-radius: 16px; padding: 18px; }
-    .play { display: inline-block; margin-top: 6px; background: #b99af9; border: 1.5px solid; border-radius: 10px; padding: 6px 15px; font-weight: 800; color: inherit; text-decoration: none; }
-    .brand { font-weight: 900; color: #7241ac; }
-    ul, ol { margin: 8px 0 0; padding-left: 1.5em; }
-    li + li { margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #e8d8ea; vertical-align: top; }
-    th:first-child, td:first-child { white-space: nowrap; }
-    footer { padding: 13px 4px; color: #665674; }
-    @media print {
-      :root, section { background: #fff; color: #222; }
-      body { padding: 0; }
-      header { box-shadow: none; background: #fff; }
-      section { break-inside: avoid; }
-      .play { display: none; }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>猪猪 ONG！玩家说明书</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body{display:block;height:auto;min-height:100dvh;background:#f5eaff;color:#291e35}
+main{width:min(760px,calc(100% - 28px));margin:24px auto;padding-bottom:32px}
+.manual-head,section{background:#fff9f0;border:2px solid #352340;border-radius:16px;padding:16px 20px;margin:14px 0}
+.manual-head{box-shadow:0 5px #352340}.manual-head p{margin:8px 0 14px}
+h1,h2{margin:0 0 8px}li{margin:6px 0;line-height:1.55}p{line-height:1.55}
+</style>
 </head>
-<body>
-  <main>
-    <header>
-      <div class="brand">🐽 猪猪 ONG！</div>
-      <h1>玩家说明书</h1>
-      <p>用屁股把对手顶出圈。体力不够时先站稳，瞄好屁股的方向，再找机会回击。</p>
-      <a class="play" href="index.html">打开游戏</a>
-    </header>
-    <section>
-      <h2>马上开打</h2>
-      <ul>
-        <li><strong>走位</strong> 按住移动摇杆，向想走的方向拨动。拨得越远移动越快，松手后摇杆归中。也可以拖动猪猪屁股，或按 WASD / 方向键。屁股会朝移动方向转。</li>
-        <li><strong>螺旋冲</strong> 按住 Space 或「螺旋冲」可转屁股。用方向键配合走位，触屏也可在擂台内快速划圈触发短冲。</li>
-        <li><strong>臭屁</strong> 按 F 或点「臭屁」。每局一次，屁股方向近距离命中会让对手眩晕 1 秒。放空也会用掉这次机会。</li>
-        <li><strong>回体力</strong> 每局开场自动补满体力。停在原地约 0.7 秒后开始恢复。耗尽时仍能原地转屁股，约 2.4 秒后重新能走动。</li>
-      </ul>
-    </section>
-    <section>
-      <h2>Ong 大赛</h2>
-      <p>先选「对战规模」，再点「Ong 大赛」。1v1、个人混战和团队规模都可用于大赛。大赛显示已用时间，体力归零时可以原地转屁股并等体力恢复。</p>
-      <p>1v1 顶出对手即赢，混战或组队以最后留下的选手或队伍判胜。结算后可点「再挑战一局」，新一局会自动补满体力，重量磨损会保留。</p>
-      <p>每局开场只扣一次当前重量的 <strong>0.5%</strong>。到 <strong>5.5 kg</strong> 就停止扣重，并在擂台上方提示小心被顶飞。每三连胜奖励 5 袋饲料。</p>
-    </section>
-    <section>
-      <h2>擂台模式</h2>
-      <table>
-        <thead><tr><th scope="col">模式</th><th scope="col">玩法</th></tr></thead>
-        <tbody>
-          <tr><td>1v1</td><td>两位选手单挑。</td></tr>
-          <tr><td>个人混战</td><td>随机 4–10 只猪，最后留下的猪获胜。提前出圈可以点「退出观战」回到大厅。</td></tr>
-          <tr><td>2v2 / 4v4</td><td>粉队和蓝队对抗。</td></tr>
-          <tr><td>2v2v2 / 3v3v3</td><td>粉队、蓝队和绿队对抗，最后存活的队伍获胜。</td></tr>
-        </tbody>
-      </table>
-      <p>圆台、方台、六角台和波浪台会随机出现。通过猪身颜色与徽记辨认队伍。队友之间会碰撞，但不会互相击退或眩晕。好友联机的获胜队员各得 2 袋联机饲料，已经出圈的队友也能领。</p>
-    </section>
-    <section>
-      <h2>和好友一起玩</h2>
-      <ol>
-        <li>两人打开同一个在线试玩链接。阅读弹出的说明后，登录或注册，再选择对战规模进入擂台。用户名 2–20 个字符，密码至少 6 个字符。</li>
-        <li>输入对方用户名发出申请，再由对方点「接受」。</li>
-        <li>一人创建房间并邀请好友。组队模式可以给好友选队，空位由陪练猪补齐。</li>
-        <li>对方加入后，房主点「房主开赛」。两边会进入同一个对局。</li>
-      </ol>
-    </section>
-    <section>
-      <h2>捏猪、养成和音效</h2>
-      <ul>
-        <li>在「我的猪猪」打开「捏猪猪」，直接拖动紫色轮廓拉出凸起或推成凹窝。也可以用滑杆调长宽、尾巴和颜色。保存后下局上场。</li>
-        <li>在「喂食 / 升级」领取每日饲料，恢复大赛重量，或提高体力与重量上限。联机饲料在好友大厅查看。</li>
-        <li>「音效」控制战斗音效和两段原创短旋律。陪练猪每局会随机抽取昵称，例如「花开富贵」或「每天666」。</li>
-        <li>点击「调整操控」，可分别拖动摇杆和臭屁键并调整大小、透明度。100% 时控件隐形，在调整模式仍会显示。螺旋冲可沿擂台边缘移动。</li>
-        <li>右上角「排行榜」按所有已注册账号的联机出圈数排序，可以翻页。「更换规模」可在两局之间重新选择。</li>
-      </ul>
-    </section>
-    <p>顶栏「好友列表」会读取好友最新保存的猪猪造型和联机战绩，点「退出登录」可以切换账号。「我的猪猪 → 换装」可以转动 3D 预览，选择八套衣装和四款皇冠。陪练猪有机会换上不同的屁股轮廓。</p>
-    <p>普通对战和 Ong 大赛都会优先匹配同玩法、同规模的真人。满员后立即开赛，等候约 4 秒仍有空位时由陪练补齐。</p>
-    <p>从 <a href="https://8.134.14.88:8082/">公网 IP 试玩页</a> 注册或用用户名和密码登录。短信服务启用后，可以用绑定的手机号收验证码登录或重设密码。注册时可选择绑定，也可以稍后在「好友联机」里绑定。没绑定手机号且忘记密码时，账号无法找回。勾选「记住登录信息」可由浏览器保存登录信息。</p>
-    <p>手机横放即可扩大擂台。旋转没生效时可选「继续当前方向」，照常试玩。</p>
-    <section>
-      <h2>连杀与狂热</h2>
-      <p>开场至少有 3 名对手时，每次把对手 Ong 出圈，擂台下方的 KILL 数字就会累加。1v1 和 2v2 没有连杀提示。</p>
-      <p>10 秒内连出圈 3 名对手触发 3 秒狂热。狂热时移动不消耗体力，体力条变成红色火焰，场内重量保持不变。狂热结束后恢复原来的体力消耗，大赛重量仍在开局结算。</p>
-      <p>3D 镜头会随屏幕尺寸拉近，保留擂台的顶面边线和侧壁。猪猪屁股圆鼓上翘，被对手顶中时，后臀和尾巴会朝受力方向甩动、再弹回。出圈以顶面边线为准。连杀、狂热和保护提示显示在擂台下方。设备无法使用 WebGL 时会使用 Canvas 画面。</p>
-    </section>
-    <footer>适用于 v0.12.0 · 可以用浏览器的打印功能将本页另存为 PDF。</footer>
-  </main>
-</body>
+<body><main>
+<div class="manual-head"><h1>猪猪上场指南</h1><p>用屁股把对手顶出圈，最后留在擂台上的一方获胜。</p><a class="guide-link icon-button" href="./">回到擂台</a></div>
+<section><h2>登录与选模式</h2><p>注册后选择 1v1、个人混战或组队赛。公开匹配优先安排同模式玩家，约 4 秒后由陪练补足空位。已登录时，可以在「我的猪猪」里退出当前账号。</p></section>
+<section><h2>移动与体力</h2><ul><li>用手指在擂台上划动或拨摇杆，也可以按 WASD 和方向键。建议手机横放。</li><li>点对战栏右侧「调整操控」。拖动摇杆和技能键可以换位置，还可以调大小和透明度。点「摇杆开关」可以隐藏或恢复摇杆。</li><li>原地休息可恢复体力，体力耗尽时仍能转屁股。</li></ul></section>
+<section><h2>技能</h2><ul><li>螺旋冲。点一次按钮或按一次空格，高速旋转 3 秒，之后冷却 5.5 秒。灰色圆盘和转动的指针会显示冷却进度，结束后可再次使用。</li><li>臭屁。点按钮或按 F。近处的对手被命中后会眩晕 1 秒，每局可用一次。</li><li>有足够对手的对局会显示击出数量。10 秒内连击出圈 3 次可触发 3 秒狂热保护。</li></ul></section>
+<section><h2>计时与结算</h2><p>比赛从 00:00 正计时。赢了显示获胜用时，输了显示你方的击出总数。若最后几只同时出圈，离擂台中心最近的一方获胜。参加大赛时，可从「我的猪猪」查看重量和喂食恢复。</p></section>
+<section><h2>好友与房间</h2><p>在「好友列表」添加好友、接受申请、看好友造型和战绩，也可以从好友卡片发起邀请。打开「联机 ONG」选择模式建房、加入受邀房间或输入房间号。房间阵容会显示造型、姓名和等级，房主可邀请好友并开赛。</p></section>
+<section><h2>装扮你的猪猪</h2><p>打开「我的猪猪」可捏造屁股轮廓、喂食升级或进衣柜。衣柜有八套衣装和四款皇冠，拖动旋转滑块查看立体效果，点保存后带它上场。</p></section>
+</main></body>
 </html>

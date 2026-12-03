@@ -34,6 +34,7 @@ const importsMigration = await readFile(resolve(root, 'drizzle', '0002_account_i
 const idsMigration = await readFile(resolve(root, 'drizzle', '0003_legacy_account_ids.sql'), 'utf8');
 const identityMigration = await readFile(resolve(root, 'drizzle', '0004_identity.sql'), 'utf8');
 const matchmakingMigration = await readFile(resolve(root, 'drizzle', '0005_matchmaking.sql'), 'utf8');
+const levelMigration = await readFile(resolve(root, 'drizzle', '0006_pig_level.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -59,6 +60,10 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 6) {
     sqlite.exec(matchmakingMigration);
     sqlite.exec('PRAGMA user_version=6');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 7) {
+    sqlite.exec(levelMigration);
+    sqlite.exec('PRAGMA user_version=7');
   }
   sqlite.exec('COMMIT');
 } catch (error) {

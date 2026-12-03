@@ -30,7 +30,7 @@ function normalizePhone(value) {
 }
 
 function profile(row) {
-  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings,
+  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings, level: row.pig_level ?? 1,
     stamina: 1, mass: 1, energy: 100, balance: 100 };
 }
 
@@ -320,9 +320,26 @@ export function createApi(engine, options = {}) {
       return all(`SELECT a.*,m.team FROM room_members m JOIN accounts a ON a.id=m.account_id
         WHERE m.room_id=? ORDER BY m.joined_at, a.id`, room.id);
     }
+    function roomGame(room, accounts, arena) {
+      const roster = accounts.sort((a, b) => Number(b.id === room.host) - Number(a.id === room.host))
+        .map(a => ({ id: a.id, name: a.display_name, profile: profile(a), team: a.team }));
+      // Use the room ID to keep the waiting-room companions and starting lineup consistent.
+      let seed = Number.parseInt(room.id.slice(0, 8), 16) || 1;
+      const random = () => {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        return (seed >>> 0) / 4294967296;
+      };
+      return E.createMatch(roster, room.mode, arena, random);
+    }
     function roomSummary(room, accounts) {
+      const game = room.state ? JSON.parse(room.state).game : roomGame(room, accounts, E.nextArena());
+      const levels = new Map(accounts.map(account => [account.id, account.pig_level]));
       return { id: room.id, mode: room.mode, status: room.status, host: room.host,
-        members: accounts.map(a => ({ id: a.id, name: a.display_name, team: a.team })) };
+        members: accounts.map(a => ({ id: a.id, name: a.display_name, team: a.team })),
+        lineup: game.fighters.map(p => ({ id: p.id, name: p.name, team: p.team, bot: p.bot,
+          shape: p.shape, coat: p.coat, level: levels.get(p.id) ?? 1 })) };
     }
     async function matchmaking(me, body) {
       if (route.length === 2 && route[1] === 'cancel') {
@@ -425,9 +442,7 @@ export function createApi(engine, options = {}) {
         state.inputs[me.id] = { at: clock, control };
         state.clock = clock;
         const game = state.game;
-        if (!game.result && game.duration !== null && clock - state.started > (game.duration + 8) * 1000) {
-          game.result = { team: null, winner: 'draw', reason: 'time' };
-        }
+        game.duration = null;
         if (game.result) {
           const humans = game.fighters.filter(p => !p.bot);
           state.rewards = Object.fromEntries(humans.filter(p => p.team === game.result.team)
@@ -468,13 +483,16 @@ export function createApi(engine, options = {}) {
       const max = mode.slots, teamSize = mode.teams ? max / mode.teams : max;
       if (action === 'join' && method === 'POST') {
         if (membership) return response({ id });
-        const joined = await run(`INSERT OR IGNORE INTO room_members
-          SELECT r.id,i.account_id,?,i.team FROM room_invites i JOIN rooms r ON r.id=i.room_id
-          WHERE i.room_id=? AND i.account_id=? AND r.status='waiting'
-          AND (SELECT count(*) FROM room_members m WHERE m.room_id=r.id)<?
-          AND (SELECT count(*) FROM room_members m WHERE m.room_id=r.id AND m.team=i.team)<?`,
-        now, id, me.id, max, teamSize);
-        if (!joined.meta.changes) fail(409, '邀请已失效，房间已满或比赛已开始。');
+        const joined = await run("WITH available(team) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2), " +
+          "seat AS (SELECT t.team,count(m.account_id) AS occupied FROM available t " +
+          "LEFT JOIN room_members m ON m.room_id=? AND m.team=t.team WHERE t.team<? " +
+          "AND t.team=COALESCE((SELECT team FROM room_invites WHERE room_id=? AND account_id=?),t.team) " +
+          "GROUP BY t.team HAVING count(m.account_id)<? ORDER BY occupied,t.team LIMIT 1) " +
+          "INSERT OR IGNORE INTO room_members(room_id,account_id,joined_at,team) " +
+          "SELECT r.id,?,?,seat.team FROM rooms r CROSS JOIN seat WHERE r.id=? AND r.kind='friends' " +
+          "AND r.status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=r.id)<?",
+        id, Math.max(1, mode.teams), id, me.id, teamSize, me.id, now, id, max);
+        if (!joined.meta.changes) fail(409, '房间已满、比赛已开始或指定队伍没有空位。');
         return response({ id });
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
@@ -506,9 +524,7 @@ export function createApi(engine, options = {}) {
       if (action === 'start' && method === 'POST') {
         const accounts = await members(room);
         if (accounts.length < 2) fail(409, '至少需要两位真人，再由陪练猪补位。');
-        const roster = accounts.sort((a, b) => Number(b.id === room.host) - Number(a.id === room.host))
-          .map(a => ({ id: a.id, name: a.display_name, profile: profile(a), team: a.team }));
-        const game = E.createMatch(roster, room.mode, E.nextArena());
+        const game = roomGame(room, accounts, E.nextArena());
         const state = { game, clock: now, started: now, acc: 0, inputs: {}, rewards: {} };
         const saved = await run(`UPDATE rooms SET status='active',state=?,revision=revision+1 WHERE id=?
           AND status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=?)=?`,
@@ -562,6 +578,11 @@ export function createApi(engine, options = {}) {
       if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
       if (route[0] === 'matchmaking' && method === 'POST') return await matchmaking(me, body);
       if (route[0] === 'rooms') return await roomsHandler(me, body);
+      if (route[0] === 'profile' && route[1] === 'level' && method === 'POST') {
+        if (!Number.isInteger(body.level) || body.level < 1 || body.level > 8) fail(400, '等级无效。');
+        const saved = await one('UPDATE accounts SET pig_level=max(pig_level,?) WHERE id=? RETURNING pig_level', body.level, me.id);
+        return response({ level: saved.pig_level });
+      }
       if (route[0] === 'shape' && method === 'POST') {
         const shape = safeShape(body.shape, E);
         await run('UPDATE accounts SET shape=? WHERE id=?', JSON.stringify(shape), me.id);
