@@ -247,6 +247,8 @@
       attacker.wobble = defender.wobble = 1;
       attacker.impact = Math.max(attacker.impact, .55);
       defender.impact = 1;
+      const cos = Math.cos(defender.a), sin = Math.sin(defender.a);
+      defender.rearKick = { at: game.time, side: ny * cos - nx * sin, along: nx * cos + ny * sin };
       game.effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
         life: .49, max: .49 });
     };

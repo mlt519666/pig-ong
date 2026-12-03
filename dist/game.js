@@ -425,7 +425,8 @@
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     const previousFrame = joining ? null : displayMatch(now);
-    previousSnapshot = previousFrame && new Map(previousFrame.fighters.map(p => [p.id, p]));
+    previousSnapshot = previousFrame && { time: previousFrame.visualTime ?? previousFrame.time,
+      fighters: new Map(previousFrame.fighters.map(p => [p.id, p])) };
     snapshotSpan = joining ? 115 : clamp(now - snapshotAt, 90, 225);
     snapshotAt = now;
     game = attachMatch(snapshot, account.id);
@@ -479,8 +480,9 @@
     if (mode !== 'online' || !previousSnapshot || game.result) return game;
     const weight = clamp((now - snapshotAt) / snapshotSpan, 0, 1);
     if (weight === 1) return game;
-    return { ...game, fighters: game.fighters.map(p => {
-      const old = previousSnapshot.get(p.id);
+    const visualTime = previousSnapshot.time + (game.time - previousSnapshot.time) * weight;
+    return { ...game, visualTime, fighters: game.fighters.map(p => {
+      const old = previousSnapshot.fighters.get(p.id);
       if (!old) return p;
       return { ...p, x: old.x + (p.x - old.x) * weight, y: old.y + (p.y - old.y) * weight,
         a: old.a + OngEngine.angle(p.a - old.a) * weight };

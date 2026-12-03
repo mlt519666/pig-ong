@@ -104,13 +104,21 @@ function layer(canvas) {
     for (const material of materials) material.dispose();
   }
 
-  function sculptedRump(shape) {
-    const outline = E.rearContour(shape);
+  function sculptedRump(outline) {
     const bands = 16, vertices = [], indices = [];
     for (let band = 0; band <= bands; band++) {
       const angle = Math.PI * band / bands;
       const radius = Math.max(.001, Math.sin(angle));
-      for (const p of outline) vertices.push(p.x * radius, Math.cos(angle) * 25, p.y * radius);
+      const height = Math.cos(angle);
+      for (const p of outline) {
+        const rear = Math.max(0, -Math.cos(p.a));
+        const center = Math.max(0, 1 - Math.abs(Math.sin(p.a)) * 4.8);
+        // A shallow groove between the two cheeks, with the sculpted outline underneath.
+        const notch = rear * center * 5.5 * radius;
+        const lift = rear * (1 - center) * 8 * radius;
+        vertices.push(p.x * radius + notch,
+          height * (height > 0 ? 38 : 25) + lift, p.y * radius);
+      }
     }
     const count = outline.length;
     for (let band = 0; band < bands; band++) {
@@ -141,9 +149,14 @@ function layer(canvas) {
       return pose;
     }
     ball(coat, 0, 27, 0, 30, 23, 24);
-    const rump = new T.Mesh(sculptedRump(p.shape), coat);
-    rump.position.set(E.rearOffset(p.shape), 25, 0);
-    body.add(rump);
+    const outline = E.rearContour(p.shape);
+    const hip = new T.Group();
+    const hipX = E.rearOffset(p.shape) + 10;
+    hip.position.set(hipX, 30, 0);
+    const rump = new T.Mesh(sculptedRump(outline), coat);
+    rump.position.x = -10;
+    hip.add(rump);
+    body.add(hip);
     ball(coat, 25, 32, 0, 21, 18, 19);
     ball(lightPink, 42, 30, 0, 9, 10, 12);
     for (const side of [-1, 1]) {
@@ -166,12 +179,12 @@ function layer(canvas) {
     feet.frustumCulled = false;
     body.add(feet);
     const tail = [];
+    const tailRoot = outline[Math.floor(outline.length / 2)].x * .93 - 10 + 6;
     for (let i = 0; i <= 32; i++) {
       const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
-      tail.push(new T.Vector3(E.rearOffset(p.shape) - 25 * p.shape.length - t * 12,
-        32 + Math.sin(a) * r, Math.cos(a) * r));
+      tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, Math.sin(a) * r));
     }
-    body.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
+    hip.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
     const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({
       color: '#603a63', opacity: .2, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
     }));
@@ -187,7 +200,7 @@ function layer(canvas) {
       team.position.y = 2.2;
       group.add(team);
     }
-    group.userData = { body, feet, coat, color: coat.color.clone() };
+    group.userData = { body, hip, hipX, feet, coat, color: coat.color.clone() };
     group.scale.setScalar(pigScale);
     return group;
   }
@@ -295,7 +308,7 @@ function layer(canvas) {
         model.userData.coatValue = p.coat;
         model.userData.teamColor = p.color;
       }
-      const { body, feet, coat, color } = model.userData;
+      const { body, hip, hipX, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
@@ -312,6 +325,16 @@ function layer(canvas) {
       body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6;
       body.rotation.x = Math.sin(time * 3 + p.x * .02) * .035;
       body.scale.set(1 - .17 * impact, 1 + .14 * impact, 1 + .07 * impact);
+      const kick = p.rearKick;
+      const kickAge = kick ? (game.visualTime ?? game.time) - kick.at + resultAge : Infinity;
+      const swing = kickAge >= 0 && kickAge < .66
+        ? Math.sin(kickAge * 29) * Math.exp(-kickAge * 6) * (1 - kickAge / .66) : 0;
+      const lift = Math.abs(swing);
+      hip.position.set(hipX + (kick?.along || 0) * swing * 10, 30 + lift * 11,
+        (kick?.side || 0) * swing * 12);
+      hip.rotation.set(-(kick?.side || 0) * swing * .18,
+        (kick?.side || 0) * swing * .72, -.48 * swing);
+      hip.scale.set(1 - swing * .18, 1 + lift * .17, 1 + swing * .14);
       for (let i = 0; i < 4; i++) {
         footPose.position.set(i % 2 ? 17 : -19,
           8 + Math.max(0, Math.sin(stride + (i % 2) * Math.PI)) * speed * 6, i < 2 ? -14 : 14);
