@@ -106,12 +106,19 @@
       <li>拨动摇杆、拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
       <li>点「螺旋冲」或按空格，高速旋转 2.5 秒，随后冷却 6.8 秒。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
       <li>登录后选对战规模。想和朋友打，在「联机 ONG」里建房和发邀请。</li>
+      <li>排行榜只计入通过「Ong 大赛」开局的对局。练习和联机 ONG 房间不计分。</li>
     </ul>
     <div class="side-actions">
       <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">完整说明书 ↗</a>
       <button id="guide-tour" class="secondary" type="button" hidden>教程指引</button>
       <button id="guide-continue" class="primary" type="button">继续</button>
     </div>
+  </dialog>
+  <dialog id="scoring-dialog" aria-labelledby="scoring-title">
+    <div class="panel-head"><h2 id="scoring-title">Ong 大赛计分规则</h2></div>
+    <p>通过「Ong 大赛」开局后，击出真人或陪练都计入当前规模榜，也计入账号总榜。成绩在对局结算后保存。</p>
+    <p>练习赛和「联机 ONG」好友房不计入排行榜。</p>
+    <form method="dialog" class="side-actions"><button value="back" class="secondary">返回</button><button value="start" class="primary">参加大赛</button></form>
   </dialog>
   <dialog id="tutorial-prompt" aria-labelledby="tutorial-prompt-title">
     <div class="panel-head"><h2 id="tutorial-prompt-title">是否需要查看教程？</h2></div>
@@ -123,6 +130,10 @@
     <div class="tutorial-scene">
       <canvas id="tutorial-arena" aria-label="可以练习划动和技能的3D擂台"></canvas>
       <div id="tutorial-path"></div>
+      <div id="tutorial-welcome" hidden>
+        <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
+        <strong>欢迎您</strong>
+      </div>
       <span id="tutorial-stage-note" role="status"></span>
       <div id="tutorial-skill" hidden aria-hidden="true"><span>↻</span></div>
       <button id="tutorial-joystick" type="button" aria-label="拖动教程摇杆" hidden>⊙</button>
@@ -157,9 +168,9 @@
   <dialog id="rank-dialog">
         <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
         <div id="rank-filters" class="rank-filters" role="group" aria-label="排行榜对战规模"></div>
-        <p class="dialog-tip">按联机击出对手的次数排名。</p>
+        <p class="dialog-tip">按 Ong 大赛击出数排名，真人和陪练均计分。</p>
         <p id="rank-status" role="status"></p>
-        <div class="rank-head"><span>猪猪</span><span>联机出圈</span></div>
+        <div class="rank-head"><span>猪猪</span><span>大赛出圈</span></div>
         <ol id="ranks"></ol>
         <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
   </dialog>

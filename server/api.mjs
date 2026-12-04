@@ -83,10 +83,15 @@ function sanitizeInput(input) {
 function publicMatch(game, compact = false) {
   return { fighters: game.fighters.map(({ lastHit, frenzyHits, shape, ...pig }) =>
     compact ? pig : { ...pig, shape }), arena: game.arena, time: game.time,
-    duration: game.duration, result: game.result, effects: game.effects, modeKey: game.modeKey };
+    duration: game.duration, paused: !!game.paused, result: game.result, effects: game.effects, modeKey: game.modeKey };
 }
 
 function advanceBattle(E, state, accountId, control, now, leaving) {
+  if (state.game.paused && !leaving) {
+    state.clock = now;
+    return;
+  }
+  if (leaving) state.game.paused = false;
   if (leaving) {
     const pig = state.game.fighters.find(fighter => fighter.id === accountId);
     if (pig) { pig.out = true; pig.withdrew = true; }
@@ -189,11 +194,11 @@ export class LiveRoom {
         if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
         await this.sync(room, now);
       }
-      const snapshot = publicMatch(room.state.game, true);
+      const snapshot = JSON.stringify(publicMatch(room.state.game, true));
       for (const [socket, session] of this.sockets) {
         if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
-        socket.send(JSON.stringify({ game: snapshot, kind: room.kind,
-          reward: room.state.rewards[session.accountId] || 0, echo: session.echo }));
+        const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
+        socket.send('{"game":' + snapshot + ',' + meta.slice(1));
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
       }
     } catch {
@@ -233,6 +238,18 @@ export class LiveRoom {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  async pauseCup(room, paused, now) {
+    if (room.done || room.kind !== 'cup' || room.state.game.fighters.filter(pig => !pig.bot).length !== 1)
+      return response({ error: '仅限单人大赛暂停。' }, 409);
+    room.state.game.paused = paused;
+    room.state.clock = now;
+    room.state.inputs = {};
+    this.checkpointAt = now;
+    await this.storage.put('game', { at: now, state: structuredClone(room.state) });
+    await this.storage.setAlarm(room.createdAt + ROOM_LIFE);
+    return response({ ok: true, paused });
+  }
+
   async fetch(request) {
     const id = new URL(request.url).pathname.slice(1);
     const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
@@ -249,6 +266,7 @@ export class LiveRoom {
     if (!room.state.game.fighters.some(pig => pig.id === accountId && !pig.bot))
       return response({ error: '你尚未加入这个房间。' }, 403);
 
+    if (action === 'pause') return this.pauseCup(room, body.paused === true, now);
     if (upgrade) return room.done ? response({ error: '比赛已结束。' }, 409) : this.connect(room, accountId);
     if (!room.done) {
       if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
@@ -582,7 +600,8 @@ export function createApi(engine, options = {}) {
         FROM matchmaking q JOIN accounts a ON a.id=q.account_id
         WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=?
         ORDER BY q.joined_at,q.account_id LIMIT ?`, mode, kind, now - MATCH_LIVE, size);
-      if (waiting.length >= 2 && (waiting.length === size || waiting[0].joined_at <= now - MATCH_WAIT)) {
+      const cupSolo = kind === 'cup' && waiting.length === 1;
+      if ((waiting.length >= 2 || cupSolo) && (waiting.length === size || waiting[0].joined_at <= now - MATCH_WAIT)) {
         const id = randomHex(12);
         const roster = waiting.map((account, index) => ({
           id: account.id, name: account.display_name, profile: profile(account), team: index % (E.MODES[mode].teams || 1)
@@ -606,7 +625,7 @@ export function createApi(engine, options = {}) {
         const status = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
         if (status?.id) return response(status);
       }
-      if (waiting.length === 1 && waiting[0].id === me.id && ticket.joined_at <= now - MATCH_WAIT) {
+      if (kind === 'practice' && waiting.length === 1 && waiting[0].id === me.id && ticket.joined_at <= now - MATCH_WAIT) {
         const removed = await run(`DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL
           AND mode=? AND kind=? AND joined_at=? AND NOT EXISTS(SELECT 1 FROM matchmaking q
             WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=? AND q.account_id<>?)`,
@@ -670,7 +689,7 @@ export function createApi(engine, options = {}) {
         return response({ id }, 201);
       }
       const [, id, action] = route;
-      if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave'].includes(action)) {
+      if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave', 'pause'].includes(action)) {
         const result = await forwardRoom(id, me.id, action, body);
         if (!result.ok || action !== 'input' || !pepper) return result;
         const expires = String(now + 20_000);
@@ -700,6 +719,18 @@ export function createApi(engine, options = {}) {
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
       if (route.length === 2 && method === 'GET') return response(roomSummary(room, await members(room)));
+      if (action === 'pause' && method === 'POST') {
+        if (room.kind !== 'cup' || room.status !== 'active') fail(409, '仅限单人大赛暂停。');
+        const state = JSON.parse(room.state);
+        if (state.game.fighters.filter(pig => !pig.bot).length !== 1) fail(409, '仅限单人大赛暂停。');
+        state.game.paused = body.paused === true;
+        state.clock = now;
+        state.inputs = {};
+        const saved = await run("UPDATE rooms SET state=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'",
+          JSON.stringify(state), id, room.revision);
+        if (!saved.meta.changes) fail(409, '对局正在同步，请重试。');
+        return response({ ok: true, paused: state.game.paused });
+      }
       if (action === 'leave' && method === 'POST' && room.status !== 'waiting') {
         await battle(room, me, {}, true);
         await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
@@ -788,13 +819,11 @@ export function createApi(engine, options = {}) {
         const offset = (Number(page) - 1) * pageSize;
         const mode = url.searchParams.get('mode') || 'all';
         if (mode !== 'all' && !Object.hasOwn(E.MODES, mode)) fail(400, '对战规模无效。');
-        const entries = mode === 'all'
-          ? await all("SELECT id,display_name,rings FROM accounts ORDER BY rings DESC,handle ASC LIMIT ? OFFSET ?",
-            pageSize + 1, offset)
-          : await all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
-            "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
-            "WHERE r.mode=? AND r.status='done' GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
-            mode, pageSize + 1, offset);
+        const entries = await all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
+          "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
+          "WHERE r.kind='cup' AND r.status='done' " + (mode === 'all' ? '' : 'AND r.mode=? ') +
+          "GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
+          ...(mode === 'all' ? [] : [mode]), pageSize + 1, offset);
         return response({ page: Number(page), hasNext: entries.length > pageSize,
           players: entries.slice(0, pageSize).map((entry, index) => ({
             rank: offset + index + 1, name: entry.display_name, rings: entry.rings, self: entry.id === me.id

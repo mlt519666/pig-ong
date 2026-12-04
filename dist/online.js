@@ -573,7 +573,7 @@
       if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
       fighter.shape = active.shapes.get(fighter.id);
     }
-    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency);
+    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency, active.id);
     if (!data.game.result) return false;
     if (active === match) { match = null; roomId = null; }
     detached.delete(active.id);
@@ -867,7 +867,8 @@
           beginMatch(result.id);
         } else if (result.fallback && !ticket.stopping) {
           closeQueue(ticket);
-          fallback();
+          if (fallback) fallback();
+          else OngGame.notify("大赛需要连接服务器，请重新匹配。");
         } else if (!ticket.stopping) {
           queueNote.textContent = modes[mode].label + ' · 已找到 ' + (result.found || 1) + ' / ' + modes[mode].slots + ' 位玩家';
           ticket.timer = setTimeout(poll, 1050);
@@ -947,6 +948,14 @@
   }
   globalThis.OngOnline = {
     syncLevel,
+    async pauseCup(paused) {
+      if (!match || match.kind !== 'cup') return;
+      await request('rooms/' + match.id + '/pause', { paused });
+    },
+    async leaveCup() {
+      if (!match || match.kind !== 'cup') return;
+      await request('rooms/' + match.id + '/leave', {});
+    },
     findMatch,
     sendMovement: () => match?.sendMovement?.(),
     async saveShape(shape) {

@@ -418,6 +418,7 @@ function layer(canvas) {
     visible.clear();
     let trailCount = 0;
     for (const p of game.fighters) {
+      if (p.demoHidden) continue;
       const age = p.out ? game.time - p.outAt + resultAge : 0;
       if (age > .5) continue;
       visible.add(p.id);
@@ -449,8 +450,12 @@ function layer(canvas) {
       }
       model.position.set(p.x + p.vx * age * .8, 0, idle ? p.y - 65 : p.y + p.vy * age * .8);
       model.quaternion.setFromAxisAngle(up, -p.a);
-      body.position.y = hop + Math.sin(age * Math.PI * 2) * 22;
-      body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6;
+      if (p.demoScale !== model.userData.demoScale) {
+        model.scale.setScalar(pigScale * (p.demoScale || 1));
+        model.userData.demoScale = p.demoScale;
+      }
+      body.position.y = hop + Math.sin(age * Math.PI * 2) * 22 + (p.demoLift || 0);
+      body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6 + (p.demoRoll || 0);
       body.rotation.x = Math.sin(time * 3 + p.x * .02) * .035;
       body.scale.set(1 - .17 * impact, 1 + .14 * impact, 1 + .07 * impact);
       const kick = p.rearKick;
@@ -466,7 +471,9 @@ function layer(canvas) {
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
-      if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
+      if (!p.out && Number.isFinite(p.demoScore)) paintLabel(ctx, String(p.demoScore),
+        model.position.x, model.position.z, (73 + hop + (p.demoLift || 0)) * pigScale * p.demoScale, '#623292', 18);
+      else if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
         model.position.x, model.position.z, (64 + hop) * pigScale, '#533661', 12);
       if (p.stun) paintLabel(ctx, '✦', p.x, p.y, (83 + hop) * pigScale + Math.sin(time * 9) * 4, '#c28712', 17);
       else if (p.exhausted && !p.out) paintLabel(ctx, '💧', p.x, p.y, (77 + hop) * pigScale, '#368baa', 13);

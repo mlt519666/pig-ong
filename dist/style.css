@@ -382,3 +382,18 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
   display: grid; place-items: center; border: 1px solid #654785; border-radius: 50%; color: #46286c;
   font-size: 25px; background: conic-gradient(#686474aa 0deg var(--cooldown-sweep,0deg),
     #f3e6ffda var(--cooldown-sweep,0deg) 360deg); }
+
+#rank-dialog { width: min(620px, calc(100vw - 24px)); }
+#rank-dialog .rank-filters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; }
+#rank-dialog .rank-filters button { flex: 0 0 auto; white-space: nowrap; }
+#tutorial-welcome { position: absolute; inset: 0; display: grid; gap: 5px; align-content: center;
+  justify-items: center; pointer-events: none; perspective: 450px; background: radial-gradient(ellipse, #fff2edee, #e4d1f5a0); }
+#tutorial-welcome .brand { font-size: clamp(26px, 7vw, 52px); letter-spacing: -.06em;
+  text-shadow: 0 2px #e8acd1, 0 4px #b679b5, 0 7px 8px #32185166; animation: welcome-glint 2.5s ease-in-out infinite; }
+#tutorial-welcome > strong { font-size: clamp(18px, 4vw, 29px); color: #5e3292;
+  text-shadow: 0 2px #cc9de2, 0 4px 6px #673b9870; }
+@keyframes welcome-glint {
+  0%, 100% { transform: rotateX(8deg) rotateY(-11deg); filter: brightness(1); }
+  50% { transform: rotateX(-7deg) rotateY(11deg) scale(1.06); filter: brightness(1.32); }
+}
+@media (prefers-reduced-motion: reduce) { #tutorial-welcome .brand { animation: none; } }

@@ -340,10 +340,12 @@
     $('spin').disabled = $('fart').disabled = !playing && !editingSkills;
   }
 
+  let onlineCup = false;
   function renderCupControls() {
-    $('cup-controls').hidden = !cupActive;
-    $('cup-pause').textContent = phase === 'paused' ? '继续' : '暂停';
-    $('weight-warning').hidden = mode !== 'cup' || OngEngine.weight(profile) > OngEngine.WEIGHT_FLOOR + 1e-8;
+    $('cup-controls').hidden = !cupActive && !onlineCup;
+    $('cup-pause').hidden = onlineCup && game.fighters.filter(pig => !pig.bot).length > 1;
+    $('cup-pause').textContent = phase === 'paused' || onlineCup && game.paused ? '继续' : '暂停';
+    $('weight-warning').hidden = (mode !== 'cup' && !onlineCup) || OngEngine.weight(profile) > OngEngine.WEIGHT_FLOOR + 1e-8;
   }
 
   function chargeCupWear() {
@@ -356,7 +358,12 @@
 
   function queueCup() {
     if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
-    window.OngOnline.findMatch($('practice-mode').value, 'cup', startCup);
+    const rules = $('scoring-dialog');
+    rules.returnValue = '';
+    rules.addEventListener('close', () => {
+      if (rules.returnValue === 'start') window.OngOnline.findMatch($('practice-mode').value, 'cup');
+    }, { once: true });
+    rules.showModal();
   }
 
   function queuePractice() {
@@ -551,7 +558,7 @@
 
   }
 
-  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100) {
+  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '') {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     if (snapshot.result && !joining) endPose = new Map(displayMatch(now).fighters.map(pig => [pig.id, pig]));
@@ -573,12 +580,18 @@
       lastPacketAt = now;
     }
     snapshot.keepCoat = kind === 'friends';
+    const wasPaused = game.paused;
     game = attachMatch(snapshot, account.id);
+    if (game.paused && !wasPaused) resetInput();
     correctPrediction(game.player, joining, latency);
     if (joining) {
       setSkillEditing(false);
       mode = 'online';
-      if (kind === 'cup') chargeCupWear();
+      if (kind === 'cup' && profile.lastCupRoom !== roomId) {
+        profile.lastCupRoom = roomId;
+        chargeCupWear();
+        save();
+      }
       phase = 'active';
       paintOrientation();
       lastHud = '';
@@ -599,6 +612,10 @@
       setAvailability(true);
       stage.focus({ preventScroll: true });
     }
+    if (kind === 'cup' && (joining || wasPaused !== game.paused || game.result)) {
+      onlineCup = !game.result;
+      renderCupControls();
+    }
     for (const effect of game.effects) {
       const stamp = Math.round((game.time - effect.max + effect.life) * 60);
       const key = [effect.kind, stamp, effect.x, effect.y].join(':');
@@ -614,11 +631,22 @@
     resetInput();
     OngAudio.stopCheer();
     const won = game.result.team === game.player.team;
+    if (kind === 'cup' && profile.lastSettledCupRoom !== roomId) {
+      profile.lastSettledCupRoom = roomId;
+      profile.cupRounds = (profile.cupRounds || 0) + 1;
+      profile.cupStreak = won && !game.player.withdrew ? (profile.cupStreak || 0) + 1 : 0;
+      if (profile.cupStreak && profile.cupStreak % 3 === 0) {
+        profile.crowns = (profile.crowns || 0) + 1;
+        profile.feed += 5;
+      }
+      save();
+    }
     OngAudio.play(won ? 'player' : 'bot');
     setAvailability(false);
     $('leave-spectate').hidden = true;
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
-      matchResultText(won) + (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
+      matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
+        (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
       kind === 'friends' ? '回好友大厅' : '再匹配一局',
       kind === 'friends' ? () => $('online-button').click() : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
     if (kind === 'cup') {
@@ -674,7 +702,7 @@
   function tick(now) {
     const delta = last ? Math.min(.06, (now - last) / 1000) : 0;
     last = now;
-    if (phase === 'active' && mode === 'online' && prediction && !game.player.out) {
+    if (phase === 'active' && mode === 'online' && prediction && !game.player.out && !game.paused) {
       OngEngine.predictMotion(prediction, heldInput(), delta);
       const ease = 1 - Math.exp(-9 * delta);
       const shiftX = clamp(correctionX * ease, -175 * delta, 175 * delta);
@@ -839,8 +867,14 @@
   };
   $('start').onclick = queuePractice;
   $('cup').onclick = queueCup;
-  $('cup-pause').onclick = toggleCupPause;
-  $('cup-exit').onclick = exitCup;
+  $('cup-pause').onclick = () => {
+    if (!onlineCup) return toggleCupPause();
+    window.OngOnline.pauseCup(!game.paused).catch(error => say(error.message));
+  };
+  $('cup-exit').onclick = () => {
+    if (!onlineCup) return exitCup();
+    window.OngOnline.leaveCup().catch(error => say(error.message));
+  };
   $('leave-spectate').onclick = () => {
     if (phase !== 'active' || !game.player.out || game.modeKey !== 'solo') return;
     if (mode === 'online') {
@@ -904,6 +938,7 @@
     save();
   }
   function showIdle() {
+    onlineCup = false;
     OngAudio.stopCheer();
     cupActive = false;
     phase = 'idle';

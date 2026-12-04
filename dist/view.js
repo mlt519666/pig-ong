@@ -242,6 +242,7 @@
       .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize * stretch, y * .84 * arenaSize,
         i % 3 === 0 ? 25 : 20, '#ae735a77'));
     for (const p of [...game.fighters].sort((a, b) => a.y - b.y)) {
+      if (p.demoHidden) continue;
       const outAge = p.out ? game.time - p.outAt + resultAge : 0;
       if (p.out && outAge > .5) continue;
       p.trail.forEach((point, i) => {
@@ -255,8 +256,12 @@
         const pose = p.out ? { ...p, x: p.x + p.vx * outAge * .86,
           y: p.y + p.vy * outAge * .86 - Math.sin(outAge * Math.PI * 2) * 22,
           a: p.a + outAge * 7 } : p;
-        drawPig(c, pose, time);
-        if (p.color && !p.out) {
+        drawPig(c, p.demoLift || p.demoRoll
+          ? { ...pose, y: pose.y - (p.demoLift || 0), a: pose.a + (p.demoRoll || 0) }
+          : pose, time);
+        if (!p.out && Number.isFinite(p.demoScore)) {
+          label(c, String(p.demoScore), p.x, p.y - 40 - (p.demoLift || 0), Math.max(18, 14 / scale), '#623292', '#fff4e0');
+        } else if (p.color && !p.out) {
           const size = Math.max(15, 9 / scale);
           label(c, p.id === game.self ? '你' : Array.from(p.name).slice(0, 12).join(''),
             p.x, p.y + 41, size, p.color, '#fff4e0');
