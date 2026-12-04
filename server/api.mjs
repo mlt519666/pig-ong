@@ -186,12 +186,24 @@ export class LiveRoom {
     }
   }
 
+  applyStreamInput(room, session, now) {
+    const packet = session.pending;
+    if (!packet) return;
+    session.pending = null;
+    session.last = now;
+    session.burst = 0;
+    session.echo = packet.echo;
+    advanceBattle(globalThis.OngEngine, room.state, session.accountId, packet.control, now, false);
+  }
+
   async broadcast(room) {
     if (this.ticking) return;
     this.ticking = true;
     try {
       if (!room.done) {
         const now = Date.now();
+        // A relay can deliver several inputs together. Use the latest direction and retain skill taps.
+        for (const session of this.sockets.values()) this.applyStreamInput(room, session, now);
         if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
         if (room.state.game.result) await this.sync(room, now);
       }
@@ -215,20 +227,24 @@ export class LiveRoom {
 
   connect(room, accountId) {
     const [client, server] = Object.values(new WebSocketPair());
-    const session = { accountId, last: 0, echo: null };
+    const session = { accountId, last: 0, echo: null, pending: null, burst: 0 };
     server.accept();
     this.sockets.set(server, session);
     if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
     server.addEventListener('message', event => {
       if (room.done || room.state.game.result || typeof event.data !== 'string' || event.data.length > 1024) return;
       const now = Date.now();
-      if (now - session.last < 24) return;
+      const ready = now - session.last >= 24;
+      if (!ready && session.burst >= 12) return;
       try {
         const input = JSON.parse(event.data);
         if (!input || typeof input !== 'object') return;
-        session.last = now;
-        session.echo = Number.isFinite(input.sentAt) ? input.sentAt : null;
-        advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(input), now, false);
+        const control = sanitizeInput(input);
+        control.fart ||= session.pending?.control.fart === true;
+        control.boost ||= session.pending?.control.boost === true;
+        session.pending = { control, echo: Number.isFinite(input.sentAt) ? input.sentAt : null };
+        if (ready) this.applyStreamInput(room, session, now);
+        else session.burst++;
       } catch { /* Ignore malformed input packets. */ }
     });
     const disconnect = () => {
@@ -249,6 +265,7 @@ export class LiveRoom {
     room.state.game.paused = paused;
     room.state.clock = now;
     room.state.inputs = {};
+    for (const session of this.sockets.values()) session.pending = null;
     this.checkpointAt = now;
     await this.storage.put('game', { at: now, state: structuredClone(room.state) });
     await this.storage.setAlarm(room.createdAt + ROOM_LIFE);
