@@ -441,6 +441,7 @@ export function createApi(engine, options = {}) {
         const state = JSON.parse(raw);
         const current = await one('SELECT status,state FROM rooms WHERE id=?', id);
         if (!current || current.status === 'waiting' || !state.game?.result) fail(409, '房间无法结算。');
+        if (JSON.parse(current.state).started !== state.started) fail(409, '该回合已结束。');
         if (current.status === 'done') return response({ ok: true, rewards: JSON.parse(current.state).rewards });
         await saveMatchResult(db, { id, state });
         return response({ ok: true, rewards: state.rewards });
@@ -693,10 +694,6 @@ export function createApi(engine, options = {}) {
       return { id, launch: await liveLaunch(room, accountId) };
     }
     async function roomView(room, known = '', accountId) {
-      if (room.kind === 'friends' && room.status === 'done') {
-        const next = await one('SELECT next_id FROM room_rematches WHERE previous_id=?', room.id);
-        if (next) return { id: room.id, status: 'rematch', nextId: next.next_id };
-      }
       const launch = await liveLaunch(room, accountId);
       if (room.status === 'active' && known) return { id: room.id, status: room.status, launch };
       const accounts = await members(room);
@@ -862,21 +859,19 @@ export function createApi(engine, options = {}) {
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
       if (action === 'rematch' && method === 'POST') {
+        if (host && room.kind === 'friends' && room.status === 'waiting') return response({ id });
         if (!host || room.kind !== 'friends' || room.status !== 'done') fail(403, '请由房主在结算后继续。');
-        const existing = await one('SELECT next_id FROM room_rematches WHERE previous_id=?', id);
-        if (existing) return response({ id: existing.next_id });
-        const nextMode = body.mode || room.mode;
-        if (!Object.hasOwn(E.MODES, nextMode)) fail(400, '请选择有效规模。');
+        if (body.mode && body.mode !== room.mode) fail(409, '切换规模请重新创建房间并邀请好友。');
         const accounts = await members(room);
-        if (accounts.length > E.MODES[nextMode].slots) fail(409, '当前人数超出所选规模。');
-        const nextId = newRoomId();
+        const archiveId = randomHex(12);
         await db.batch([
-          statement("INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)", nextId, me.id, nextMode, now),
+          statement("INSERT INTO rooms(id,host,mode,status,created_at,revision,state,kind) SELECT ?,host,mode,status,created_at,revision,state,kind FROM rooms WHERE id=? AND status='done' AND revision=?", archiveId, id, room.revision),
           ...accounts.map((account, index) => statement('INSERT INTO room_members(room_id,account_id,joined_at,team) VALUES (?,?,?,?)',
-            nextId, account.id, now + index, index % (E.MODES[nextMode].teams || 1))),
-          statement('INSERT INTO room_rematches VALUES (?,?)', id, nextId)
+            archiveId, account.id, account.joined_at || now + index, account.team)),
+          statement('UPDATE payouts SET room_id=? WHERE room_id=?', archiveId, id),
+          statement("UPDATE rooms SET status='waiting',state=NULL,created_at=?,revision=revision+1 WHERE id=? AND status='done' AND revision=?", now, id, room.revision)
         ]);
-        return response({ id: nextId });
+        return response({ id });
       }
       if (route.length === 2 && method === 'GET') return response(await roomView(room, url.searchParams.get('version') || '', me.id));
       if (action === 'pause' && method === 'POST') {

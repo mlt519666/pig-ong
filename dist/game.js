@@ -693,7 +693,7 @@
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
         (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
-      kind === 'friends' ? '再来一把 / 房间设置' : '再匹配一局',
+      kind === 'friends' ? '再来一把' : '再匹配一局',
       kind === 'friends' ? () => window.dispatchEvent(new Event('ong-friend-rematch')) : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
     if (kind === 'cup') {
       $('cup').textContent = '回到练习';

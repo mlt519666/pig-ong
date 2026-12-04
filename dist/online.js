@@ -1021,7 +1021,7 @@
   $('room-start').onclick = () => actionWith($('room-start'), async () => {
     let id = roomId;
     if (shownRoom?.status === 'done') {
-      const next = await request('rooms/' + id + '/rematch', { mode: forms.room.elements.mode.value });
+      const next = await request('rooms/' + id + '/rematch', {});
       id = next.id;
       await enter(id);
     }
@@ -1030,7 +1030,10 @@
   });
   window.addEventListener('ong-friend-rematch', () => {
     showRooms();
-    if (roomId) void enter(roomId);
+    if (roomId) actionWith($('start'), async () => {
+      await enter(roomId);
+      if (shownRoom?.status === 'done' && shownRoom.host === me.id) $('room-start').click();
+    });
   });
   function syncLevel() {
     const level = OngGame.localLevel();

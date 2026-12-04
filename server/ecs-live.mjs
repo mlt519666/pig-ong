@@ -88,6 +88,12 @@ setInterval(() => {
   loopDelay.reset();
 }, 30_000).unref();
 const storeRoom = room => {
+  const previous = rooms.get(room.id);
+  if (previous && previous.room.createdAt !== room.createdAt && previous.room.done) {
+    for (const socket of previous.sockets.keys()) socket.close(1000, 'next round');
+    clearInterval(previous.timer);
+    rooms.delete(room.id);
+  }
   if (!rooms.has(room.id)) rooms.set(room.id, new GuangzhouRoom(room));
   return rooms.get(room.id);
 };
@@ -135,13 +141,14 @@ async function fromLaunch(id, token, launch) {
 
 async function authorize(req, id, launch) {
   const { token, grantKey } = credentials(req, id);
-  if (grants.get(grantKey)?.until > Date.now()) return grants.get(grantKey);
+  if (grants.get(grantKey)?.until > Date.now() && !grants.get(grantKey).room.room.done) return grants.get(grantKey);
   if (!initial.has(grantKey)) initial.set(grantKey, (async () => {
     const data = await fromLaunch(id, token, launch) || await callControl('authorize', id, {}, token);
     const checkpoint = readCheckpoint.get(id);
-    const room = storeRoom(data.done || !checkpoint ? {
+    const saved = checkpoint && JSON.parse(checkpoint.room);
+    const room = storeRoom(data.done || !saved || saved.createdAt !== data.createdAt ? {
       id, kind: data.kind, createdAt: data.createdAt, done: data.done, state: data.state
-    } : JSON.parse(checkpoint.room));
+    } : saved);
     const grant = { room, grantKey, accountId: data.accountId,
       until: Math.min(data.expiresAt, data.createdAt + roomLife, Date.now() + 120_000) };
     grants.set(grantKey, grant);
