@@ -205,11 +205,15 @@ export class LiveRoom {
         if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
         if (room.state.game.result) await this.sync(room, now);
       }
-      const snapshot = JSON.stringify(publicMatch(room.state.game, true));
+      const frame = publicMatch(room.state.game, true);
+      let snapshot, motion;
       for (const [socket, session] of this.sockets) {
         if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
+        const payload = session.motion
+          ? (motion ??= JSON.stringify({ ...frame, arena: undefined }))
+          : (snapshot ??= JSON.stringify(frame));
         const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
-        socket.send('{"game":' + snapshot + ',' + meta.slice(1));
+        socket.send('{"game":' + payload + ',' + meta.slice(1));
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
       }
       if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= 2000) {
@@ -223,9 +227,9 @@ export class LiveRoom {
     }
   }
 
-  connect(room, accountId) {
+  connect(room, accountId, motion = false) {
     const [client, server] = Object.values(new WebSocketPair());
-    const session = { accountId, last: 0, echo: null, pending: null, burst: 0 };
+    const session = { accountId, motion, last: 0, echo: null, pending: null, burst: 0 };
     server.accept();
     this.sockets.set(server, session);
     if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
@@ -287,7 +291,8 @@ export class LiveRoom {
       return response({ error: '你尚未加入这个房间。' }, 403);
 
     if (action === 'pause') return this.pauseCup(room, body.paused === true, now);
-    if (upgrade) return room.done ? response({ error: '比赛已结束。' }, 409) : this.connect(room, accountId);
+    if (upgrade) return room.done ? response({ error: '比赛已结束。' }, 409)
+      : this.connect(room, accountId, request.headers.get('X-Room-Format') === 'motion');
     if (!room.done) {
       if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
       await this.sync(room, now);
@@ -684,8 +689,11 @@ export function createApi(engine, options = {}) {
       }
       fail(409, '对局状态正在同步，请重试。');
     }
+    function liveRoom(id) {
+      return liveRooms.getByName(id, { locationHint: 'apac' });
+    }
     function forwardRoom(id, accountId, action, body) {
-      return liveRooms.getByName(id).fetch('https://room.internal/' + id, {
+      return liveRoom(id).fetch('https://room.internal/' + id, {
         method: 'POST', body: JSON.stringify({ accountId, action, body })
       });
     }
@@ -802,8 +810,9 @@ export function createApi(engine, options = {}) {
         if (origin && origin !== url.origin) fail(403, '请求来源无效。');
         const accountId = await ticketAccount(route[1], url.searchParams.get('ticket'));
         if (!accountId) fail(401, '对战连接凭据已过期。');
-        return await liveRooms.getByName(route[1]).fetch('https://room.internal/' + route[1], {
-          headers: { Upgrade: 'websocket', 'X-Room-Account': accountId }
+        return await liveRoom(route[1]).fetch('https://room.internal/' + route[1], {
+          headers: { Upgrade: 'websocket', 'X-Room-Account': accountId,
+            'X-Room-Format': url.searchParams.get('format') === 'motion' ? 'motion' : 'full' }
         });
       }
       const body = method === 'POST' ? await readJson(request) : {};

@@ -32,6 +32,7 @@
   const snapshots = [];
   let endPose = null;
   let lastPacketAt = 0, packetJitter = 0, visualClock = 0, visualAt = 0;
+  const freeGlideLead = .075;
   let graphics;
   function prepareGraphics() {
     graphics ||= import('./arena3d.js').catch(() => null);
@@ -679,16 +680,16 @@
     visualAt = now;
     const sincePacket = Math.max(0, (now - lastPacketAt) / 1000);
     const delay = clamp(.075 + packetJitter * .00125, .075, .24);
-    const target = newest.time + Math.min(sincePacket, delay + .045) - delay;
+    const target = newest.time + Math.min(sincePacket, delay + freeGlideLead) - delay;
     const correction = clamp((target - visualClock) * 4, -.45, 1.05);
     // Recover gradually after a slow render or late packet instead of skipping across a collision.
     const advance = Math.min(.045, elapsed * (1 + correction));
-    visualClock = Math.min(newest.time + .045, visualClock + advance);
+    visualClock = Math.min(newest.time + freeGlideLead, visualClock + advance);
     while (snapshots.length > 2 && snapshots[1].time <= visualClock) snapshots.shift();
     const before = snapshots[0], after = snapshots[1] || before;
     const duration = after.time - before.time;
     const blend = duration ? clamp((visualClock - before.time) / duration, 0, 1) : 0;
-    const extra = clamp(visualClock - after.time, 0, .045);
+    const extra = clamp(visualClock - after.time, 0, freeGlideLead);
     const fighters = game.fighters.map(p => {
       if (p.id === game.self && prediction && !p.out) {
         return { ...p, x: prediction.x, y: prediction.y, a: prediction.a,
@@ -696,7 +697,8 @@
       }
       const from = before.fighters.get(p.id) || p, to = after.fighters.get(p.id) || p;
       const collision = to.rearKick?.at !== from.rearKick?.at || to.contactAt !== from.contactAt;
-      const pushAhead = collision || to.out || to.stun ? 0 : extra;
+      const lastContact = Math.max(to.contactAt ?? -1, to.rearKick?.at ?? -1);
+      const pushAhead = collision || after.time - lastContact < .14 || to.out || to.stun ? 0 : extra;
       const arc = from.boost || to.boost ? to.a - from.a : OngEngine.angle(to.a - from.a);
       const pose = blend < 1 ? from : to;
       return { ...pose, x: from.x + (to.x - from.x) * blend + to.vx * pushAhead,

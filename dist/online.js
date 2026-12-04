@@ -569,6 +569,8 @@
     active.first = false;
     active.kind = data.kind;
     if (data.ticket) active.ticket = data.ticket;
+    if (data.game.arena) active.arena = data.game.arena;
+    else data.game.arena = active.arena;
     active.shapes ||= new Map();
     for (const fighter of data.game.fighters) {
       if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
@@ -586,6 +588,7 @@
     const url = new URL('/api/rooms/' + active.id + '/stream', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('ticket', active.ticket);
+    url.searchParams.set('format', 'motion');
     let socket;
     try { socket = new WebSocket(url); }
     catch { pollMatch(active); return; }
