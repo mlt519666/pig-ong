@@ -86,7 +86,7 @@
     }
     if (path === 'rooms' && body) body = { ...body, clientRequestId: body.clientRequestId ||
       Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('') };
-    const canRetry = body === undefined || path === 'shape' || path === 'rooms' && safeRoomRetries ||
+    const canRetry = body === undefined || path === 'login' || path === 'shape' || path === 'rooms' && safeRoomRetries ||
       /^rooms\/[a-f0-9]{24}\/(join|input|rematch)$/.test(path) ||
       safeRoomRetries && /^rooms\/[a-f0-9]{24}\/start$/.test(path);
     for (let attempt = 0; ; attempt++) {

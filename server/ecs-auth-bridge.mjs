@@ -66,7 +66,7 @@ createServer(async (req, res) => {
     if (req.headers.cookie) headers.Cookie = req.headers.cookie;
     if (verified) headers['X-Ong-Ecs-Proof'] = verified;
     const upstream = await fetch(relay + path, { method: 'POST', headers, body: json,
-      redirect: 'error', signal: AbortSignal.timeout(10_000) });
+      redirect: 'error', signal: AbortSignal.timeout(14_000) });
     const outgoing = { 'Content-Type': upstream.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' };
     const cookies = upstream.headers.getSetCookie();
     if (cookies.length) outgoing['Set-Cookie'] = cookies;
