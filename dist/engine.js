@@ -1,6 +1,7 @@
 // The simulation uses arena units and seconds, independent of canvas pixels.
 (() => {
   const R = 264;
+  const STEP = 1 / 120;
   const SLIDE_DRAG = 4.5;
   const STUN_SECONDS = 1;
   const SPIN_SECONDS = 2.5;
@@ -39,6 +40,12 @@
   const COATS = ['#f5a6c3', '#9acefa', '#a0daad', '#ffcf7b', '#c4b2f5', '#e0d985',
     '#ffad8b', '#95dedd', '#e6b1df', '#bdce94'];
   const MARKS = ['✦', 'ϟ', '◆', '●', '✿', '◈', '✚', '▲', '✧', '■'];
+  const usesCustomCoat = (mode, kind) => kind === 'friends' || mode === 'duel' || mode === 'solo';
+  function applyMatchCoats(game, kind) {
+    if (!usesCustomCoat(game.modeKey, kind)) return;
+    game.keepCoat = true;
+    for (const pig of game.fighters) if (!pig.bot) pig.coat = pig.shape.color;
+  }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -306,19 +313,22 @@
       const spawn = polar(spawnRadius, heading);
       if (count > 2) spawn.x *= Math.sqrt(widthScale);
       const profile = member?.profile;
-      const value = profile ? stats(profile) : { stamina: 21, mass: 11 };
-      const shape = profile?.shape || botShape({ ...DEFAULT_SHAPE, length: .95 + index % 4 * .045,
-        width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 }, random);
+      const duel = modeKey === 'duel';
+      const value = profile ? stats(profile) : { stamina: 21, mass: duel ? 10 : 11 };
+      const shape = profile?.shape || botShape(duel ? { length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' }
+        : { ...DEFAULT_SHAPE, length: .95 + index % 4 * .045, width: .93 + index % 3 * .07, curl: .72 + index % 5 * .19 }, random);
       const fighter = pig(spawn.x, heading, shape, value.stamina, profile ? Math.max(1, weight(profile)) : value.mass);
       return Object.assign(fighter, spawn, { id: member?.id ?? 'bot-' + index,
         name: member?.name ?? drawBotName(availableNames, random), bot: !member,
-        team, color: COLORS[team], coat: member && preserveAppearance ? shape.color : COATS[team], mark: MARKS[team] });
+        team, color: COLORS[team], coat: duel && !member ? shape.color : COATS[team], mark: MARKS[team] });
     });
     keepApart(fighters, 12);
-    return {
+    const game = {
       fighters, time: 0, duration: null, result: null, effects: [], modeKey,
       arena: { ...arena, widthScale, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
     };
+    applyMatchCoats(game, preserveAppearance ? 'friends' : undefined);
+    return game;
   }
 
   function parts(p) {
@@ -342,20 +352,32 @@
     p.vy += (y / magnitude * speed - p.vy) * ease;
   }
 
-  function predictMotion(p, input, dt) {
-    const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
-    if (!p.stun) {
-      if (p.boost) p.a += 19 * dt;
-      else if (magnitude > .04)
-        p.a += clamp(angle(Math.atan2(y, x) + Math.PI - p.a), -23 * dt, 23 * dt);
-      if (magnitude > .04 && p.stamina > 0 && !p.exhausted) drive(p, x, y, magnitude, dt);
-    }
-    const glide = Math.exp(-SLIDE_DRAG * dt);
-    p.vx *= glide;
-    p.vy *= glide;
+  function turnRate(p, input, x, y, magnitude, dt) {
+    if (p.stun) return 0;
+    if (p.boost) return 19;
+    if (input.spin) return 10;
+    return magnitude > .04 ? clamp(angle(Math.atan2(y, x) + Math.PI - p.a) / dt, -23, 23) : 0;
+  }
+
+  function glide(p, dt) {
+    const friction = Math.exp(-SLIDE_DRAG * dt);
+    p.vx *= friction;
+    p.vy *= friction;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.gait += Math.hypot(p.vx, p.vy) * dt / 15;
+    p.gait = (p.gait || 0) + Math.hypot(p.vx, p.vy) * dt / 15;
+  }
+
+  function predictMotion(p, input, elapsed) {
+    const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
+    while (elapsed > 1e-7) {
+      const dt = Math.min(STEP, elapsed);
+      p.boost = Math.max(0, p.boost - dt);
+      p.a += turnRate(p, input, x, y, magnitude, dt) * dt;
+      if (!p.stun && magnitude > .04 && p.stamina > 0 && !p.exhausted) drive(p, x, y, magnitude, dt);
+      glide(p, dt);
+      elapsed -= dt;
+    }
   }
 
   function steer(p, input, dt, staminaCost) {
@@ -365,12 +387,9 @@
     p.boost = Math.max(0, p.boost - dt);
     p.boostWait = Math.max(0, p.boostWait - dt);
     const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
-    p.turn = 0;
+    p.turn = turnRate(p, input, x, y, magnitude, dt);
     const moving = !p.stun && !p.exhausted && p.stamina > 0 && magnitude > .04;
     if (!p.stun) {
-      if (p.boost) p.turn = 19;
-      else if (input.spin) p.turn = 10;
-      else if (magnitude > .04) p.turn = clamp(angle(Math.atan2(y, x) + Math.PI - p.a) / dt, -23, 23);
       p.a += p.turn * dt;
       if (moving) {
         drive(p, x, y, magnitude, dt);
@@ -391,12 +410,7 @@
         if (p.stamina >= Math.min(2.2, p.maxStamina)) p.exhausted = false;
       }
     } else p.idle = 0;
-    const friction = Math.exp(-SLIDE_DRAG * dt);
-    p.vx *= friction;
-    p.vy *= friction;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.gait = (p.gait || 0) + Math.hypot(p.vx, p.vy) * dt / 15;
+    glide(p, dt);
     if (p.boost || (input.spin && !p.stun && !p.exhausted)) {
       p.trail.push({ x: p.x, y: p.y });
       if (p.trail.length > 13) p.trail.shift();
@@ -608,7 +622,7 @@
     updateMatch(game, { player: input }, dt);
   }
 
-  globalThis.OngEngine = { R, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
+  globalThis.OngEngine = { R, STEP, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats };
 })();

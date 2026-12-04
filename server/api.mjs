@@ -106,10 +106,10 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
     .map(([id, saved]) => [id, saved.control]));
   state.acc = Math.min(.62, state.acc + elapsed);
   let advanced = false;
-  if (leaving && state.acc < 1 / 60) state.acc = 1 / 60;
-  while (state.acc >= 1 / 60 && !state.game.result) {
-    E.updateMatch(state.game, inputs, 1 / 60);
-    state.acc -= 1 / 60;
+  if (leaving && state.acc < E.STEP) state.acc = E.STEP;
+  while (state.acc >= E.STEP && !state.game.result) {
+    E.updateMatch(state.game, inputs, E.STEP);
+    state.acc -= E.STEP;
     if (!advanced) {
       for (const saved of Object.values(state.inputs)) {
         saved.control.fart = saved.control.boost = false;
@@ -152,9 +152,7 @@ export class LiveRoom {
     this.room = { id, kind: room.kind, createdAt: room.created_at, done: room.status === 'done',
       state: checkpoint?.state ?? JSON.parse(room.state) };
     this.checkpointAt = checkpoint?.at ?? 0;
-    if (room.kind === 'friends') {
-      for (const pig of this.room.state.game.fighters) if (!pig.bot) pig.coat = pig.shape.color;
-    }
+    globalThis.OngEngine.applyMatchCoats(this.room.state.game, room.kind);
     return this.room;
   }
 
@@ -584,6 +582,7 @@ export function createApi(engine, options = {}) {
     }
     function roomSummary(room, accounts) {
       const game = room.state ? JSON.parse(room.state).game : roomGame(room, accounts, E.nextArena());
+      E.applyMatchCoats(game, room.kind);
       const levels = new Map(accounts.map(account => [account.id, account.pig_level]));
       return { id: room.id, mode: room.mode, status: room.status, host: room.host,
         members: accounts.map(a => ({ id: a.id, name: a.display_name, team: a.team })),
@@ -660,6 +659,7 @@ export function createApi(engine, options = {}) {
       const control = sanitizeInput(input);
       for (let attempt = 0; attempt < 7; attempt++) {
         const state = JSON.parse(room.state);
+        E.applyMatchCoats(state.game, room.kind);
         if (room.status === 'done') return response({
           game: publicMatch(state.game), kind: room.kind, reward: state.rewards[me.id] || 0
         });

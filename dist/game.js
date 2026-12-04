@@ -37,7 +37,7 @@
     graphics ||= import('./arena3d.js').catch(() => null);
     return graphics;
   }
-  let prediction = null, correctionX = 0, correctionY = 0;
+  let prediction = null, correctionX = 0, correctionY = 0, correctionA = 0;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const stage = $('arena');
@@ -130,6 +130,7 @@
     stickPointer = null;
     setStick(0, 0);
     if (stick.hasPointerCapture(id)) stick.releasePointerCapture(id);
+    window.OngOnline?.sendMovement();
   }
   function moveStick(event) {
     const dx = event.clientX - stickPointer.x, dy = event.clientY - stickPointer.y;
@@ -145,6 +146,7 @@
     const radius = stickPointer.radius;
     const amount = clamp((distance / radius - .12) / .88, 0, 1) / Math.max(1, distance);
     setStick(dx * amount, dy * amount, radius);
+    window.OngOnline?.sendMovement();
   }
   stick.addEventListener('pointerdown', event => {
     if (stickPointer || (!editingSkills && (phase !== 'active' || game.player.out)) ||
@@ -330,8 +332,10 @@
     const pointer = drag?.id;
     drag = swipeTail = null;
     if (pointer !== undefined && stage.hasPointerCapture(pointer)) stage.releasePointerCapture(pointer);
-    releaseStick();
     wantFart = wantBoost = false;
+    const hadStick = !!stickPointer;
+    releaseStick();
+    if (!hadStick) window.OngOnline?.sendMovement();
   }
 
   function setAvailability(playing) {
@@ -445,10 +449,8 @@
     previousArena = OngEngine.nextArena(previousArena);
     const chosen = $('practice-mode').value;
     const largeMatch = mode === 'field' || (mode === 'cup' && chosen !== 'duel');
-    game = largeMatch
-      ? attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
-        chosen, fitArena(previousArena)), 'player')
-      : OngEngine.create(profile, mode === 'cup' ? Math.min(round, 5) : 0, { ...fitArena(previousArena), size: 1.15 });
+    game = attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
+      chosen, previousArena), 'player');
     if (mode === 'cup') game.duration = null;
     $('timer').setAttribute('aria-label', '已用时间');
     $('player-name').textContent = profile.name;
@@ -550,11 +552,12 @@
     OngEngine.predictMotion(target, input, contact ? 0 : Math.min(.13, .024 + latency / 2000));
     if (joining || !prediction) {
       prediction = target;
-      correctionX = correctionY = 0;
+      correctionX = correctionY = correctionA = 0;
       return;
     }
     correctionX = target.x - prediction.x;
     correctionY = target.y - prediction.y;
+    correctionA = OngEngine.angle(target.a - prediction.a);
     if (pig.rearKick?.at !== prediction.rearKick?.at || (!!pig.stun && !prediction.stun)) {
       prediction.vx = pig.vx;
       prediction.vy = pig.vy;
@@ -588,7 +591,7 @@
       if (snapshots.length > 20) snapshots.shift();
       lastPacketAt = now;
     }
-    snapshot.keepCoat = kind === 'friends';
+    OngEngine.applyMatchCoats(snapshot, kind);
     const wasPaused = game.paused;
     game = attachMatch(snapshot, account.id);
     if (game.paused && !wasPaused) resetInput();
@@ -625,15 +628,6 @@
       onlineCup = !game.result;
       renderCupControls();
     }
-    for (const effect of game.effects) {
-      const stamp = Math.round((game.time - effect.max + effect.life) * 60);
-      const key = [effect.kind, stamp, effect.x, effect.y].join(':');
-      if (!heardEffects.has(key)) {
-        heardEffects.set(key, game.time);
-        OngAudio.play(effect.kind);
-      }
-    }
-    for (const [key, time] of heardEffects) if (game.time - time > 1) heardEffects.delete(key);
     if (!game.result) return;
     phase = 'result';
     resultAt = performance.now();
@@ -726,7 +720,11 @@
         correctionX -= inwardCorrection * nx; correctionY -= inwardCorrection * ny;
       }
     }
-    return { ...game, visualTime: visualClock, fighters };
+    const effects = game.effects.flatMap(effect => {
+      const life = effect.life + game.time - visualClock;
+      return life <= effect.max + 1e-7 && life > 0 ? [{ ...effect, life }] : [];
+    });
+    return { ...game, visualTime: visualClock, fighters, effects };
   }
 
   function finishBlendMs() {
@@ -741,18 +739,21 @@
       const ease = 1 - Math.exp(-9 * delta);
       const shiftX = clamp(correctionX * ease, -175 * delta, 175 * delta);
       const shiftY = clamp(correctionY * ease, -175 * delta, 175 * delta);
+      const turn = clamp(correctionA * ease, -5 * delta, 5 * delta);
       prediction.x += shiftX;
       prediction.y += shiftY;
+      prediction.a += turn;
       correctionX -= shiftX;
       correctionY -= shiftY;
+      correctionA -= turn;
     }
     if (phase === 'active') {
       accumulator += mode === 'online' ? 0 : delta;
-      while (accumulator >= 1 / 120 && phase === 'active' && mode !== 'online') {
-        OngEngine.update(game, readInput(), 1 / 120);
-        accumulator -= 1 / 120;
+      while (accumulator >= OngEngine.STEP && phase === 'active' && mode !== 'online') {
+        OngEngine.update(game, readInput(), OngEngine.STEP);
+        accumulator -= OngEngine.STEP;
         for (const effect of game.effects) {
-          if (effect.life < effect.max - 1 / 120 - 1e-7) continue;
+          if (effect.life < effect.max - OngEngine.STEP - 1e-7) continue;
           OngAudio.play(effect.kind);
         }
         if (game.result) finish();
@@ -827,6 +828,17 @@
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
       lastRenderPhase = phase;
       const frame = displayMatch(now);
+      if (mode === 'online') {
+        const effectTime = frame.visualTime ?? frame.time;
+        for (const effect of frame.effects) {
+          const stamp = Math.round((effectTime - effect.max + effect.life) / OngEngine.STEP);
+          const key = [effect.kind, stamp, effect.x, effect.y].join(':');
+          if (heardEffects.has(key)) continue;
+          heardEffects.set(key, effectTime);
+          OngAudio.play(effect.kind);
+        }
+        for (const [key, time] of heardEffects) if (effectTime - time > 1) heardEffects.delete(key);
+      }
       const time = phase === 'paused' ? game.time : now / 1000;
       if (!globalThis.OngArena3D?.(stage, frame, time, phase === 'idle', resultAge, phase === 'active')) {
         OngView.arena(stage, frame, time, phase === 'idle', resultAge);
@@ -845,8 +857,11 @@
     if (e.repeat) return;
     if (e.code === 'Space') wantBoost = true;
     if (e.code === 'KeyF') wantFart = true;
+    window.OngOnline?.sendMovement();
   });
-  window.addEventListener('keyup', (e) => pressed.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    if (pressed.delete(e.code)) window.OngOnline?.sendMovement();
+  });
   window.addEventListener('blur', resetInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
 
@@ -869,7 +884,6 @@
     const max = 27;
     drag.x = dx / Math.max(max, distance);
     drag.y = dy / Math.max(max, distance);
-    window.OngOnline?.sendMovement();
     const a = Math.atan2(dy, dx);
     if (drag.a !== null && distance > 9) drag.turn += OngEngine.angle(a - drag.a);
     drag.a = a;
@@ -881,6 +895,7 @@
       drag.ox = e.clientX - drag.x * 45;
       drag.oy = e.clientY - drag.y * 45;
     }
+    window.OngOnline?.sendMovement();
   });
   function finishSwipe(event) {
     if (drag?.id !== event.pointerId) return;
@@ -893,11 +908,13 @@
   $('spin').onclick = () => {
     if (phase !== 'active' || editingSkills) return;
     wantBoost = true;
+    window.OngOnline?.sendMovement();
     stage.focus({ preventScroll: true });
   };
   $('fart').onclick = () => {
     if (editingSkills || phase !== 'active') return;
     wantFart = true;
+    window.OngOnline?.sendMovement();
     stage.focus({ preventScroll: true });
   };
   $('start').onclick = queuePractice;
