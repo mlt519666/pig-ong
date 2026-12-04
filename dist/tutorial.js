@@ -108,8 +108,7 @@
   }
 
   function createDemo() {
-    const rect = canvas.getBoundingClientRect();
-    const arena = { ...E.nextArena(), widthScale: E.clamp(rect.width / Math.max(1, rect.height), 1, 3.3) };
+    const arena = { ...E.nextArena(), widthScale: E.clamp(canvas.clientWidth / Math.max(1, canvas.clientHeight), 1, 3.3) };
     const profile = { ...baseProfile, shape: { ...E.DEFAULT_SHAPE } };
     if (visual === 'mode' || visual === 'room' || visual === 'result' || visual === 'rank') {
       const mode = ['result','rank'].includes(visual) ? 'solo' : modes[arenaMode];

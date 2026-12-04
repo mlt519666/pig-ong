@@ -3,6 +3,7 @@ dist/server/
 wrangler.local.jsonc
 .wrangler/
 .env.ecs
+node_modules/
 unity/Library/
 unity/Temp/
 unity/Logs/

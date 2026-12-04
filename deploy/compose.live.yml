@@ -1,0 +1,30 @@
+services:
+  ong-realtime:
+    image: node:24-alpine
+    user: node
+    working_dir: /app
+    command: ["node", "server/ecs-live.mjs"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    env_file: live.env
+    environment:
+      ONG_LIVE_HOST: 0.0.0.0
+      ONG_LIVE_PORT: "8770"
+      ONG_LIVE_DB: /data/realtime.sqlite
+      ONG_LIVE_ORIGIN: https://8.134.14.88:8082
+      ONG_LIVE_CONTROL: http://gateway:8977
+    volumes:
+      - ./app:/app:ro
+      - ./data:/data
+    networks:
+      - arena
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8770/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+networks:
+  arena:
+    external: true
+    name: pig-ong-arena_default

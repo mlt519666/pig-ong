@@ -27,10 +27,15 @@ const assets = ${JSON.stringify(assets)};
 const api = createApi(globalThis.OngEngine, { iterations: 100000, requirePepper: true, batchLogin: true });
 export default {
   async fetch(request, env) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (path.startsWith('/api/')) return api(request, env.DB, env.ONG_PASSWORD_PEPPER, {
       ecs: env.ONG_LEGACY_ECS_PEPPER
-    }, env.ONG_ECS_PROOF_KEY, createIdentityProviders(env), env.LIVE_ROOMS);
+    }, env.ONG_ECS_PROOF_KEY, createIdentityProviders(env), env.LIVE_ROOMS, env.ONG_ECS_LIVE_KEY,
+    env.ONG_ECS_LIVE_ENABLED !== '0');
+    if (env.ONG_ECS_LIVE_KEY && ['GET', 'HEAD'].includes(request.method) && ['/', '/index.html', '/guide.html'].includes(path)) {
+      return new Response(null, { status: 302, headers: { Location: 'https://8.134.14.88:8082' + path + url.search, 'Cache-Control': 'no-store' } });
+    }
     const key = path === '/' ? '/index.html' : path;
     const asset = Object.hasOwn(assets, key) && assets[key];
     if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 });

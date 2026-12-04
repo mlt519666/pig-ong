@@ -15,6 +15,12 @@
 
 IP 证书由 Let’s Encrypt 签发。服务 `pig-ong-ip-renew.timer` 定期检查续签，续签后重新加载 Nginx。保留公网 TCP 443 供证书挑战，并保留 TCP 8082 供玩家访问。
 
+## 广州实时服务
+
+ECS 的 `ong-guangzhou` 容器运行 `server/ecs-live.mjs`。网关把新房的 `input`、`stream`、`pause` 和 `leave` 请求送进 Docker 私网的 8770 端口，原有房间仍可走原链路。帧同步和碰撞计算在广州完成。Cloudflare D1 仍是统一的账号、好友、房间管理和榜单数据库。容器通过 Docker 私网 8977 的中继完成入场校验和结算回写。`ONG_ECS_LIVE_KEY` 是两个服务共享的独立签名密钥，配置在 ECS 的 `realtime/live.env` 和 Worker Secret 中。
+
+`deploy/compose.live.yml`、`deploy/nginx.live-*.inc` 和 `server/activate-ecs-live.py` 对应生产服务。部署目录 `realtime/app` 包含 `server` 的实时模块及锁定的 `ws` 依赖，还有 `dist/engine.js`。保留 `realtime/data/realtime.sqlite` 及 SQLite WAL 文件。实时服务会保存进行中的对局检查点，并在重启后重试未确认的结算。切换前先验证内网健康检查、8082 路由和 `nginx -t`，再启用 Worker 的对战密钥。需要停用新房分配时，设 Worker 变量 `ONG_ECS_LIVE_ENABLED=0`。保留对战密钥和广州服务，等现有对局结算后再撤下路由。
+
 ## 同步 8082 静态界面
 
 先构建并发布 Worker，再用 tar 打包 dist 下的 index.html、guide.html、style.css、engine.js、view.js、arena3d.js、audio.js、game.js、online.js、tutorial.js、vendor/three.module.min.js 和 sounds 下的 fight.mp3、victory.mp3。归档中的路径以 dist 内部为根。

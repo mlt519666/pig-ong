@@ -3,6 +3,7 @@ import { identityHmac } from './identity-providers.mjs';
 const ONLINE_SESSION = 'ong_session';
 const HTTPS_SESSION = '__Host-ong-session';
 const MATCH_WAIT = 4000;
+const PRACTICE_WAIT = 1400;
 const MATCH_LIVE = 5000;
 const ROOM_LIFE = 90 * 60 * 1000;
 const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
@@ -13,6 +14,11 @@ const randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
 const digest = async value => hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const matchId = /^[a-f0-9]{24}$/;
+export const ECS_LIVE_PREFIX = 'ec5b1204';
+
+export async function ecsLiveSignature(key, action, id, at, token, body) {
+  return identityHmac(key, JSON.stringify(['ecs-live', action, id, at, token, await digest(body)]));
+}
 
 function response(value, status = 200, headers = {}) {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store',
@@ -84,6 +90,20 @@ function publicMatch(game, compact = false) {
   return { fighters: game.fighters.map(({ lastHit, frenzyHits, shape, ...pig }) =>
     compact ? pig : { ...pig, shape }), arena: game.arena, time: game.time,
     duration: game.duration, paused: !!game.paused, result: game.result, effects: game.effects, modeKey: game.modeKey };
+}
+
+async function saveMatchResult(db, room) {
+  const { game } = room.state;
+  const humans = game.fighters.filter(pig => !pig.bot);
+  room.state.rewards = Object.fromEntries(humans.filter(pig => pig.team === game.result.team)
+    .map(pig => [pig.id, WIN_FEED]));
+  await db.batch([
+    ...humans.map(pig => db.prepare("INSERT OR IGNORE INTO payouts(room_id,account_id,feed,rings) " +
+      "SELECT id,?,?,? FROM rooms WHERE id=? AND status='active'")
+      .bind(pig.id, room.state.rewards[pig.id] || 0, pig.ko, room.id)),
+    db.prepare("UPDATE rooms SET state=?,status='done',revision=revision+1 WHERE id=? AND status='active'")
+      .bind(JSON.stringify(room.state), room.id)
+  ]);
 }
 
 function advanceBattle(E, state, accountId, control, now, leaving) {
@@ -159,17 +179,7 @@ export class LiveRoom {
   }
 
   async settle(room) {
-    const { game } = room.state;
-    const humans = game.fighters.filter(pig => !pig.bot);
-    room.state.rewards = Object.fromEntries(humans.filter(pig => pig.team === game.result.team)
-      .map(pig => [pig.id, WIN_FEED]));
-    await this.db.batch([
-      ...humans.map(pig => this.db.prepare("INSERT OR IGNORE INTO payouts(room_id,account_id,feed,rings) " +
-        "SELECT id,?,?,? FROM rooms WHERE id=? AND status='active'")
-        .bind(pig.id, room.state.rewards[pig.id] || 0, pig.ko, room.id)),
-      this.db.prepare("UPDATE rooms SET state=?,status='done',revision=revision+1 WHERE id=? AND status='active'")
-        .bind(JSON.stringify(room.state), room.id)
-    ]);
+    await saveMatchResult(this.db, room);
     room.done = true;
     this.finishedAt = Date.now();
   }
@@ -208,6 +218,7 @@ export class LiveRoom {
         if (room.state.game.result) await this.sync(room, now);
       }
       const frame = publicMatch(room.state.game, true);
+      if (!room.done) frame.result = null;
       const step = globalThis.OngEngine.STEP;
       // Keep cues through a short gap so a skipped frame does not lose the impact or its sound.
       for (const effect of frame.effects) {
@@ -251,8 +262,13 @@ export class LiveRoom {
 
   connect(room, accountId, motion = false) {
     const [client, server] = Object.values(new WebSocketPair());
-    const session = { accountId, motion, last: 0, echo: null, pending: null, burst: 0 };
     server.accept();
+    this.attach(server, room, accountId, motion);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  attach(server, room, accountId, motion) {
+    const session = { accountId, motion, last: 0, echo: null, pending: null, burst: 0 };
     this.sockets.set(server, session);
     if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
     server.addEventListener('message', event => {
@@ -280,7 +296,17 @@ export class LiveRoom {
     };
     server.addEventListener('close', disconnect);
     server.addEventListener('error', disconnect);
-    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  update(room, accountId, body, action, now) {
+    if (!room.done && !room.state.game.result)
+      advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
+  }
+
+  snapshot(room, accountId, compact) {
+    const game = publicMatch(room.state.game, compact);
+    if (!room.done) game.result = null;
+    return { game, kind: room.kind, reward: room.state.rewards[accountId] || 0 };
   }
 
   async pauseCup(room, paused, now) {
@@ -316,7 +342,7 @@ export class LiveRoom {
     if (upgrade) return room.done ? response({ error: '比赛已结束。' }, 409)
       : this.connect(room, accountId, request.headers.get('X-Room-Format') === 'motion');
     if (!room.done) {
-      if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
+      this.update(room, accountId, body, action, now);
       await this.sync(room, now);
     }
     if (action === 'leave') {
@@ -335,7 +361,8 @@ export class LiveRoom {
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
-  return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}, liveRooms = null) {
+  return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}, liveRooms = null,
+      ecsLiveKey = '', ecsLiveEnabled = true) {
     const url = new URL(request.url);
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
@@ -366,6 +393,7 @@ export function createApi(engine, options = {}) {
     const legacyCookie = findCookie(ONLINE_SESSION);
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
     const cookie = bearer || findCookie(HTTPS_SESSION) || legacyCookie;
+    const newRoomId = () => ecsLiveKey && ecsLiveEnabled ? ECS_LIVE_PREFIX + randomHex(8) : randomHex(12);
     function rateLimit(bucket, windowMs) {
       const slot = Math.floor(now / windowMs);
       return statement("INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1) " +
@@ -382,6 +410,42 @@ export function createApi(engine, options = {}) {
       if (!/^[a-f0-9]{64}$/.test(cookie || '')) return null;
       return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
+    }
+    async function ecsLive() {
+      const [, id, action] = route;
+      if (!ecsLiveKey || method !== 'POST' || !matchId.test(id || '') || route.length !== 3) fail(404, '找不到服务。');
+      const proof = /^(\d{13})\.([a-f0-9]{64})$/.exec(request.headers.get('x-ong-live-proof') || '');
+      if (!proof || Math.abs(now - Number(proof[1])) > 30_000) fail(403, '对战服务校验失败。');
+      const raw = await requestText(request, 128 * 1024);
+      if (!equalHash(proof[2], await ecsLiveSignature(ecsLiveKey, action, id, proof[1], bearer || '', raw)))
+        fail(403, '对战服务校验失败。');
+      if (!id.startsWith(ECS_LIVE_PREFIX)) fail(421, '此房间使用原联机服务。');
+      if (action === 'authorize') {
+        if (!bearer) fail(401, '请先登录。');
+        const room = await one(`SELECT r.*,s.account_id,s.expires_at FROM sessions s
+          JOIN room_members m ON m.account_id=s.account_id JOIN rooms r ON r.id=m.room_id
+          WHERE s.token_hash=? AND s.expires_at>? AND r.id=? AND r.created_at>?`,
+        await digest(bearer), now, id, now - ROOM_LIFE);
+        if (!room) fail(403, '登录已过期或你尚未加入这个房间。');
+        if (room.status === 'waiting') fail(409, '比赛还未开始。');
+        return response({ id, accountId: room.account_id, expiresAt: room.expires_at, kind: room.kind,
+          createdAt: room.created_at, done: room.status === 'done', state: JSON.parse(room.state) });
+      }
+      if (action === 'leave') {
+        const { accountId } = JSON.parse(raw);
+        if (!matchId.test(accountId || '')) fail(400, '账号无效。');
+        await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', accountId, id);
+        return response({ ok: true });
+      }
+      if (action === 'settle') {
+        const state = JSON.parse(raw);
+        const current = await one('SELECT status,state FROM rooms WHERE id=?', id);
+        if (!current || current.status === 'waiting' || !state.game?.result) fail(409, '房间无法结算。');
+        if (current.status === 'done') return response({ ok: true, rewards: JSON.parse(current.state).rewards });
+        await saveMatchResult(db, { id, state });
+        return response({ ok: true, rewards: state.rewards });
+      }
+      fail(404, '找不到服务。');
     }
     async function session(account, status, client, clearedBucket = '') {
       const token = randomHex(32);
@@ -616,12 +680,29 @@ export function createApi(engine, options = {}) {
         lineup: game.fighters.map(p => ({ id: p.id, name: p.name, team: p.team, bot: p.bot,
           shape: p.shape, coat: p.coat, level: levels.get(p.id) ?? 1 })) };
     }
-    async function roomView(room, known = '') {
-      if (room.status !== 'waiting' && known) return { id: room.id, status: room.status };
+    async function liveLaunch(room, accountId) {
+      if (!ecsLiveKey || !accountId || !room?.id.startsWith(ECS_LIVE_PREFIX) || room.status === 'waiting') return;
+      const data = JSON.stringify({ id: room.id, accountId, kind: room.kind, createdAt: room.created_at,
+        done: room.status === 'done', state: JSON.parse(room.state) });
+      const at = String(now);
+      return { at, data, proof: await ecsLiveSignature(ecsLiveKey, 'launch', room.id, at, cookie, data) };
+    }
+    async function assignedRoom(id, accountId) {
+      if (!id?.startsWith(ECS_LIVE_PREFIX)) return { id };
+      const room = await one('SELECT * FROM rooms WHERE id=?', id);
+      return { id, launch: await liveLaunch(room, accountId) };
+    }
+    async function roomView(room, known = '', accountId) {
+      if (room.kind === 'friends' && room.status === 'done') {
+        const next = await one('SELECT next_id FROM room_rematches WHERE previous_id=?', room.id);
+        if (next) return { id: room.id, status: 'rematch', nextId: next.next_id };
+      }
+      const launch = await liveLaunch(room, accountId);
+      if (room.status === 'active' && known) return { id: room.id, status: room.status, launch };
       const accounts = await members(room);
       const version = (await digest(JSON.stringify(accounts.map(a => [a.id, a.team, a.display_name, a.shape, a.pig_level])))).slice(0, 16);
-      if (version === known) return { id: room.id, status: room.status, version };
-      return { ...roomSummary(room, accounts), version };
+      if (version === known && room.status === 'waiting') return { id: room.id, status: room.status, version };
+      return { ...roomSummary(room, accounts), version, launch };
     }
     async function matchmaking(me, body) {
       if (route.length === 2 && route[1] === 'cancel') {
@@ -629,14 +710,14 @@ export function createApi(engine, options = {}) {
         if (removed.meta.changes) return response({ cancelled: true });
         const assigned = await one(`SELECT m.room_id AS id FROM matchmaking m JOIN rooms r ON r.id=m.room_id
           WHERE m.account_id=? AND r.status='active' AND r.created_at>?`, me.id, now - ROOM_LIFE);
-        return response(assigned || { cancelled: true });
+        return response(assigned ? await assignedRoom(assigned.id, me.id) : { cancelled: true });
       }
       const { mode, kind } = body;
       if (route.length !== 1 || !Object.hasOwn(E.MODES, mode) || !['practice', 'cup'].includes(kind))
         fail(400, '请选择有效的匹配玩法。');
       const assigned = await one(`SELECT m.room_id AS id FROM matchmaking m JOIN rooms r ON r.id=m.room_id
         WHERE m.account_id=? AND r.status='active' AND r.created_at>?`, me.id, now - ROOM_LIFE);
-      if (assigned) return response(assigned);
+      if (assigned) return response(await assignedRoom(assigned.id, me.id));
       if (body.poll !== true) await limit('matchmaking:' + me.id, 30, 60_000);
       const ticket = await one(`INSERT INTO matchmaking(account_id,mode,kind,joined_at,last_seen)
         VALUES (?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
@@ -648,7 +729,7 @@ export function createApi(engine, options = {}) {
         RETURNING joined_at`, me.id, mode, kind, now, now, now - MATCH_LIVE, now - ROOM_LIFE);
       if (!ticket) {
         const updated = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
-        return response(updated || { waiting: true });
+        return response(updated?.id ? await assignedRoom(updated.id, me.id) : { waiting: true });
       }
       const size = E.MODES[mode].slots;
       const waiting = await all(`SELECT q.account_id,q.joined_at,a.*
@@ -656,8 +737,9 @@ export function createApi(engine, options = {}) {
         WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=?
         ORDER BY q.joined_at,q.account_id LIMIT ?`, mode, kind, now - MATCH_LIVE, size);
       const cupSolo = kind === 'cup' && waiting.length === 1;
-      if ((waiting.length >= 2 || cupSolo) && (waiting.length === size || waiting[0].joined_at <= now - MATCH_WAIT)) {
-        const id = randomHex(12);
+      const wait = kind === 'practice' ? PRACTICE_WAIT : MATCH_WAIT;
+      if ((waiting.length >= 2 || cupSolo) && (waiting.length === size || waiting[0].joined_at <= now - wait)) {
+        const id = newRoomId();
         const roster = waiting.map((account, index) => ({
           id: account.id, name: account.display_name, profile: profile(account), team: index % (E.MODES[mode].teams || 1)
         }));
@@ -678,9 +760,9 @@ export function createApi(engine, options = {}) {
             AND EXISTS(SELECT 1 FROM rooms WHERE id=?)`, id, ...ids, id)
         ]);
         const status = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
-        if (status?.id) return response(status);
+        if (status?.id) return response(await assignedRoom(status.id, me.id));
       }
-      if (kind === 'practice' && waiting.length === 1 && waiting[0].id === me.id && ticket.joined_at <= now - MATCH_WAIT) {
+      if (kind === 'practice' && waiting.length === 1 && waiting[0].id === me.id && ticket.joined_at <= now - wait) {
         const removed = await run(`DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL
           AND mode=? AND kind=? AND joined_at=? AND NOT EXISTS(SELECT 1 FROM matchmaking q
             WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=? AND q.account_id<>?)`,
@@ -740,7 +822,7 @@ export function createApi(engine, options = {}) {
       if (route.length === 1 && method === 'POST') {
         if (!Object.hasOwn(E.MODES, body.mode)) fail(400, '请选择有效的对局模式。');
         await limit('rooms:' + me.id, 12, 15 * 60_000);
-        const id = randomHex(12);
+        const id = newRoomId();
         await db.batch([
           statement('INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)', id, me.id, body.mode, now),
           statement('INSERT INTO room_members(room_id,account_id,joined_at) VALUES (?,?,?)', id, me.id, now)
@@ -765,7 +847,7 @@ export function createApi(engine, options = {}) {
       const mode = E.MODES[room.mode];
       const max = mode.slots, teamSize = mode.teams ? max / mode.teams : max;
       if (action === 'join' && method === 'POST') {
-        if (membership) return response(body.summary === true ? await roomView(room) : { id });
+      if (membership) return response(body.summary === true ? await roomView(room, '', me.id) : { id });
         const joined = await run("WITH available(team) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2), " +
           "seat AS (SELECT t.team,count(m.account_id) AS occupied FROM available t " +
           "LEFT JOIN room_members m ON m.room_id=? AND m.team=t.team WHERE t.team<? " +
@@ -779,7 +861,24 @@ export function createApi(engine, options = {}) {
         return response(body.summary === true ? await roomView(room) : { id });
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
-      if (route.length === 2 && method === 'GET') return response(await roomView(room, url.searchParams.get('version') || ''));
+      if (action === 'rematch' && method === 'POST') {
+        if (!host || room.kind !== 'friends' || room.status !== 'done') fail(403, '请由房主在结算后继续。');
+        const existing = await one('SELECT next_id FROM room_rematches WHERE previous_id=?', id);
+        if (existing) return response({ id: existing.next_id });
+        const nextMode = body.mode || room.mode;
+        if (!Object.hasOwn(E.MODES, nextMode)) fail(400, '请选择有效规模。');
+        const accounts = await members(room);
+        if (accounts.length > E.MODES[nextMode].slots) fail(409, '当前人数超出所选规模。');
+        const nextId = newRoomId();
+        await db.batch([
+          statement("INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)", nextId, me.id, nextMode, now),
+          ...accounts.map((account, index) => statement('INSERT INTO room_members(room_id,account_id,joined_at,team) VALUES (?,?,?,?)',
+            nextId, account.id, now + index, index % (E.MODES[nextMode].teams || 1))),
+          statement('INSERT INTO room_rematches VALUES (?,?)', id, nextId)
+        ]);
+        return response({ id: nextId });
+      }
+      if (route.length === 2 && method === 'GET') return response(await roomView(room, url.searchParams.get('version') || '', me.id));
       if (action === 'pause' && method === 'POST') {
         if (room.kind !== 'cup' || room.status !== 'active') fail(409, '仅限单人大赛暂停。');
         const state = JSON.parse(room.state);
@@ -825,7 +924,7 @@ export function createApi(engine, options = {}) {
           AND status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=?)=?`,
         JSON.stringify(state), id, id, accounts.length);
         if (!saved.meta.changes) fail(409, '房间有新成员或已经开局，请刷新房间。');
-        return response({ id });
+        return response({ id, launch: await liveLaunch({ ...room, status: 'active', state: JSON.stringify(state) }, me.id) });
       }
       fail(404, '没有这个房间操作。');
     }
@@ -835,6 +934,9 @@ export function createApi(engine, options = {}) {
       }
       const origin = request.headers.get('origin');
       if (method === 'POST' && origin && origin !== url.origin) fail(403, '请求来源无效。');
+      if (route[0] === 'ecs-live') return await ecsLive();
+      if (route.length === 3 && route[0] === 'rooms' && route[1].startsWith(ECS_LIVE_PREFIX) &&
+          ['input', 'stream', 'leave', 'pause'].includes(route[2])) fail(421, '请从 8082 试玩入口进入这个房间。');
       if (liveRooms && method === 'GET' && route.length === 3 && route[0] === 'rooms' &&
           route[2] === 'stream' && matchId.test(route[1])) {
         if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') fail(426, '需要 WebSocket 连接。');
@@ -933,25 +1035,31 @@ export function createApi(engine, options = {}) {
   };
 }
 
-async function readJson(request) {
-  const type = request.headers.get('content-type') || '';
-  if (!type.startsWith('application/json')) fail(415, '请发送 JSON。');
+async function requestText(request, maxBytes) {
   const reader = request.body?.getReader();
-  if (!reader) return {};
+  if (!reader) return '';
   const decoder = new TextDecoder();
   let text = '', length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     length += value.byteLength;
-    if (length > 8192) {
+    if (length > maxBytes) {
       await reader.cancel();
       fail(413, '请求太大。');
     }
     text += decoder.decode(value, { stream: true });
   }
+  return text + decoder.decode();
+}
+
+async function readJson(request) {
+  const type = request.headers.get('content-type') || '';
+  if (!type.startsWith('application/json')) fail(415, '请发送 JSON。');
+  const text = await requestText(request, 8192);
+  if (!text && !request.body) return {};
   try {
-    const data = JSON.parse(text + decoder.decode());
+    const data = JSON.parse(text);
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch { /* Handled as invalid JSON below. */ }
   fail(400, '数据格式错误。');

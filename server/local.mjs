@@ -36,6 +36,7 @@ const identityMigration = await readFile(resolve(root, 'drizzle', '0004_identity
 const matchmakingMigration = await readFile(resolve(root, 'drizzle', '0005_matchmaking.sql'), 'utf8');
 const levelMigration = await readFile(resolve(root, 'drizzle', '0006_pig_level.sql'), 'utf8');
 const tutorialMigration = await readFile(resolve(root, 'drizzle', '0007_tutorial_gifts.sql'), 'utf8');
+const rematchMigration = await readFile(resolve(root, 'drizzle', '0008_room_rematch.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -69,6 +70,10 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 8) {
     sqlite.exec(tutorialMigration);
     sqlite.exec('PRAGMA user_version=8');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 9) {
+    sqlite.exec(rematchMigration);
+    sqlite.exec('PRAGMA user_version=9');
   }
   sqlite.exec('COMMIT');
 } catch (error) {
@@ -128,7 +133,7 @@ createServer(async (req, res) => {
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const request = new Request(url, { method: req.method, headers,
         ...(hasBody ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
-      const response = await gameApi(request, db, pepper, legacyPeppers, '', identities);
+      const response = await gameApi(request, db, pepper, legacyPeppers, '', identities, null, process.env.ONG_ECS_LIVE_KEY);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) Readable.fromWeb(response.body).pipe(res);
       else res.end();

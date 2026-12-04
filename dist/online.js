@@ -25,6 +25,7 @@
   const binding = $('signup-binding'), unboundWarning = $('unbound-warning');
   let phoneAuth = false, phoneMode = 'login';
   const legacyName = 'pig-ong-remembered-name';
+  const rememberedLogin = 'pig-ong-remembered-login';
   const rememberLogin = $('remember-login');
   const standalone = $('online-top-link');
   if (location.protocol !== 'file:') standalone.href = new URL('/', location.href).href;
@@ -400,6 +401,7 @@
   }
 
   let roomPaint = '', inviteFromFriends = '', shownRoom;
+  let rosterFrame = 0;
   const lobbyKeys = new Map();
   function paintRows(id, items, build, empty) {
     const key = JSON.stringify(items);
@@ -418,12 +420,14 @@
     const key = JSON.stringify(room.lineup);
     if (roomPaint !== key) {
       roomPaint = key;
+      cancelAnimationFrame(rosterFrame);
+      const previews = [];
       $('room-roster').replaceChildren(...room.lineup.map(pig => {
         const card = document.createElement('li'), canvas = document.createElement('canvas');
         canvas.width = 140;
         canvas.height = 90;
         canvas.setAttribute('aria-label', pig.name + ' 的猪猪');
-        OngView.portrait(canvas, { ...pig.shape, color: pig.coat || pig.shape.color });
+        previews.push([canvas, { ...pig.shape, color: pig.coat || pig.shape.color }]);
         const label = document.createElement('strong'), detail = document.createElement('small');
         label.textContent = pig.name;
         detail.textContent = 'Lv. ' + (pig.id === me.id ? Math.max(OngGame.localLevel(), pig.level) : pig.level) +
@@ -432,6 +436,13 @@
         card.append(canvas, label, detail);
         return card;
       }));
+      const paintPreview = () => {
+        if (!dialog.open || roomId !== room.id) { roomPaint = ''; return; }
+        const next = previews.shift();
+        if (next) OngView.portrait(...next);
+        if (previews.length) rosterFrame = requestAnimationFrame(paintPreview);
+      };
+      rosterFrame = requestAnimationFrame(paintPreview);
     }
     const friends = (hall?.friends || []).filter(f => f.accepted && !room.members.some(p => p.id === f.id));
     forms.invite.hidden = !isHost || !friends.length || room.members.length >= mode.slots;
@@ -447,14 +458,17 @@
     const desired = squads ? teamNames.slice(0, mode.teams) : [];
     if (team.options.length !== desired.length) team.replaceChildren(...desired.map((name, i) => option(i, name)));
     $('room-start').hidden = !isHost;
+    $('room-start').textContent = room.status === 'done' ? '再来一把' : '房主开赛';
     $('room-start').disabled = room.members.length < 2;
     if (!isHost) $('room-members').textContent += ' · 等待房主开赛';
   }
 
   function acceptRoom(room) {
     if (room.id !== roomId || !dialog.open) return;
+    if (room.status === 'rematch') { void enter(room.nextId); return; }
+    if (room.status === 'done') { buildRoom(room); return; }
     if (room.status === 'active' || room.status === 'done') {
-      beginMatch(room.id);
+      beginMatch(room.id, room.launch);
       return;
     }
     if (room.lineup) {
@@ -581,10 +595,10 @@
     }
   }
 
-  function beginMatch(id) {
+  function beginMatch(id, launch) {
     if (match) return;
     const previous = detached.get(id);
-    match = previous || { id, account: me, failures: 0, edges: {}, first: true };
+    match = previous || { id, account: me, failures: 0, edges: {}, first: true, launch };
     detached.delete(id);
     if (dialog.open) dialog.close();
     OngGame.onlineConnecting();
@@ -593,6 +607,23 @@
 
   function playing(active) {
     return active === match || detached.get(active.id) === active;
+  }
+
+  async function awaitFriendRound(id) {
+    if (!inside || match || roomId !== id) return;
+    try {
+      const room = await request('rooms/' + id);
+      if (match || roomId !== id) return;
+      if (room.status === 'rematch') {
+        roomId = room.nextId;
+        roomVersion = '';
+        id = room.nextId;
+      } else if (room.status === 'active') {
+        beginMatch(id, room.launch);
+        return;
+      }
+    } catch { /* Retry while this room remains selected. */ }
+    setTimeout(() => awaitFriendRound(id), 1600);
   }
 
   function applySnapshot(active, data, latency) {
@@ -611,7 +642,8 @@
     }
     if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency, active.id);
     if (!data.game.result) return false;
-    if (active === match) { match = null; roomId = null; }
+    if (active === match) { match = null; if (data.kind !== 'friends') roomId = null; }
+    if (data.kind === 'friends' && roomId === active.id) setTimeout(() => awaitFriendRound(active.id), 1600);
     detached.delete(active.id);
     return true;
   }
@@ -675,10 +707,12 @@
     const input = active.first || active !== match ? {} : OngGame.readInput();
     input.compact = !!active.shapes;
     input.ticket = active.ticket;
+    if (active.launch) input.launch = active.launch;
     input.fart ||= active.edges.fart;
     input.boost ||= active.edges.boost;
     try {
       const data = await request('rooms/' + active.id + '/input', input);
+      active.launch = null;
       if (applySnapshot(active, data, performance.now() - sentAt)) return;
       if (active.ticket && (!active.triedStream || performance.now() >= active.retryStreamAt) && typeof WebSocket === 'function') {
         startStream(active);
@@ -916,14 +950,14 @@
         if (finding !== ticket) return;
         if (result.id) {
           closeQueue(ticket);
-          beginMatch(result.id);
+          beginMatch(result.id, result.launch);
         } else if (result.fallback && !ticket.stopping) {
           closeQueue(ticket);
           if (fallback) fallback();
           else OngGame.notify("大赛需要连接服务器，请重新匹配。");
         } else if (!ticket.stopping) {
           queueNote.textContent = modes[mode].label + ' · 已找到 ' + (result.found || 1) + ' / ' + modes[mode].slots + ' 位玩家';
-          ticket.timer = setTimeout(poll, 1050);
+          ticket.timer = setTimeout(poll, kind === 'practice' ? 550 : 1050);
         }
       } catch (error) {
         if (!closeQueue(ticket)) return;
@@ -945,7 +979,7 @@
     if (finding !== ticket) return;
     try {
       const result = await request('matchmaking/cancel', {});
-      if (closeQueue(ticket) && result.id) beginMatch(result.id);
+      if (closeQueue(ticket) && result.id) beginMatch(result.id, result.launch);
     } catch (error) {
       if (error.status === 401) return requireLogin('登录已过期，请重新登录。');
       ticket.stopping = cancelQueue.disabled = false;
@@ -985,9 +1019,18 @@
     });
   };
   $('room-start').onclick = () => actionWith($('room-start'), async () => {
-    const id = roomId;
-    await request('rooms/' + id + '/start', {});
-    beginMatch(id);
+    let id = roomId;
+    if (shownRoom?.status === 'done') {
+      const next = await request('rooms/' + id + '/rematch', { mode: forms.room.elements.mode.value });
+      id = next.id;
+      await enter(id);
+    }
+    const { launch } = await request('rooms/' + id + '/start', {});
+    beginMatch(id, launch);
+  });
+  window.addEventListener('ong-friend-rematch', () => {
+    showRooms();
+    if (roomId) void enter(roomId);
   });
   function syncLevel() {
     const level = OngGame.localLevel();

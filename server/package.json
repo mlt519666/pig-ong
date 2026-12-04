@@ -1,0 +1,5 @@
+{
+  "name": "pig-ong-realtime",
+  "private": true,
+  "dependencies": { "ws": "8.23.1" }
+}

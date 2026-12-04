@@ -56,6 +56,11 @@
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
+        <aside id="friend-notice" class="friend-notice" hidden>
+          <p id="friend-notice-text" role="status"></p>
+          <button id="friend-notice-open" class="icon-button" type="button">查看</button>
+          <button id="friend-notice-close" class="icon-button" type="button" aria-label="关闭通知">×</button>
+        </aside>
         <div id="move-stick" class="move-stick" role="img" aria-label="移动摇杆">
           <span class="stick-knob" aria-hidden="true"></span>
         </div>
@@ -94,7 +99,7 @@
       <h2 id="rotate-title">横过来，开打！</h2>
       <p id="rotate-help">横屏能留出更大的擂台和操作空间。</p>
       <div class="side-actions">
-        <button id="landscape-fullscreen" class="primary" type="button">横屏全屏</button>
+        <button id="landscape-fullscreen" class="primary" type="button">切换横屏</button>
         <button id="keep-portrait" class="secondary" type="button">继续当前方向</button>
       </div>
     </div>
@@ -180,11 +185,6 @@
         <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
-  <aside id="friend-notice" class="friend-notice" hidden>
-    <p id="friend-notice-text" role="status"></p>
-    <button id="friend-notice-open" class="icon-button" type="button">查看</button>
-    <button id="friend-notice-close" class="icon-button" type="button" aria-label="关闭通知">×</button>
-  </aside>
   <dialog id="online-dialog">
     <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭" hidden>×</button></div>
     <p id="online-status" role="status"></p>

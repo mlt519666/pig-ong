@@ -283,9 +283,8 @@ function layer(canvas) {
   let arenaName, arenaSize, arenaStretch;
   let viewWidth = 0, viewHeight = 0;
   const measure = () => {
-    const rect = canvas.getBoundingClientRect();
-    viewWidth = rect.width;
-    viewHeight = rect.height;
+    viewWidth = canvas.clientWidth;
+    viewHeight = canvas.clientHeight;
   };
   measure();
   const observer = new ResizeObserver(measure);

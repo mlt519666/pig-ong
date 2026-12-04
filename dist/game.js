@@ -46,6 +46,13 @@
   const onlineEffects = new Map();
   const stage = $('arena');
   const stagePanel = $('stage');
+  const forcedLandscape = () => document.documentElement.classList.contains('game-landscape');
+  const pointerPoint = event => forcedLandscape() ? { x: event.clientY, y: -event.clientX } :
+    { x: event.clientX, y: event.clientY };
+  function controlRect(element) {
+    const rect = element.getBoundingClientRect();
+    return forcedLandscape() ? { left: rect.top, top: -rect.right, width: rect.height, height: rect.width } : rect;
+  }
   const stick = $('move-stick');
   const knob = stick.firstElementChild;
   const transparency = $('stick-opacity');
@@ -137,9 +144,10 @@
     window.OngOnline?.sendMovement();
   }
   function moveStick(event) {
-    const dx = event.clientX - stickPointer.x, dy = event.clientY - stickPointer.y;
+    const { x, y } = pointerPoint(event);
+    const dx = x - stickPointer.x, dy = y - stickPointer.y;
     if (editingSkills) {
-      const rect = stagePanel.getBoundingClientRect();
+      const rect = controlRect(stagePanel);
       if (!rect.width || !rect.height) return;
       stickLayout.x = clamp((dx - rect.left) / rect.width, 0, 1);
       stickLayout.y = clamp((dy - rect.top) / rect.height, 0, 1);
@@ -157,10 +165,11 @@
       (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     if (editingSkills) { controlTarget.value = 'stick'; paintStick(); }
-    const rect = stick.getBoundingClientRect();
+    const rect = controlRect(stick);
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-    stickPointer = { id: event.pointerId, x: editingSkills ? event.clientX - x : x,
-      y: editingSkills ? event.clientY - y : y, radius: rect.width * .28 };
+    const point = pointerPoint(event);
+    stickPointer = { id: event.pointerId, x: editingSkills ? point.x - x : x,
+      y: editingSkills ? point.y - y : y, radius: rect.width * .28 };
     stick.setPointerCapture(event.pointerId);
     if (!editingSkills) moveStick(event);
   });
@@ -195,8 +204,7 @@
   paintStick();
 
   function fitArena(arena) {
-    const rect = stage.getBoundingClientRect?.();
-    return { ...arena, widthScale: rect?.height ? clamp(rect.width / rect.height, 1, 4) : 1 };
+    return { ...arena, widthScale: stage.clientHeight ? clamp(stage.clientWidth / stage.clientHeight, 1, 4) : 1 };
   }
   game.arena = fitArena(game.arena);
 
@@ -224,19 +232,21 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       skill.setPointerCapture(event.pointerId);
-      const rect = skill.getBoundingClientRect();
+      const rect = controlRect(skill);
+      const { x, y } = pointerPoint(event);
       skillPointer = { id, pointer: event.pointerId,
-        x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 };
+        x: x - rect.left - rect.width / 2, y: y - rect.top - rect.height / 2 };
       controlTarget.value = id;
       paintStick();
     }, true);
     skill.addEventListener('pointermove', event => {
       if (skillPointer?.id !== id || skillPointer.pointer !== event.pointerId) return;
-      const rect = stage.getBoundingClientRect();
+      const rect = controlRect(stage);
       if (!rect.width || !rect.height) return;
+      const { x, y } = pointerPoint(event);
       const layout = id === 'spin' ? spinLayout : fartLayout;
-      layout.x = clamp((event.clientX - rect.left - skillPointer.x) / rect.width, 0, 1);
-      layout.y = clamp((event.clientY - rect.top - skillPointer.y) / rect.height, 0, 1);
+      layout.x = clamp((x - rect.left - skillPointer.x) / rect.width, 0, 1);
+      layout.y = clamp((y - rect.top - skillPointer.y) / rect.height, 0, 1);
       paintStick();
     });
     const stop = event => {
@@ -253,16 +263,26 @@
   const fullscreen = $('fullscreen-button');
   const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
   let optedOut = false, priorPortrait = null, orientationFrame = 0, orientationTimer = 0;
+  function forceLandscape(value) {
+    if (forcedLandscape() === value) return;
+    document.documentElement.classList.toggle('game-landscape', value);
+    resetInput();
+    if (phase === 'idle') game.arena = fitArena(game.arena);
+    nextRender = 0;
+  }
   function paintOrientation() {
     orientationFrame = 0;
     const portrait = isTouchPortrait();
     if (portrait !== priorPortrait) {
       priorPortrait = portrait;
-      if (!portrait) optedOut = false;
+      if (!portrait) { optedOut = false; forceLandscape(false); }
       resetInput();
       if (phase === 'idle') game.arena = fitArena(game.arena);
     }
-    $('rotate-screen').hidden = !portrait || optedOut || phase === 'active';
+    $('rotate-screen').hidden = !portrait || optedOut || forcedLandscape() || phase === 'active';
+    const active = Boolean(fullElement()) || forcedLandscape();
+    fullscreen.textContent = forcedLandscape() ? '退出横屏' : active ? '退出全屏' : '全屏';
+    fullscreen.setAttribute('aria-pressed', String(active));
   }
   function refreshOrientation() {
     if (!orientationFrame) orientationFrame = requestAnimationFrame(paintOrientation);
@@ -278,20 +298,22 @@
     if (isTouchPortrait()) {
       try { await window.screen.orientation?.lock?.('landscape'); } catch { /* Physical rotation remains available. */ }
     }
+    if (isTouchPortrait()) forceLandscape(true);
     refreshOrientation();
   }
   fullscreen.onclick = async () => {
     try {
-      if (fullElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      else await enterLandscape();
+      if (forcedLandscape() || fullElement()) {
+        optedOut = true;
+        forceLandscape(false);
+        if (fullElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        refreshOrientation();
+      } else await enterLandscape();
     } catch {
       say(isTouchPortrait() ? '请关闭方向锁后横放设备。' : '浏览器当前无法切换全屏。');
     }
   };
   function paintFullscreen() {
-    const active = Boolean(fullElement());
-    fullscreen.textContent = active ? '退出全屏' : '全屏';
-    fullscreen.setAttribute('aria-pressed', String(active));
     refreshOrientation();
   }
   document.addEventListener('fullscreenchange', paintFullscreen);
@@ -302,14 +324,7 @@
   viewport?.addEventListener('resize', refreshOrientation);
   touch.addEventListener?.('change', refreshOrientation);
   $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
-  $('landscape-fullscreen').onclick = async () => {
-    await enterLandscape();
-    if (isTouchPortrait()) {
-      optedOut = true;
-      paintOrientation();
-      say('可继续竖屏玩。若要横屏，请关闭系统方向锁后横放设备。');
-    }
-  };
+  $('landscape-fullscreen').onclick = enterLandscape;
   paintOrientation();
 
 
@@ -678,8 +693,8 @@
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
         (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
-      kind === 'friends' ? '回好友大厅' : '再匹配一局',
-      kind === 'friends' ? () => $('online-button').click() : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
+      kind === 'friends' ? '再来一把 / 房间设置' : '再匹配一局',
+      kind === 'friends' ? () => window.dispatchEvent(new Event('ong-friend-rematch')) : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
     if (kind === 'cup') {
       $('cup').textContent = '回到练习';
       $('cup').onclick = showIdle;
@@ -911,11 +926,13 @@
     e.preventDefault();
     swipeTail = null;
     stage.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0, turn: 0, a: null };
+    const { x, y } = pointerPoint(e);
+    drag = { id: e.pointerId, ox: x, oy: y, x: 0, y: 0, turn: 0, a: null };
   });
   stage.addEventListener('pointermove', (e) => {
     if (!drag || drag.id !== e.pointerId) return;
-    const dx = e.clientX - drag.ox, dy = e.clientY - drag.oy;
+    const { x, y } = pointerPoint(e);
+    const dx = x - drag.ox, dy = y - drag.oy;
     const distance = Math.hypot(dx, dy);
     if (distance < 3) {
       drag.x = drag.y = 0;
@@ -932,8 +949,8 @@
       drag.turn = 0;
     }
     if (distance > 45) {
-      drag.ox = e.clientX - drag.x * 45;
-      drag.oy = e.clientY - drag.y * 45;
+      drag.ox = x - drag.x * 45;
+      drag.oy = y - drag.y * 45;
     }
     window.OngOnline?.sendMovement();
   });
@@ -1079,9 +1096,10 @@
     };
   });
   function sculptPoint(e) {
-    const r = sculpt.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width * sculpt.width;
-    const y = (e.clientY - r.top) / r.height * sculpt.height;
+    const r = controlRect(sculpt);
+    const point = pointerPoint(e);
+    const x = (point.x - r.left) / r.width * sculpt.width;
+    const y = (point.y - r.top) / r.height * sculpt.height;
     if (x < 0 || y < 0 || x > sculpt.width || y > sculpt.height) return null;
     return { x: (x - sculptView.x) / sculptView.scale - OngEngine.rearOffset(draft),
       y: (y - sculptView.y) / sculptView.scale };
