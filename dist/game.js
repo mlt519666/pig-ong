@@ -356,18 +356,26 @@
     }
   }
 
-  function queueCup() {
-    if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
-    const rules = $('scoring-dialog');
+  const seenMatchRules = new Set();
+
+  function confirmMatchRules(id, startMatch) {
+    if (seenMatchRules.has(id)) return startMatch();
+    const rules = $(id);
     rules.returnValue = '';
     rules.addEventListener('close', () => {
-      if (rules.returnValue === 'start') window.OngOnline.findMatch($('practice-mode').value, 'cup');
+      if (rules.returnValue === 'start') startMatch();
     }, { once: true });
     rules.showModal();
+    seenMatchRules.add(id);
+  }
+
+  function queueCup() {
+    if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+    confirmMatchRules('scoring-dialog', () => window.OngOnline.findMatch($('practice-mode').value, 'cup'));
   }
 
   function queuePractice() {
-    window.OngOnline.findMatch($('practice-mode').value, 'practice', beginPractice);
+    confirmMatchRules('practice-notice', () => window.OngOnline.findMatch($('practice-mode').value, 'practice', beginPractice));
   }
 
   function startCup() {
@@ -538,7 +546,8 @@
 
   function correctPrediction(pig, joining, latency) {
     const target = { ...pig }, input = heldInput();
-    OngEngine.predictMotion(target, input, Math.min(.16, .024 + latency / 2000));
+    const contact = game.time - Math.max(pig.rearKick?.at ?? -1, pig.contactAt ?? -1) < .13;
+    OngEngine.predictMotion(target, input, contact ? 0 : Math.min(.13, .024 + latency / 2000));
     if (joining || !prediction) {
       prediction = target;
       correctionX = correctionY = 0;
@@ -661,11 +670,13 @@
     if (game.result) {
       const progress = clamp((now - resultAt) / 160, 0, 1);
       if (!endPose || progress >= 1) return game;
-      return { ...game, fighters: game.fighters.map(pig => {
+      const fighters = game.fighters.map(pig => {
         const from = endPose.get(pig.id) || pig;
         return { ...pig, x: from.x + (pig.x - from.x) * progress,
           y: from.y + (pig.y - from.y) * progress, a: from.a + OngEngine.angle(pig.a - from.a) * progress };
-      }) };
+      });
+      OngEngine.keepApart(fighters);
+      return { ...game, fighters };
     }
     const newest = snapshots.at(-1);
     if (!newest) return game;
@@ -681,7 +692,7 @@
     const duration = after.time - before.time;
     const blend = duration ? clamp((visualClock - before.time) / duration, 0, 1) : 0;
     const extra = clamp(visualClock - after.time, 0, .045);
-    return { ...game, visualTime: visualClock, fighters: game.fighters.map(p => {
+    const fighters = game.fighters.map(p => {
       if (p.id === game.self && prediction && !p.out) {
         return { ...p, x: prediction.x, y: prediction.y, a: prediction.a,
           vx: prediction.vx, vy: prediction.vy, gait: prediction.gait };
@@ -696,7 +707,10 @@
         a: from.a + arc * blend + to.turn * pushAhead,
         impact: from.impact + (to.impact - from.impact) * blend,
         gait: from.gait + (to.gait - from.gait) * blend };
-    }) };
+    });
+    // Local prediction and delayed opponents may otherwise occupy the same space between server frames.
+    OngEngine.keepApart(fighters.filter(p => !p.out));
+    return { ...game, visualTime: visualClock, fighters };
   }
 
   function tick(now) {
@@ -958,7 +972,7 @@
     $('leave-spectate').hidden = true;
     setAvailability(false);
     renderCupControls();
-    overlay('READY TO ONG?', '屁股准备好了吗？', '拖动猪猪屁股，朝对手顶过去！', '开打！', queuePractice);
+    overlay('READY TO ONG?', '屁股准备好了吗？', '拖动猪猪屁股，朝对手顶过去！', '练习ong!', queuePractice);
   }
 
   const fields = ['length', 'width', 'curl', 'color'];
@@ -1179,6 +1193,7 @@
     canTutorial: () => phase !== "active",
     readInput,
     useAccount,
+    resetMatchRules: () => seenMatchRules.clear(),
     onlineConnecting: () => setAvailability(true),
     localShape: () => copyShape(profile.shape),
     endOnline: showIdle,

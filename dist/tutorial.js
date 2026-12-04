@@ -99,11 +99,11 @@
 
   function animateRank(seconds) {
     for (const [index, pig] of fightersOnStage.entries()) {
-      const elapsed = seconds - index * 2;
+      const elapsed = seconds - index;
       pig.demoHidden = elapsed < 0;
       pig.demoLift = Math.max(0, 65 * (1 - elapsed / .38));
     }
-    note(Math.min(fightersOnStage.length, 1 + Math.floor(seconds / 2)) + ' / ' + fightersOnStage.length +
+    note(Math.min(fightersOnStage.length, 1 + Math.floor(seconds)) + ' / ' + fightersOnStage.length +
       ' 位上榜 · 只计 Ong 大赛');
   }
 
@@ -142,19 +142,24 @@
       player.demoScale = 1.19;
     }
     if (visual === 'rank') {
-      const colors = ['#ef9bb9','#b596ee','#ffd072','#7ddbc7','#89baff','#eea580','#c5df88'];
-      const scores = [27, 22, 19, 15, 12, 9, 6];
-      fightersOnStage = draft.fighters.slice(0, scores.length);
+      const colors = ['#ef9bb9','#b596ee','#ffd072','#7ddbc7','#89baff','#eea580','#c5df88','#f7d7ed','#ffc99a'];
+      const scores = [47, 43, 41, 36, 35, 31, 28, 25, 22, 19, 17, 15, 12, 10, 8, 6, 4, 2];
+      draft.arena = { ...E.nextArena(null, () => .26), size: 1.64, widthScale: E.clamp(arena.widthScale, 1.8, 2.65) };
+      const halfWidth = draft.arena.points[0].x * draft.arena.size * draft.arena.widthScale;
+      const halfDepth = draft.arena.points[0].y * draft.arena.size;
+      fightersOnStage = scores.map((score, index) => ({
+        ...draft.fighters[index % draft.fighters.length], id: 'rank-' + index, demoScore: score
+      }));
+      draft.fighters = fightersOnStage;
       for (const [index, pig] of fightersOnStage.entries()) {
-        const back = index < 4;
-        pig.x = (back ? index - 1.5 : index - 5) * 103;
-        pig.y = back ? -90 : 68;
-        pig.a = -.24 + index % 3 * .48;
-        pig.demoScore = scores[index];
-        pig.demoScale = .83 + index % 4 * .12;
-        pig.coat = colors[index];
-        pig.shape = { ...pig.shape, color: colors[index], length: .82 + index * .10, width: .85 + index * .055,
-          curl: .55 + index * .24, outfit: shapes[index % shapes.length] };
+        const row = Math.floor(index / 6), col = index % 6;
+        pig.x = halfWidth * ((col - 2.5) * .319 + (row === 1 ? .035 : 0));
+        pig.y = halfDepth * (-.62 + row * .59);
+        pig.a = -.55 + (index % 5) * .29;
+        pig.demoScale = .72 + (index % 4) * .095;
+        pig.coat = colors[(index + row * 2) % colors.length];
+        pig.shape = { ...E.DEFAULT_SHAPE, color: pig.coat, length: .88 + index % 6 * .11,
+          width: .88 + index % 5 * .105, curl: .62 + index % 7 * .24, outfit: shapes[index % shapes.length] };
       }
     }
     if (visual === 'friend') {

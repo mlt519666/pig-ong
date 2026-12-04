@@ -6,6 +6,8 @@
   const SPIN_SECONDS = 2.5;
   const SPIN_COOLDOWN = 6.8;
   const SCULPT_POINTS = 32;
+  const PIG_SCALE = 1.3;
+  const CONTACT_GAP = 4;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
   const OUTFITS = Object.freeze({
@@ -125,6 +127,25 @@
     return Math.max(base, ...rearContour(shape).map(p => Math.hypot(p.x, p.y) * 1.08 + 1.4));
   }
 
+  const footprints = new WeakMap();
+  function footprint(shape) {
+    let bound = footprints.get(shape);
+    if (bound) return bound;
+    const outline = rearContour(shape);
+    const tip = shape.outline ? outline.reduce((left, point) => point.x < left.x ? point : left) : outline[outline.length / 2];
+    const tailX = tip.x * .93 - 1, tailY = tip.y * .93;
+    const left = Math.min(tailX - 17.5, ...outline.map(point => point.x));
+    const right = Math.max(0, ...outline.map(point => point.x));
+    const center = (left + right) / 2;
+    const radius = Math.max(...outline.map(({x,y}) => Math.max(Math.hypot(x - center, y), Math.hypot(center, y))),
+      Math.hypot(tailX - 6 - center, tailY) + 15);
+    const disks = [[28, 24, 'head'], [0, 31, 'body'], [rearOffset(shape) + center, radius, 'rear']]
+      .map(([x, r, type]) => ({x: x * PIG_SCALE, r: (r + 2.5) * PIG_SCALE, type}));
+    bound = { disks, reach: Math.max(...disks.map(({x,r}) => Math.abs(x) + r)) };
+    footprints.set(shape, bound);
+    return bound;
+  }
+
   function pig(x, a, shape, stamina, mass) {
     return { x, y: 0, vx: 0, vy: 0, a, shape, rearRadius: rearRadius(shape), stamina, maxStamina: stamina,
       mass, stun: 0, fart: true, hit: 0, wobble: 0, boost: 0, boostWait: 0, trail: [],
@@ -166,6 +187,7 @@
     const availableNames = botNames.filter(name => name !== profile.name);
     Object.assign(game.bot, { id: 'bot', team: 1, bot: true, name: drawBotName(availableNames, random) });
     game.fighters = [game.player, game.bot];
+    keepApart(game.fighters);
     return game;
   }
 
@@ -200,6 +222,7 @@
         name: member?.name ?? drawBotName(availableNames, random), bot: !member,
         team, color: COLORS[team], coat: member && preserveAppearance ? shape.color : COATS[team], mark: MARKS[team] });
     });
+    keepApart(fighters, 12);
     return {
       fighters, time: 0, duration: null, result: null, effects: [], modeKey,
       arena: { ...arena, widthScale, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
@@ -306,11 +329,12 @@
   }
 
   function resolve(p, q, game) {
-    const gap = 5;
-    const reach = Math.max(48, Math.abs(rearOffset(p.shape)) + p.rearRadius) +
-      Math.max(48, Math.abs(rearOffset(q.shape)) + q.rearRadius) + gap + 1;
-    if (Math.abs(p.x - q.x) > reach || Math.abs(p.y - q.y) > reach) return;
-    const pParts = parts(p), qParts = parts(q);
+    const pBound = footprint(p.shape), qBound = footprint(q.shape);
+    const reach = pBound.reach + qBound.reach + CONTACT_GAP + 1;
+    if (Math.abs(p.x - q.x) > reach || Math.abs(p.y - q.y) > reach) return false;
+    const pc = Math.cos(p.a), ps = Math.sin(p.a), qc = Math.cos(q.a), qs = Math.sin(q.a);
+    const pParts = pBound.disks.map(part => ({...part, x: p.x + part.x * pc, y: p.y + part.x * ps}));
+    const qParts = qBound.disks.map(part => ({...part, x: q.x + part.x * qc, y: q.y + part.x * qs}));
     const impulse = (attacker, defender, nx, ny, closing, from) => {
       if (p.team === q.team || attacker.hit || attacker.stun || closing < 24) return;
       const effort = attacker.exhausted ? .6 : 1;
@@ -327,30 +351,31 @@
       game.effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
         life: .49, max: .49 });
     };
-    for (const a of pParts) for (const b of qParts) {
+    if (game) for (const a of pParts) for (const b of qParts) {
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-      if (d > a.r + b.r + gap + 1) continue;
+      if (d > a.r + b.r + CONTACT_GAP + 1) continue;
       const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
       const pClosing = p.vx * nx + p.vy * ny + p.turn * ((a.x - p.x) * ny - (a.y - p.y) * nx);
       const qClosing = -q.vx * nx - q.vy * ny - q.turn * ((b.x - q.x) * ny - (b.y - q.y) * nx);
-      if (a.type === 'rear' && Math.cos(p.a) * nx + Math.sin(p.a) * ny < -.27) {
+      if (a.type === 'rear' && pc * nx + ps * ny < -.27) {
         impulse(p, q, nx, ny, pClosing + (p.boost ? 70 : 0), a);
       }
-      if (b.type === 'rear' && Math.cos(q.a) * nx + Math.sin(q.a) * ny > .27) {
+      if (b.type === 'rear' && qc * nx + qs * ny > .27) {
         impulse(q, p, -nx, -ny, qClosing + (q.boost ? 70 : 0), b);
       }
     }
     const pStartX = p.x, pStartY = p.y, qStartX = q.x, qStartY = q.y;
-    for (let iteration = 0; iteration < 7; iteration++) {
+    let moved = false;
+    for (let iteration = 0; iteration < 5; iteration++) {
       let separated = false;
       for (const [i, j] of pairs) {
         const a = pParts[i], b = qParts[j];
         const dx = b.x + q.x - qStartX - a.x - p.x + pStartX;
         const dy = b.y + q.y - qStartY - a.y - p.y + pStartY;
         const d = Math.hypot(dx, dy);
-        const overlap = a.r + b.r + gap - d;
-        if (overlap <= 0) continue;
-        separated = true;
+        const overlap = a.r + b.r + CONTACT_GAP - d;
+        if (overlap <= .02) continue;
+        separated = moved = true;
         const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
         const pShare = q.mass / (p.mass + q.mass);
         p.x -= nx * overlap * pShare;
@@ -358,7 +383,7 @@
         q.x += nx * overlap * (1 - pShare);
         q.y += ny * overlap * (1 - pShare);
         const closing = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
-        if (closing > 0) {
+        if (game && closing > 0) {
           p.vx -= nx * closing * pShare;
           p.vy -= ny * closing * pShare;
           q.vx += nx * closing * (1 - pShare);
@@ -367,12 +392,25 @@
       }
       if (!separated) break;
     }
-    if (Math.hypot(p.x - pStartX, p.y - pStartY) + Math.hypot(q.x - qStartX, q.y - qStartY) > 4) {
+    if (game && Math.hypot(p.x - pStartX, p.y - pStartY) + Math.hypot(q.x - qStartX, q.y - qStartY) > 4) {
       p.contactAt = q.contactAt = game.time;
     }
+    return moved;
   }
 
   const pairs = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => [i, j]));
+
+  function keepApart(fighters, passes = 6, game) {
+    for (let pass = 0; pass < passes; pass++) {
+      let moved = false;
+      for (let i = 0; i < fighters.length; i++) {
+        for (let j = i + 1; j < fighters.length; j++) {
+          if (resolve(fighters[i], fighters[j], game)) moved = true;
+        }
+      }
+      if (!moved || fighters.length < 3) break;
+    }
+  }
 
   function botInput(game, q, p, index) {
     const d = distance(p, q);
@@ -411,9 +449,7 @@
       const protectedTime = clamp((p.frenzyUntil || 0) - (game.time - dt), 0, dt);
       steer(p, input, dt, dt - protectedTime);
     }
-    for (let i = 0; i < active.length; i++) {
-      for (let j = i + 1; j < active.length; j++) resolve(active[i], active[j], game);
-    }
+    keepApart(active, 6, game);
     for (const p of active) {
       p.stun = p.stun > dt + 1e-9 ? p.stun - dt : 0;
       if (!outside(game.arena, p.x, p.y)) continue;
@@ -456,5 +492,5 @@
 
   globalThis.OngEngine = { R, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, footprint, keepApart };
 })();

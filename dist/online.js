@@ -160,6 +160,7 @@
   }
 
   function enterAccount() {
+    OngGame.resetMatchRules();
     OngGame.useAccount(me);
     OngGame.applyGiftFeed(me.giftsReceived);
     syncLevel();

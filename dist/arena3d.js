@@ -5,7 +5,7 @@ const sphere = new T.SphereGeometry(1, 18, 12);
 const up = new T.Vector3(0, 1, 0);
 const red = new T.Color('#ff5724');
 const marker = new T.Vector3();
-const pigScale = 1.3;
+const pigScale = E.PIG_SCALE;
 
 function release(group) {
   group.removeFromParent();
@@ -437,7 +437,7 @@ function layer(canvas) {
         model.userData.coatValue = p.coat;
         model.userData.teamColor = p.color;
       }
-      const { body, hip, hipX, feet, coat, color } = model.userData;
+      const { body, hip, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
@@ -448,26 +448,23 @@ function layer(canvas) {
         trailPose.updateMatrix();
         trail.setMatrixAt(trailCount++, trailPose.matrix);
       }
-      model.position.set(p.x + p.vx * age * .8, 0, idle ? p.y - 65 : p.y + p.vy * age * .8);
+      const flight = Math.max(0, age - .11);
+      model.position.set(p.x + p.vx * flight * .8, 0, idle ? p.y - 65 : p.y + p.vy * flight * .8);
       model.quaternion.setFromAxisAngle(up, -p.a);
       if (p.demoScale !== model.userData.demoScale) {
         model.scale.setScalar(pigScale * (p.demoScale || 1));
         model.userData.demoScale = p.demoScale;
       }
       body.position.y = hop + Math.sin(age * Math.PI * 2) * 22 + (p.demoLift || 0);
-      body.rotation.z = Math.sin(stride) * speed * .12 - impact * .13 + age * 6 + (p.demoRoll || 0);
-      body.rotation.x = Math.sin(time * 3 + p.x * .02) * .035;
-      body.scale.set(1 - .17 * impact, 1 + .14 * impact, 1 + .07 * impact);
+      body.rotation.z = age * 6 + (p.demoRoll || 0);
+      body.scale.set(1, 1 + .14 * impact, 1);
       const kick = p.rearKick;
       const kickAge = kick ? (game.visualTime ?? game.time) - kick.at + resultAge : Infinity;
       const swing = kickAge >= 0 && kickAge < .66
         ? Math.sin(kickAge * 29) * Math.exp(-kickAge * 6) * (1 - kickAge / .66) : 0;
       const lift = Math.abs(swing);
-      hip.position.set(hipX + (kick?.along || 0) * swing * 10, 30 + lift * 11,
-        (kick?.side || 0) * swing * 12);
-      hip.rotation.set(-(kick?.side || 0) * swing * .18,
-        (kick?.side || 0) * swing * .72, -.48 * swing);
-      hip.scale.set(1 - swing * .18, 1 + lift * .17, 1 + swing * .14);
+      hip.position.y = 30 + swing * 12;
+      hip.scale.y = 1 + lift * .22;
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
