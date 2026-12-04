@@ -173,6 +173,19 @@
   const starBody = convexHull([...clothedBody, ...ellipse(-19, 0, 17, 16)]);
   const astronautBody = convexHull([...clothedBody, ...ellipse(-5, -21, 12, 6), ...ellipse(-5, 21, 12, 6)]);
   const head = convexHull([...ellipse(25, 0, 21, 19), ...ellipse(42, 0, 9, 12)]);
+  function hullAxes(points) {
+    return points.map((point, index) => {
+      const next = points[(index + 1) % points.length];
+      const dx = next.x - point.x, dy = next.y - point.y, length = Math.hypot(dx, dy);
+      const x = -dy / length, y = dx / length;
+      let min = Infinity, max = -Infinity;
+      for (const vertex of points) {
+        const value = vertex.x * x + vertex.y * y;
+        min = Math.min(min, value); max = Math.max(max, value);
+      }
+      return { x, y, min, max };
+    });
+  }
   const footprints = new WeakMap();
   function footprint(shape) {
     let bound = footprints.get(shape);
@@ -187,7 +200,10 @@
     const parts = [
       ['head', head], ['body', shape.outfit === 'astronaut' ? astronautBody : shape.outfit === 'star' ? starBody : shape.outfit ? clothedBody : body],
       ['rear', rump], ['tail', tail]
-    ].map(([type, polygon]) => ({ type, points: polygon.map(({ x, y }) => ({ x: x * PIG_SCALE, y: y * PIG_SCALE })) }));
+    ].map(([type, polygon]) => {
+      const points = polygon.map(({ x, y }) => ({ x: x * PIG_SCALE, y: y * PIG_SCALE }));
+      return { type, points, axes: hullAxes(points) };
+    });
     bound = { parts, reach: Math.max(...parts.flatMap(({ points }) => points.map(p => Math.hypot(p.x, p.y)))) };
     footprints.set(shape, bound);
     return bound;
@@ -198,21 +214,17 @@
     const saved = collisionPoses.get(pig);
     if (saved?.angle === pig.a && saved.bound === bound) return saved.parts;
     const cos = Math.cos(pig.a), sin = Math.sin(pig.a);
-    const parts = bound.parts.map(({ type, points }) => {
-      points = points.map(({ x, y }) => ({ x: x * cos - y * sin, y: x * sin + y * cos }));
-      const axes = points.map((point, i) => {
-        const next = points[(i + 1) % points.length];
-        const dx = next.x - point.x, dy = next.y - point.y, length = Math.hypot(dx, dy);
-        const x = -dy / length, y = dx / length;
-        let min = Infinity, max = -Infinity;
-        for (const point of points) {
-          const value = point.x * x + point.y * y;
-          min = Math.min(min, value); max = Math.max(max, value);
-        }
-        return { x, y, min, max };
+    const parts = bound.parts.map(({ type, points, axes }) => {
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      points = points.map(({ x, y }) => {
+        const px = x * cos - y * sin, py = x * sin + y * cos;
+        left = Math.min(left, px); right = Math.max(right, px);
+        top = Math.min(top, py); bottom = Math.max(bottom, py);
+        return { x: px, y: py };
       });
-      return { type, points, axes, left: Math.min(...points.map(p => p.x)), right: Math.max(...points.map(p => p.x)),
-        top: Math.min(...points.map(p => p.y)), bottom: Math.max(...points.map(p => p.y)) };
+      // Rotating a hull preserves its own projection lengths; only the axis direction changes.
+      axes = axes.map(({ x, y, min, max }) => ({ x: x * cos - y * sin, y: x * sin + y * cos, min, max }));
+      return { type, points, axes, left, right, top, bottom };
     });
     collisionPoses.set(pig, { angle: pig.a, bound, parts });
     return parts;
@@ -345,6 +357,18 @@
   const eligibleForFrenzy = (game, pig) => game.fighters.filter(other => other.team !== pig.team).length >= 3;
   const frenzyActive = (game, pig) => !pig.out && (pig.frenzyUntil || 0) > game.time;
 
+  function rumpSpring(pig, time) {
+    const kick = (pig.rearFlex?.at ?? -Infinity) > (pig.rearKick?.at ?? -Infinity) ? pig.rearFlex : pig.rearKick;
+    if (!kick) return null;
+    const age = time - kick.at;
+    if (age < 0 || age >= .86) return null;
+    const decay = Math.exp(-3.5 * age) * (1 - age / .86);
+    const wave = -Math.cos(age * 31) * decay * (kick.strength ?? 1);
+    const squeeze = Math.max(0, -wave), rebound = Math.max(0, wave);
+    // The plan-view contour only contracts. The spring overshoot is vertical.
+    return { wave, rebound, scale: 1 - squeeze * .29 - rebound * .065, side: kick.side, along: kick.along };
+  }
+
   function drive(p, x, y, magnitude, dt) {
     const speed = Math.min(1, magnitude) * (p.boost ? 258 : 184);
     const ease = 1 - Math.exp(-8 * dt);
@@ -450,7 +474,11 @@
       attacker.impact = Math.max(attacker.impact, .55);
       defender.impact = 1;
       const cos = Math.cos(defender.a), sin = Math.sin(defender.a);
-      defender.rearKick = { at: game.time, side: ny * cos - nx * sin, along: nx * cos + ny * sin };
+      const strength = clamp(.86 + closing / 360, .92, 1.18);
+      defender.rearKick = { at: game.time, side: ny * cos - nx * sin, along: nx * cos + ny * sin, strength };
+      const headingX = Math.cos(attacker.a), headingY = Math.sin(attacker.a);
+      attacker.rearFlex = { at: game.time, side: nx * headingY - ny * headingX,
+        along: -nx * headingX - ny * headingY, strength: strength * .76 };
       game.effects.push({ kind: 'hit', x: attacker.x + point.x, y: attacker.y + point.y,
         life: .49, max: .49 });
     };
@@ -624,5 +652,5 @@
 
   globalThis.OngEngine = { R, STEP, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats, rumpSpring };
 })();

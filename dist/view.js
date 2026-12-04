@@ -50,9 +50,9 @@
     c.fillText(value, x, y);
   }
 
-  function rearPath(c, contour, offset, wobble = 0) {
+  function rearPath(c, contour, offset, scale) {
     const points = contour.map(({ x, y }) => ({
-      x: offset + x * (1 + wobble * .08), y: y * (1 - wobble * .06)
+      x: offset + x * scale, y: y * scale
     }));
     const last = points[points.length - 1];
     c.beginPath();
@@ -64,7 +64,7 @@
     c.closePath();
   }
 
-  function drawPig(c, p, time, editing = false) {
+  function drawPig(c, p, time, editing = false, matchTime = 0) {
     const offset = rearOffset(p.shape);
     const color = p.coat || (p.color && OngEngine.COATS[p.team]) || p.shape.color;
     const mark = p.mark || (p.color && OngEngine.MARKS[p.team]);
@@ -74,7 +74,7 @@
     const stride = Math.sin(p.gait || 0) * motion;
     const impact = p.impact || 0;
     const squish = 1 - .075 * impact;
-    const lift = editing ? 0 : 2 + Math.sin(time * (3 + motion * 8) + p.x * .04) * (1.6 + 2 * motion);
+    const spring = OngEngine.rumpSpring(p, matchTime);
     c.save();
     c.translate(p.x + 3, p.y + 7);
     c.rotate(p.a);
@@ -85,9 +85,9 @@
     oval(c, -1, 0, 53, 49, shadow);
     c.restore();
     c.save();
-    c.translate(p.x, p.y - lift);
+    c.translate(p.x, p.y);
     c.rotate(p.a);
-    c.scale(squish, 1 + .035 * impact);
+    c.scale(squish, 1 - .035 * impact);
     oval(c, 2, 0, 28, 27, volume(c, 2, 0, 29, color, p.a), ink);
     for (const side of [-1, 1]) {
       oval(c, 8 + side * stride * 8, side * (23 - Math.max(0, side * stride) * 2.6),
@@ -107,7 +107,7 @@
       }
     }
     const rump = 25 * p.shape.width;
-    rearPath(c, rearContour(p.shape), offset, j);
+    rearPath(c, rearContour(p.shape), offset, spring?.scale ?? 1);
     c.fillStyle = volume(c, offset, 0, Math.max(rump * 1.16, 30 * p.shape.length), color, p.a);
     c.fill();
     c.strokeStyle = editing ? '#7442ab' : ink;
@@ -258,7 +258,7 @@
           a: p.a + outAge * 7 } : p;
         drawPig(c, p.demoLift || p.demoRoll
           ? { ...pose, y: pose.y - (p.demoLift || 0), a: pose.a + (p.demoRoll || 0) }
-          : pose, time);
+          : pose, time, false, (game.visualTime ?? game.time) + resultAge);
         if (!p.out && Number.isFinite(p.demoScore)) {
           label(c, String(p.demoScore), p.x, p.y - 40 - (p.demoLift || 0), Math.max(18, 14 / scale), '#623292', '#fff4e0');
         } else if (p.color && !p.out) {

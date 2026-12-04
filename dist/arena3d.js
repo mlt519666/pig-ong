@@ -188,7 +188,7 @@ function pigMesh(p) {
     team.position.y = 2.2;
     group.add(team);
   }
-  group.userData = { body, hip, tailMesh, feet, coat, color: coat.color.clone() };
+  group.userData = { body, hip, rump, tailMesh, tailTuck: 1, feet, coat, color: coat.color.clone() };
   group.scale.setScalar(pigScale);
   return group;
 }
@@ -440,7 +440,7 @@ function layer(canvas) {
         model.userData.coatValue = p.coat;
         model.userData.teamColor = p.color;
       }
-      const { body, hip, tailMesh, feet, coat, color } = model.userData;
+      const { body, hip, rump, tailMesh, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
@@ -458,22 +458,24 @@ function layer(canvas) {
         model.scale.setScalar(pigScale * (p.demoScale || 1));
         model.userData.demoScale = p.demoScale;
       }
-      body.position.y = hop + Math.sin(age * Math.PI * 2) * 22 + (p.demoLift || 0);
+      const spring = E.rumpSpring(p, (game.visualTime ?? game.time) + resultAge);
+      const wave = spring?.wave ?? 0;
+      const rebound = spring?.rebound ?? 0;
+      body.position.y = hop + rebound * 9 + Math.sin(age * Math.PI * 2) * 22 + (p.demoLift || 0);
       body.rotation.z = age * 6 + (p.demoRoll || 0);
-      body.scale.set(1, 1 + .14 * impact, 1);
-      const kick = p.rearKick;
-      const kickAge = kick ? (game.visualTime ?? game.time) - kick.at + resultAge : Infinity;
-      const swing = kickAge >= 0 && kickAge < .66
-        ? Math.sin(kickAge * 29) * Math.exp(-kickAge * 6) * (1 - kickAge / .66) : 0;
-      const lift = Math.abs(swing);
-      hip.position.y = 30 + swing * 15;
-      hip.scale.y = 1 + lift * .27;
+      body.scale.set(1, 1 + .18 * impact, 1);
+      const rumpScale = spring?.scale ?? 1;
+      rump.scale.set(rumpScale, 1, rumpScale);
+      hip.position.y = 30 + wave * 15 + rebound * 10;
+      hip.scale.y = 1 + wave * .56;
       hip.updateMatrix();
-      // Rock the cheeks vertically without swinging the solid contour through the other pig.
-      hip.matrix.elements[1] = (kick?.along || 0) * swing * .45;
-      hip.matrix.elements[9] = (kick?.side || 0) * swing * .55;
-      const tailScale = tucked.has(p.id) ? .1 : Math.min(1, tailMesh.scale.x + .16);
-      tailMesh.scale.set(tailScale, 1, tailScale);
+      // Give the near and far cheeks different lift without spreading the solid footprint.
+      hip.matrix.elements[1] = (spring?.along || 0) * wave * .50;
+      hip.matrix.elements[9] = (spring?.side || 0) * wave * .65;
+      const tuck = tucked.has(p.id) ? .1 : Math.min(1, model.userData.tailTuck + .16);
+      model.userData.tailTuck = tuck;
+      tailMesh.position.x = (rumpScale - 1) * 10;
+      tailMesh.scale.set(tuck * rumpScale, 1, tuck * rumpScale);
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
@@ -502,6 +504,13 @@ function layer(canvas) {
           ctx.ellipse(x, y, 7 + age * 10, 3 + age * 7, 0, 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (effect.kind === 'hit' && age < .76) {
+        const [x, y] = project(effect.x, 20 + age * 18, effect.y);
+        ctx.strokeStyle = '#fff1c9';
+        ctx.lineWidth = 1 + (1 - age) * 3;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 6 + age * 25, 4 + age * 15, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
       paintLabel(ctx, effect.kind === 'fart' ? '噗～' : 'ONG!', effect.x, effect.y, 50 + age * 45, '#784465', 19);
     }
