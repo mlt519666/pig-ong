@@ -16,7 +16,7 @@ game = base / "pig-ong"
 
 assets = {
     "index.html", "guide.html", "style.css", "engine.js", "view.js", "arena3d.js",
-    "audio.js", "game.js", "online.js", "vendor/three.module.min.js",
+    "audio.js", "game.js", "online.js", "tutorial.js", "vendor/three.module.min.js",
     "sounds/fight.mp3", "sounds/victory.mp3"
 }
 
@@ -50,7 +50,7 @@ static_locations = r"""
         try_files /index.html @ong_static_fallback;
 """ + settings + """
     }
-    location ~ ^/(?:index\\.html|guide\\.html|style\\.css|(?:engine|view|arena3d|audio|game|online)\\.js|vendor/three\\.module\\.min\\.js|sounds/(?:fight|victory)\\.mp3)$ {
+    location ~ ^/(?:index\\.html|guide\\.html|style\\.css|(?:engine|view|arena3d|audio|game|online|tutorial)\\.js|vendor/three\\.module\\.min\\.js|sounds/(?:fight|victory)\\.mp3)$ {
         try_files $uri @ong_static_fallback;
 """ + settings + """
     }
@@ -94,6 +94,17 @@ if "/srv/ong-static/current" not in old_config:
         else:
             activate(previous)
         run(*compose, "up", "-d", "--no-deps", "gateway")
+        raise
+
+elif "game|online)" in old_config:
+    try:
+        config.write_text(old_config.replace("game|online)", "game|online|tutorial)", 1))
+        run("docker", "exec", gateway, "nginx", "-t")
+        run("docker", "exec", gateway, "nginx", "-s", "reload")
+    except Exception:
+        config.write_text(old_config)
+        if previous is not None:
+            activate(previous)
         raise
 
 print("Activated static release", token)

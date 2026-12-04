@@ -35,6 +35,7 @@ const idsMigration = await readFile(resolve(root, 'drizzle', '0003_legacy_accoun
 const identityMigration = await readFile(resolve(root, 'drizzle', '0004_identity.sql'), 'utf8');
 const matchmakingMigration = await readFile(resolve(root, 'drizzle', '0005_matchmaking.sql'), 'utf8');
 const levelMigration = await readFile(resolve(root, 'drizzle', '0006_pig_level.sql'), 'utf8');
+const tutorialMigration = await readFile(resolve(root, 'drizzle', '0007_tutorial_gifts.sql'), 'utf8');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
   if (!sqlite.prepare('PRAGMA user_version').get().user_version) {
@@ -64,6 +65,10 @@ try {
   if (sqlite.prepare('PRAGMA user_version').get().user_version < 7) {
     sqlite.exec(levelMigration);
     sqlite.exec('PRAGMA user_version=7');
+  }
+  if (sqlite.prepare('PRAGMA user_version').get().user_version < 8) {
+    sqlite.exec(tutorialMigration);
+    sqlite.exec('PRAGMA user_version=8');
   }
   sqlite.exec('COMMIT');
 } catch (error) {
@@ -101,7 +106,7 @@ const staticFiles = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   ...Object.fromEntries(['fight', 'victory'].map(id =>
     ['/sounds/' + id + '.mp3', ['sounds/' + id + '.mp3', 'audio/mpeg']])),
-  ...Object.fromEntries(['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'vendor/three.module.min'].map(name =>
+  ...Object.fromEntries(['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'tutorial', 'vendor/three.module.min'].map(name =>
     ['/' + name + '.js', [name + '.js', 'text/javascript; charset=utf-8']]))
 };
 

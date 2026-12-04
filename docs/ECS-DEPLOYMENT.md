@@ -15,7 +15,7 @@ IP 证书由 Let’s Encrypt 签发。服务 `pig-ong-ip-renew.timer` 定期检�
 
 ## 同步 8082 静态界面
 
-先构建并发布 Worker，再用 tar 打包 dist 下的 index.html、guide.html、style.css、engine.js、view.js、arena3d.js、audio.js、game.js、online.js、vendor/three.module.min.js 和 sounds 下的 fight.mp3、victory.mp3。归档中的路径以 dist 内部为根。
+先构建并发布 Worker，再用 tar 打包 dist 下的 index.html、guide.html、style.css、engine.js、view.js、arena3d.js、audio.js、game.js、online.js、tutorial.js、vendor/three.module.min.js 和 sounds 下的 fight.mp3、victory.mp3。归档中的路径以 dist 内部为根。
 
 将归档传到 ECS 的 **/opt/pig-ong-arena/web-版本号.tar**。用 Python 运行 **server/activate-ecs-static.py 版本号**，切换 8082 的静态版本。入口直接从 ECS 提供网页和 3D 资源，并继续通过联机服务处理登录和比赛。上线后核对 8082 的网页、说明书和脚本版本，再确认 GitHub 提交与 README 同步。
 

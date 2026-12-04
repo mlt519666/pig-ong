@@ -344,13 +344,9 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
   opacity: calc(1 - var(--stick-transparency, 0)); }
 #spin:disabled:not(.is-cooling) { opacity: calc((1 - var(--stick-transparency, 0)) * .48); }
 .stage.is-editing #spin { opacity: max(.46, calc(1 - var(--stick-transparency, 0))); }
-#spin .spin-clock { position: absolute; inset: 2px; border-radius: 50%; background: #68667858;
-  box-shadow: inset 0 2px 5px #fff9, inset 0 -3px 6px #23193a69; pointer-events: none;
-  transform: perspective(140px) rotateX(14deg); }
-.spin-clock i { position: absolute; left: calc(50% - 2px); bottom: 50%; height: 41%; width: 4px;
-  border-radius: 5px; background: linear-gradient(90deg,#43305e,#fff1d8);
-  box-shadow: 2px 2px 2px #272033aa; transform-origin: center bottom;
-  transform: rotate(var(--hand-turn)); transition: transform 60ms linear; }
+#spin .spin-clock { position: absolute; inset: 1px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 0deg, #686474aa 0deg var(--cooldown-sweep, 0deg), #9c9aa326 var(--cooldown-sweep, 0deg) 360deg);
+  box-shadow: inset 0 1px 4px #fff9, inset 0 -2px 5px #2520323d; }
 #spin-time { z-index: 1; background: #fff9ed; border-radius: 5px; padding: 1px 3px; }
 .room-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .room-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 7px;
@@ -358,3 +354,31 @@ dialog p { margin-bottom: 12px; line-height: 1.45; color: var(--muted); }
 .room-roster li { display: grid; background: #f5e9ff; border-radius: 9px; padding: 4px; min-width: 0; text-align: center; overflow-wrap: anywhere; }
 .room-roster canvas { width: 100%; height: auto; display: block; }
 .room-roster small { color: var(--muted); }
+
+#rank-dialog .panel-head, #pig-dialog .panel-head, #tutorial-dialog .panel-head { justify-content: flex-start; gap: 8px; }
+#rank-dialog .panel-head button, #pig-dialog .panel-head button, #tutorial-close { margin-inline-start: auto; }
+.rank-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.rank-filters button { padding: 5px 9px; }
+.rank-filters button[aria-pressed="true"] { background: #e6d4ff; border-color: #633ca3; }
+#online-status { margin: 4px 0 6px; min-height: 0; }
+#online-status:empty { display: none; }
+.arena-actions { position: relative; z-index: 4; }
+.arena-actions .stick-settings { position: absolute; right: max(6px, env(safe-area-inset-right)); top: calc(100% + 7px);
+  width: min(460px, calc(100vw - 14px)); box-shadow: 0 6px 15px #24152327; }
+.friend-card-actions, .tutorial-tools, .tutorial-navigation { display: flex; flex-wrap: wrap; gap: 6px; }
+.tutorial-navigation { justify-content: space-between; margin-top: 10px; }
+#tutorial-dialog { width: min(660px, calc(100vw - 24px)); }
+.tutorial-scene { height: clamp(124px, 32dvh, 260px); position: relative; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: #e5d5f1; }
+#tutorial-arena { position: relative; width: 100%; height: 100%; display: block; touch-action: none; }
+#tutorial-path, #tutorial-stage-note { position: absolute; border-radius: 8px; padding: 3px 8px; pointer-events: none; }
+#tutorial-path { left: 8px; top: 7px; background: #fff7edee; font-weight: 700; font-size: 13px; }
+#tutorial-stage-note { bottom: 7px; right: 8px; background: #3e2859dd; color: white; }
+#tutorial-stage-note:empty { display: none; }
+#tutorial-joystick { position: absolute; bottom: 10px; left: 10px; border-radius: 50%;
+  width: 55px; height: 55px; touch-action: none; background: #e2ccffcc; }
+
+#tutorial-skill { position: absolute; left: 10px; bottom: 10px; width: 48px; height: 48px;
+  display: grid; place-items: center; border: 1px solid #654785; border-radius: 50%; color: #46286c;
+  font-size: 25px; background: conic-gradient(#686474aa 0deg var(--cooldown-sweep,0deg),
+    #f3e6ffda var(--cooldown-sweep,0deg) 360deg); }

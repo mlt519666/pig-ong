@@ -3,8 +3,8 @@
   const R = 264;
   const SLIDE_DRAG = 4.5;
   const STUN_SECONDS = 1;
-  const SPIN_SECONDS = 3;
-  const SPIN_COOLDOWN = 5.5;
+  const SPIN_SECONDS = 2.5;
+  const SPIN_COOLDOWN = 6.8;
   const SCULPT_POINTS = 32;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
@@ -381,10 +381,14 @@
     const tangent = Math.cos(game.time * 3.6 + index) * (rhythm < -.1 ? 82 : 18 + bracket * 22);
     const botAngle = Math.atan2(p.y - q.y, p.x - q.x);
     const botSpeed = rhythm > -.52 || outside(game.arena, q.x, q.y, .81) ? .70 + bracket * .08 : -.5;
-    const aim = botAngle + Math.atan2(tangent, Math.max(d, 30));
     const rest = !q.exhausted && q.stamina < 2.5 && rhythm < .42;
+    const rearAngle = angle(botAngle - q.a - Math.PI);
+    const useFart = q.fart && d < 133 && Math.abs(rearAngle) < .85 && game.time >= 1.6 + index * .16;
+    const useSpin = !q.boostWait && d < 147 && !outside(game.arena, q.x, q.y, .89) &&
+      game.time >= .75 + index * .34 && (!q.fart || !useFart);
+    const aim = botAngle + Math.atan2(tangent, Math.max(d, 30));
     return { x: rest ? 0 : Math.cos(aim) * botSpeed, y: rest ? 0 : Math.sin(aim) * botSpeed,
-      fart: game.time > 5 - bracket * 1.5 && d < 126 && rhythm > .7 };
+      boost: !rest && useSpin, fart: useFart };
   }
 
   function updateMatch(game, inputs, dt) {

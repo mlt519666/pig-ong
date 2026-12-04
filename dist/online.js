@@ -5,7 +5,7 @@
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
-  let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0;
+  let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
   let nextNoticeCheck = 0, noticeAccount = '';
   const seenNotices = new Set();
   const notice = $('friend-notice');
@@ -161,12 +161,40 @@
 
   function enterAccount() {
     OngGame.useAccount(me);
+    OngGame.applyGiftFeed(me.giftsReceived);
     syncLevel();
     if (dialog.open) dialog.close();
     chooseMode(true);
   }
 
-  $('guide-button').onclick = () => guide.showModal();
+  $('guide-button').onclick = () => {
+    $('guide-tour').hidden = !inside;
+    guide.showModal();
+  };
+  $('guide-tour').onclick = () => {
+    guide.close();
+    if (OngGame.canTutorial()) OngTutorial.open();
+    else OngGame.notify('请在对局结束后查看教程。');
+  };
+
+  const tutorialPrompt = $('tutorial-prompt');
+  function maybeOfferTutorial() {
+    if (!me || me.tutorialSeen) return;
+    try { if (localStorage.getItem('ong-tutorial:' + me.id)) return; } catch { /* Optional. */ }
+    tutorialPrompt.showModal();
+  }
+  function decideTutorial(watch) {
+    tutorialPrompt.close();
+    if (me) {
+      me.tutorialSeen = true;
+      try { localStorage.setItem('ong-tutorial:' + me.id, '1'); } catch { /* Optional. */ }
+      request('tutorial', {}).catch(() => {});
+    }
+    if (watch) OngTutorial.open();
+  }
+  tutorialPrompt.addEventListener('cancel', event => { event.preventDefault(); decideTutorial(false); });
+  $('tutorial-start').onclick = () => decideTutorial(true);
+  $('tutorial-skip').onclick = () => decideTutorial(false);
   function showPhone(mode) {
     phoneMode = mode;
     const reset = mode === 'reset';
@@ -264,9 +292,28 @@
     modeDialog.close();
     OngGame.endOnline();
     $('start').focus({ preventScroll: true });
+    maybeOfferTutorial();
   };
   $('change-mode').onclick = () => chooseMode();
   guide.showModal();
+
+  const rankFilters = $('rank-filters');
+  for (const [mode, label] of [['all', '总榜'], ...Object.entries(modes).map(([key, value]) => [key, value.label])]) {
+    const button = document.createElement('button');
+    button.className = 'icon-button';
+    button.type = 'button';
+    button.textContent = label;
+    button.dataset.mode = mode;
+    button.setAttribute('aria-pressed', String(mode === rankMode));
+    button.onclick = () => {
+      rankMode = mode;
+      rankPage = 1;
+      for (const item of rankFilters.children) item.setAttribute('aria-pressed', String(item === button));
+      $('ranks').replaceChildren();
+      loadRanks(1);
+    };
+    rankFilters.append(button);
+  }
 
   async function loadRanks(page) {
     const current = ++rankLoad;
@@ -276,7 +323,7 @@
     prev.disabled = next.disabled = true;
     note.textContent = '正在读取排行榜…';
     try {
-      const result = await request('leaderboard?page=' + page);
+      const result = await request('leaderboard?page=' + page + '&mode=' + encodeURIComponent(rankMode));
       if (current !== rankLoad || !rankDialog.open) return;
       rankPage = result.page;
       $('rank-page').textContent = '第 ' + rankPage + ' 页';
@@ -346,7 +393,7 @@
       if (friendsDialog.open) $('friends-status').textContent = error.message;
       else status(error.message);
     } finally {
-      button.disabled = false;
+      button.disabled = button.dataset.used === 'yes';
     }
   }
 
@@ -485,6 +532,7 @@
       if (me?.id !== account) return;
       announceLobby(data);
       hall = data;
+      OngGame.applyGiftFeed(data.me.giftsReceived);
       if (friendsDialog.open) paintFriends();
       if (!dialog.open || match) return;
       me = hall.me;
@@ -696,6 +744,13 @@
 
   const friendMore = $('friends-more');
   let friendCursor = '', friendLoad = 0;
+  function setGiftAvailability(available) {
+    for (const button of $('friends-cards').querySelectorAll('[data-gift]')) {
+      button.disabled = !available;
+      button.textContent = available ? '送 1 袋饲料' : '今日已赠送';
+      button.dataset.used = available ? '' : 'yes';
+    }
+  }
   async function loadFriends(reset = false) {
     const status = $('friends-status'), cards = $('friends-cards');
     if (reset === true) {
@@ -739,11 +794,30 @@
           if (roomId) await enter(roomId).catch(error => status(error.message));
           await refresh();
         };
-        info.append(record, invite);
+        const actions = document.createElement('div');
+        actions.className = 'friend-card-actions';
+        const gift = document.createElement('button');
+        gift.type = 'button';
+        gift.className = 'icon-button';
+        gift.dataset.gift = '';
+        gift.textContent = '送 1 袋饲料';
+        gift.onclick = () => actionWith(gift, async () => {
+          try {
+            await request('friends/gift', { id: friend.id });
+            setGiftAvailability(false);
+            status.textContent = '已送给 ' + friend.name + ' 1 袋饲料。';
+          } catch (error) {
+            if (error.status === 409) setGiftAvailability(false);
+            throw error;
+          }
+        });
+        actions.append(invite, gift);
+        info.append(record, actions);
         item.append(preview, info);
         OngView.portrait(preview, friend.shape);
         return item;
       }));
+      setGiftAvailability(data.giftAvailable);
       const count = cards.childElementCount;
       friendMore.hidden = !friendCursor;
       status.textContent = count ? (friendCursor ? '已显示 ' : '共 ') + count + ' 位好友'

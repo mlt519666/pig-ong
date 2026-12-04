@@ -11,6 +11,7 @@
   <script defer src="audio.js"></script>
   <script defer src="game.js"></script>
   <script defer src="online.js"></script>
+  <script defer src="tutorial.js"></script>
 </head>
 <body>
   <header class="top" id="game-top" inert>
@@ -21,7 +22,7 @@
       <button id="friends-button" class="icon-button" type="button">好友列表</button>
       <button id="online-button" class="icon-button online-action" type="button">联机 ONG</button>
       <button id="ranking" class="icon-button" type="button">排行榜</button>
-      <button id="guide-button" class="icon-button" type="button">说明书</button>
+      <button id="guide-button" class="icon-button" type="button">教程说明</button>
       <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
     </div>
   </header>
@@ -42,13 +43,23 @@
       <div class="arena-actions" aria-label="擂台设置">
         <button id="change-mode" class="icon-button" type="button">更换规模</button>
         <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
+        <div id="stick-settings" class="stick-settings" hidden>
+          <button id="stick-choice" class="icon-button" type="button">摇杆开关</button>
+          <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="spin">螺旋冲</option><option value="fart">臭屁键</option></select>
+          <label for="stick-size">大小</label><input id="stick-size" type="range" min="65" max="150" step="5" value="100">
+          <output id="stick-size-value" for="stick-size">100%</output>
+          <label for="stick-opacity">透明度</label>
+          <input id="stick-opacity" type="range" min="0" max="100" step="5" value="35">
+          <output id="stick-opacity-value" for="stick-opacity">35%</output>
+          <button id="stick-reset" class="icon-button" type="button">重置控件</button>
+        </div>
       </div>
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
         <div id="move-stick" class="move-stick" role="img" aria-label="移动摇杆">
           <span class="stick-knob" aria-hidden="true"></span>
         </div>
-        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 3 秒"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden><i></i></span><small id="spin-time" hidden></small></button>
+        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 2.5 秒"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden></span><small id="spin-time" hidden></small></button>
         <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
         <div id="overlay" class="overlay">
           <div class="overlay-card">
@@ -68,16 +79,6 @@
             <strong class="combat-type" data-depth="狂热">狂热</strong>
             <span class="combat-type protection-type" data-depth="体力与重量保护">体力与重量保护</span>
           </div>
-        </div>
-        <div id="stick-settings" class="stick-settings" hidden>
-          <button id="stick-choice" class="icon-button" type="button">摇杆开关</button>
-          <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="spin">螺旋冲</option><option value="fart">臭屁键</option></select>
-          <label for="stick-size">大小</label><input id="stick-size" type="range" min="65" max="150" step="5" value="100">
-          <output id="stick-size-value" for="stick-size">100%</output>
-          <label for="stick-opacity">透明度</label>
-          <input id="stick-opacity" type="range" min="0" max="100" step="5" value="35">
-          <output id="stick-opacity-value" for="stick-opacity">35%</output>
-          <button id="stick-reset" class="icon-button" type="button">重置控件</button>
         </div>
         <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
         <div id="cup-controls" class="cup-controls" hidden>
@@ -103,13 +104,32 @@
     <p>用屁股把对手 Ong 出圈，留在擂台上的猪猪或队伍获胜。</p>
     <ul class="quick-guide">
       <li>拨动摇杆、拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
-      <li>点「螺旋冲」或按空格，高速旋转 3 秒，随后冷却 5.5 秒。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
+      <li>点「螺旋冲」或按空格，高速旋转 2.5 秒，随后冷却 6.8 秒。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
       <li>登录后选对战规模。想和朋友打，在「联机 ONG」里建房和发邀请。</li>
     </ul>
     <div class="side-actions">
       <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">完整说明书 ↗</a>
+      <button id="guide-tour" class="secondary" type="button" hidden>教程指引</button>
       <button id="guide-continue" class="primary" type="button">继续</button>
     </div>
+  </dialog>
+  <dialog id="tutorial-prompt" aria-labelledby="tutorial-prompt-title">
+    <div class="panel-head"><h2 id="tutorial-prompt-title">是否需要查看教程？</h2></div>
+    <p>跟着 3D 猪猪练习。想重看时，打开「教程说明 → 教程指引」。</p>
+    <div class="side-actions"><button id="tutorial-skip" class="secondary" type="button">跳过</button><button id="tutorial-start" class="primary" type="button">查看</button></div>
+  </dialog>
+  <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
+    <div class="panel-head"><h2 id="tutorial-title"></h2><span id="tutorial-count" class="pill"></span><button id="tutorial-close" class="icon-button" type="button" aria-label="关闭教程">×</button></div>
+    <div class="tutorial-scene">
+      <canvas id="tutorial-arena" aria-label="可以练习划动和技能的3D擂台"></canvas>
+      <div id="tutorial-path"></div>
+      <span id="tutorial-stage-note" role="status"></span>
+      <div id="tutorial-skill" hidden aria-hidden="true"><span>↻</span></div>
+      <button id="tutorial-joystick" type="button" aria-label="拖动教程摇杆" hidden>⊙</button>
+    </div>
+    <p id="tutorial-text"></p>
+    <div class="tutorial-tools"><button id="tutorial-demo" class="primary" type="button">演示</button><button id="tutorial-open-feature" class="icon-button" type="button" hidden>打开游戏面板</button></div>
+    <div class="tutorial-navigation"><button id="tutorial-prev" class="icon-button" type="button">上一步</button><button id="tutorial-next" class="secondary" type="button">下一步</button></div>
   </dialog>
   <dialog id="mode-dialog" aria-labelledby="mode-title">
     <form id="mode-form">
@@ -136,7 +156,8 @@
   </dialog>
   <dialog id="rank-dialog">
         <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-        <p class="dialog-tip">统计所有账号在联机对局中 Ong 出对手的次数。</p>
+        <div id="rank-filters" class="rank-filters" role="group" aria-label="排行榜对战规模"></div>
+        <p class="dialog-tip">按联机击出对手的次数排名。</p>
         <p id="rank-status" role="status"></p>
         <div class="rank-head"><span>猪猪</span><span>联机出圈</span></div>
         <ol id="ranks"></ol>

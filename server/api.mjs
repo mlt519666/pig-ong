@@ -30,7 +30,7 @@ function normalizePhone(value) {
 }
 
 function profile(row) {
-  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings, level: row.pig_level ?? 1,
+  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings, tutorialSeen: !!row.tutorial_seen, giftsReceived: row.gifts_received ?? 0, level: row.pig_level ?? 1,
     stamina: 1, mass: 1, energy: 100, balance: 100 };
 }
 
@@ -500,6 +500,18 @@ export function createApi(engine, options = {}) {
       ]);
       return { me: { ...profile(me), phoneBound: !!me.phone }, friends, invites, rooms };
     }
+    const giftDay = Math.floor((now + 8 * 60 * 60_000) / 86_400_000);
+    async function giftFeed(me, recipient) {
+      if (!matchId.test(recipient || '') || recipient === me.id) fail(400, '请选择好友。');
+      const granted = await run("INSERT OR IGNORE INTO daily_feed_gifts(sender,recipient,china_day) " +
+        "SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM friendships WHERE accepted=1 " +
+        "AND ((requester=? AND recipient=?) OR (requester=? AND recipient=?)))",
+      me.id, recipient, giftDay, me.id, recipient, recipient, me.id);
+      if (granted.meta.changes) return response({ ok: true });
+      if (await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay))
+        fail(409, '今天的免费饲料已经送过了。');
+      fail(403, '只能赠送给已互加的好友。');
+    }
     async function friendProfiles(me) {
       const after = url.searchParams.get('after') || '';
       if (after && !matchId.test(after)) fail(400, '好友分页位置无效。');
@@ -510,7 +522,8 @@ export function createApi(engine, options = {}) {
         "WHERE f.accepted=1 AND (f.requester=? OR f.recipient=?) AND a.id>? ORDER BY a.id LIMIT 25",
       me.id, me.id, me.id, after);
       const friends = rows.slice(0, 24).map(friend => ({ ...friend, shape: safeShape(JSON.parse(friend.shape), E) }));
-      return response({ friends, next: rows.length > 24 ? friends.at(-1).id : '' });
+      const gifted = await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay);
+      return response({ friends, giftAvailable: !gifted, next: rows.length > 24 ? friends.at(-1).id : '' });
     }
     async function members(room) {
       return all(`SELECT a.*,m.team FROM room_members m JOIN accounts a ON a.id=m.account_id
@@ -773,8 +786,15 @@ export function createApi(engine, options = {}) {
         if (!/^[1-9]\d{0,8}$/.test(page)) fail(400, '页码无效。');
         const pageSize = 20;
         const offset = (Number(page) - 1) * pageSize;
-        const entries = await all(`SELECT id, display_name, rings FROM accounts
-          ORDER BY rings DESC, handle ASC LIMIT ? OFFSET ?`, pageSize + 1, offset);
+        const mode = url.searchParams.get('mode') || 'all';
+        if (mode !== 'all' && !Object.hasOwn(E.MODES, mode)) fail(400, '对战规模无效。');
+        const entries = mode === 'all'
+          ? await all("SELECT id,display_name,rings FROM accounts ORDER BY rings DESC,handle ASC LIMIT ? OFFSET ?",
+            pageSize + 1, offset)
+          : await all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
+            "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
+            "WHERE r.mode=? AND r.status='done' GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
+            mode, pageSize + 1, offset);
         return response({ page: Number(page), hasNext: entries.length > pageSize,
           players: entries.slice(0, pageSize).map((entry, index) => ({
             rank: offset + index + 1, name: entry.display_name, rings: entry.rings, self: entry.id === me.id
@@ -788,6 +808,12 @@ export function createApi(engine, options = {}) {
         const saved = await one('UPDATE accounts SET pig_level=max(pig_level,?) WHERE id=? RETURNING pig_level', body.level, me.id);
         return response({ level: saved.pig_level });
       }
+      if (route.length === 1 && route[0] === 'tutorial' && method === 'POST') {
+        await run('UPDATE accounts SET tutorial_seen=1 WHERE id=?', me.id);
+        return response({ ok: true });
+      }
+      if (route.length === 2 && route[0] === 'friends' && route[1] === 'gift' && method === 'POST')
+        return await giftFeed(me, body.id);
       if (route[0] === 'shape' && method === 'POST') {
         const shape = safeShape(body.shape, E);
         await run('UPDATE accounts SET shape=? WHERE id=?', JSON.stringify(shape), me.id);

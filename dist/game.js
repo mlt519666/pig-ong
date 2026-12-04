@@ -727,7 +727,7 @@
       count.hidden = clock.hidden;
       if (!clock.hidden) {
         count.textContent = cooldown.toFixed(1);
-        clock.style.setProperty('--hand-turn', ((1 - cooldown / OngEngine.SPIN_COOLDOWN) * 360) + 'deg');
+        clock.style.setProperty('--cooldown-sweep', clamp(1 - cooldown / OngEngine.SPIN_COOLDOWN, 0, 1) * 360 + 'deg');
       }
       spin.classList.toggle('is-cooling', !clock.hidden);
       spin.disabled = !editingSkills && (p.out || p.boostWait > .001 || !!p.stun || p.exhausted);
@@ -759,7 +759,7 @@
       $('frenzy-text').hidden = !frenzy;
       $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
     }
-    if (!document.hidden && !$('arena-screen').hidden && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
+    if (!document.hidden && !$('arena-screen').hidden && !$('tutorial-dialog').open && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
       const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
       lastRenderPhase = phase;
@@ -881,6 +881,16 @@
     $('rank-dialog').showModal();
     window.dispatchEvent(new Event('ong-rank-open'));
   };
+  function applyGiftFeed(count) {
+    const before = profile.giftsCredited || 0;
+    if (!Number.isInteger(count) || count <= before) return;
+    profile.feed += count - before;
+    profile.giftsCredited = count;
+    save();
+    renderProfile();
+    if ($('feed-dialog').open) renderFeed();
+  }
+
   function useAccount(account) {
     const id = 'account:' + account.id;
     profile = data.profiles.find(p => p.id === id);
@@ -1130,6 +1140,8 @@
     localLevel: () => Math.max(profile.stamina, profile.mass),
     onlineUpdate,
     prepareGraphics,
+    applyGiftFeed,
+    canTutorial: () => phase !== "active",
     readInput,
     useAccount,
     onlineConnecting: () => setAvailability(true),

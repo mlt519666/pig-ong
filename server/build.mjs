@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const scripts = ['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'vendor/three.module.min'];
+const scripts = ['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'tutorial', 'vendor/three.module.min'];
 const files = [
   ['/index.html', 'text/html; charset=utf-8'],
   ['/guide.html', 'text/html; charset=utf-8'],
