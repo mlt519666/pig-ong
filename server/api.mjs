@@ -966,7 +966,7 @@ export function createApi(engine, options = {}) {
       const me = await user();
       if (route[0] === 'me' && method === 'GET') return response({ available: true,
         me: me ? { ...profile(me), phoneBound: !!me.phone } : null,
-        auth: { phone: phoneEnabled, wechat: !!identity.exchangeWechat } });
+        auth: { phone: phoneEnabled, wechat: !!identity.exchangeWechat, roomRetries: true } });
       if (method === 'POST' && route.length === 2 && route[0] === 'auth') {
         if (route[1] === 'sms') return await smsIssue(body, me);
         if (route[1] === 'wechat') return await wechatLogin(body, me);

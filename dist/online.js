@@ -5,6 +5,7 @@
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
+  let safeRoomRetries = false;
   let roomVersion = '', roomPolling = false;
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
   let nextNoticeCheck = 0, noticeAccount = '';
@@ -85,8 +86,9 @@
     }
     if (path === 'rooms' && body) body = { ...body, clientRequestId: body.clientRequestId ||
       Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('') };
-    const canRetry = body === undefined || path === 'rooms' || path === 'shape' ||
-      /^rooms\/[a-f0-9]{24}\/(join|start|input|rematch)$/.test(path);
+    const canRetry = body === undefined || path === 'shape' || path === 'rooms' && safeRoomRetries ||
+      /^rooms\/[a-f0-9]{24}\/(join|input|rematch)$/.test(path) ||
+      safeRoomRetries && /^rooms\/[a-f0-9]{24}\/start$/.test(path);
     for (let attempt = 0; ; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), /\/input$/.test(path) ? 4500 : 15000);
@@ -101,6 +103,7 @@
           throw Object.assign(new Error('联机服务正在恢复连接，请稍后重试。'), { retryable: res.status >= 500 });
         }
         const data = await res.json();
+        if (path === 'me' && res.ok) safeRoomRetries = data.auth?.roomRetries === true;
         if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status, retryable: res.status >= 500 });
         return data;
       } catch (error) {
