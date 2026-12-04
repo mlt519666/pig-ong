@@ -414,3 +414,49 @@ html.game-landscape { overflow: hidden; }
   50% { transform: rotateX(-7deg) rotateY(11deg) scale(1.06); filter: brightness(1.32); }
 }
 @media (prefers-reduced-motion: reduce) { #tutorial-welcome .brand { animation: none; } }
+
+/* Use the game-facing viewport for both physical and page-rotated landscape. */
+:root { --play-width: 100dvw; --play-height: 100dvh; }
+:root.game-landscape { --play-width: 100dvh; --play-height: 100dvw; }
+body { min-width: 0; min-height: 0; overflow: hidden; }
+.top { min-width: 0; gap: clamp(5px, 1vw, 12px); }
+.top-actions { min-width: 0; max-width: 100%; overflow-x: auto; flex-wrap: nowrap;
+  scrollbar-width: thin; padding: 2px 2px 4px; }
+.top-actions > * { flex: 0 0 auto; }
+.stage { container-type: size; }
+.move-stick { --stick-size: min(calc(clamp(76px, calc(var(--play-height) * .18), 108px) * var(--control-size, 1)), 42cqh); }
+#spin, #fart { --size: min(calc(clamp(48px, calc(var(--play-height) * .09), 70px) * var(--control-size, 1)), 32cqh); }
+dialog { max-width: calc(var(--play-width) - 24px); max-height: calc(var(--play-height) - 24px);
+  overscroll-behavior: contain; scroll-padding: 16px; }
+.game-landscape dialog[open] { position: fixed; inset: auto; left: 50%; top: 50%; margin: 0;
+  transform: translate(-50%, -50%) rotate(90deg); max-height: calc(var(--play-height) - 24px); }
+.game-landscape #online-dialog:has(#online-close[hidden]) { width: min(420px, calc(var(--play-width) - 24px)); }
+.game-landscape #guide-dialog, .game-landscape #mode-dialog { width: min(440px, calc(var(--play-width) - 24px)); max-width: none; }
+.game-landscape #rank-dialog { width: min(620px, calc(var(--play-width) - 24px)); max-width: none; }
+.game-landscape #tutorial-dialog, .game-landscape #shape-dialog { width: min(660px, calc(var(--play-width) - 24px)); }
+.arena-actions .stick-settings { width: min(460px, calc(var(--play-width) - 18px));
+  max-height: calc(var(--play-height) - 120px); overflow-y: auto; }
+.stick-settings input { width: clamp(64px, calc(var(--play-width) * .15), 130px); }
+.tutorial-scene { height: clamp(110px, calc(var(--play-height) * .32), 260px); }
+.game-landscape #shape-dialog #sculpt { max-height: calc(var(--play-height) * .5); width: auto; max-width: 100%; margin-inline: auto; }
+.overlay-card { max-width: calc(100% - 22px); max-height: calc(100% - 18px); overflow-y: auto; }
+.game-landscape .top-actions { flex-wrap: nowrap; }
+@media (orientation: landscape) and (max-width: 950px) {
+  .game { grid-template-columns: minmax(75px, 19%) minmax(0, 1fr) auto; }
+  .game-head { padding: 4px 7px; }
+  .game-head h1 { font-size: 18px; }
+  .game-head .eyebrow { display: none; }
+  .game-badges { max-width: none; }
+  .hud { padding: 4px 7px; gap: 6px; }
+  .fighter { font-size: 12px; gap: 4px; }
+  .timer { font-size: 16px; padding: 4px 6px; }
+  .arena-actions .icon-button { padding: 6px 7px; font-size: 12px; }
+  .top { padding: 3px 8px; }
+  .top-actions .icon-button { font-size: 12px; padding: 6px 8px; }
+}
+@media (max-height: 380px) and (orientation: landscape) {
+  .game-head h1 { display: none; }
+  dialog { padding: 12px; border-radius: 14px; }
+  .panel-head { margin-bottom: 8px; }
+  .overlay-card h2 { font-size: 20px; }
+}
