@@ -686,7 +686,9 @@
     const delay = clamp(.09 + packetJitter * .0014, .09, .27);
     const target = newest.time + Math.min(sincePacket, delay + .045) - delay;
     const correction = clamp((target - visualClock) * 4, -.45, 1.05);
-    visualClock = Math.min(newest.time + .045, Math.max(visualClock, visualClock + elapsed * (1 + correction)));
+    // Recover gradually after a slow render or late packet instead of skipping across a collision.
+    const advance = Math.min(.045, elapsed * (1 + correction));
+    visualClock = Math.min(newest.time + .045, visualClock + advance);
     while (snapshots.length > 2 && snapshots[1].time <= visualClock) snapshots.shift();
     const before = snapshots[0], after = snapshots[1] || before;
     const duration = after.time - before.time;
