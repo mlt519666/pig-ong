@@ -585,15 +585,22 @@
 
   function startStream(active) {
     active.triedStream = true;
+    active.retryStreamAt = Infinity;
+    const retry = () => {
+      active.streamFailures = Math.min(4, (active.streamFailures || 0) + 1);
+      active.retryStreamAt = performance.now() + 1200 * 2 ** (active.streamFailures - 1);
+      active.ticket = null;
+      pollMatch(active);
+    };
     const url = new URL('/api/rooms/' + active.id + '/stream', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('ticket', active.ticket);
     url.searchParams.set('format', 'motion');
     let socket;
     try { socket = new WebSocket(url); }
-    catch { pollMatch(active); return; }
+    catch { retry(); return; }
     const timeout = setTimeout(() => socket.close(), 3500);
-    let interval, lastMove = 0, lastPacket = performance.now();
+    let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0;
     function send() {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
       const now = performance.now();
@@ -604,12 +611,13 @@
     active.sendMovement = send;
     socket.onopen = () => {
       clearTimeout(timeout);
-      lastPacket = performance.now();
+      lastPacket = openedAt = performance.now();
       send();
       interval = setInterval(send, 44);
     };
     socket.onmessage = event => {
       lastPacket = performance.now();
+      if (openedAt && lastPacket - openedAt > 650) active.streamFailures = 0;
       const data = JSON.parse(event.data);
       const latency = Number.isFinite(data.echo) ? Math.max(0, performance.now() - data.echo - 30) : 80;
       if (applySnapshot(active, data, latency)) socket.close();
@@ -618,7 +626,7 @@
       clearTimeout(timeout);
       clearInterval(interval);
       active.sendMovement = null;
-      if (playing(active)) pollMatch(active);
+      if (playing(active)) retry();
     };
   }
 
@@ -633,7 +641,7 @@
     try {
       const data = await request('rooms/' + active.id + '/input', input);
       if (applySnapshot(active, data, performance.now() - sentAt)) return;
-      if (active.ticket && !active.triedStream && typeof WebSocket === 'function') {
+      if (active.ticket && (!active.triedStream || performance.now() >= active.retryStreamAt) && typeof WebSocket === 'function') {
         startStream(active);
         return;
       }

@@ -31,6 +31,7 @@
   let nextHud = 0, nextRender = 0, lastRenderPhase;
   const snapshots = [];
   let endPose = null;
+  let endBlendMs = 0;
   let lastPacketAt = 0, packetJitter = 0, visualClock = 0, visualAt = 0;
   const freeGlideLead = .075;
   let graphics;
@@ -574,7 +575,14 @@
   function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '') {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
-    if (snapshot.result && !joining) endPose = new Map(displayMatch(now).fighters.map(pig => [pig.id, pig]));
+    if (snapshot.result && !joining) {
+      endPose = new Map(displayMatch(now).fighters.map(pig => [pig.id, pig]));
+      const travel = Math.max(0, ...snapshot.fighters.map(pig => {
+        const from = endPose.get(pig.id);
+        return from ? Math.hypot(pig.x - from.x, pig.y - from.y) : 0;
+      }));
+      endBlendMs = clamp(Math.max(snapshot.time - visualClock, travel / 440) * 1000, 140, 600);
+    }
     if (joining) {
       endPose = null;
       snapshots.length = 0;
@@ -589,7 +597,8 @@
         packetJitter = clamp(packetJitter * .82 + Math.abs(transit) * .18, 0, 190);
       }
       snapshots.push({ time: snapshot.time, fighters: new Map(snapshot.fighters.map(pig => [pig.id, pig])) });
-      if (snapshots.length > 20) snapshots.shift();
+      // About three seconds at the live update rate. Keep the visible history when a relay releases a burst.
+      if (snapshots.length > 76) snapshots.shift();
       lastPacketAt = now;
     }
     OngEngine.applyMatchCoats(snapshot, kind);
@@ -663,8 +672,9 @@
   function displayMatch(now) {
     if (mode !== 'online') return game;
     if (game.result) {
-      const progress = clamp((now - resultAt) / finishBlendMs(), 0, 1);
-      if (!endPose || progress >= 1) return game;
+      if (!endPose) return game;
+      const progress = clamp((now - resultAt) / endBlendMs, 0, 1);
+      if (progress >= 1) return game;
       const fighters = game.fighters.map(pig => {
         const from = endPose.get(pig.id) || pig;
         return { ...pig, x: from.x + (pig.x - from.x) * progress,
@@ -727,10 +737,6 @@
       return life <= effect.max + 1e-7 && life > 0 ? [{ ...effect, life }] : [];
     });
     return { ...game, visualTime: visualClock, fighters, effects };
-  }
-
-  function finishBlendMs() {
-    return clamp((game.time - visualClock) * 1000, 140, 250);
   }
 
   function tick(now) {
@@ -825,7 +831,7 @@
       $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
     }
     if (!document.hidden && !$('arena-screen').hidden && !$('tutorial-dialog').open && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
-      const blendMs = mode === 'online' && endPose ? finishBlendMs() : 0;
+      const blendMs = mode === 'online' && endPose ? endBlendMs : 0;
       const resultAge = phase === 'result' ? Math.max(0, (now - resultAt - blendMs) / 1000) : 0;
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
       lastRenderPhase = phase;
