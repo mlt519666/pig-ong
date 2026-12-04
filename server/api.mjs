@@ -140,6 +140,8 @@ export class LiveRoom {
     this.checkpointAt = 0;
     this.finishedAt = 0;
     this.sockets = new Map();
+    this.recentCues = new Map();
+    this.cueSequence = 0;
     this.ticking = false;
     this.timer = null;
   }
@@ -206,14 +208,34 @@ export class LiveRoom {
         if (room.state.game.result) await this.sync(room, now);
       }
       const frame = publicMatch(room.state.game, true);
-      let snapshot, motion;
+      const step = globalThis.OngEngine.STEP;
+      // Keep cues through a short gap so a skipped frame does not lose the impact or its sound.
+      for (const effect of frame.effects) {
+        const at = Math.round((frame.time - effect.max + effect.life) / step) * step;
+        const key = [effect.kind, at, effect.x, effect.y].join(':');
+        if (!this.recentCues.has(key)) {
+          const { life, ...cue } = effect;
+          this.recentCues.set(key, { cue: { ...cue, at }, sequence: ++this.cueSequence });
+        }
+      }
+      for (const [key, { cue }] of this.recentCues) if (cue.at + 2.5 < frame.time) this.recentCues.delete(key);
+      while (this.recentCues.size > 64) this.recentCues.delete(this.recentCues.keys().next().value);
+      let snapshot;
+      const motionFrames = new Map();
       for (const [socket, session] of this.sockets) {
         if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
-        const payload = session.motion
-          ? (motion ??= JSON.stringify({ ...frame, arena: undefined }))
-          : (snapshot ??= JSON.stringify(frame));
+        let payload;
+        if (session.motion) {
+          const cursor = session.sentCueSequence || 0;
+          if (!motionFrames.has(cursor)) {
+            const cues = [...this.recentCues.values()].flatMap(({ cue, sequence }) => sequence > cursor ? [cue] : []);
+            motionFrames.set(cursor, JSON.stringify({ ...frame, arena: undefined, cues: cues.length ? cues : undefined }));
+          }
+          payload = motionFrames.get(cursor);
+        } else payload = snapshot ??= JSON.stringify(frame);
         const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
         socket.send('{"game":' + payload + ',' + meta.slice(1));
+        session.sentCueSequence = this.cueSequence;
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
       }
       if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= 2000) {

@@ -32,6 +32,7 @@
   const snapshots = [];
   let endPose = null;
   let endBlendMs = 0;
+  let endVisualTime = 0, pendingFinishAudio = '';
   let lastPacketAt = 0, packetJitter = 0, visualClock = 0, visualAt = 0;
   const freeGlideLead = .075;
   let graphics;
@@ -42,6 +43,7 @@
   let prediction = null, correctionX = 0, correctionY = 0, correctionA = 0;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
+  const onlineEffects = new Map();
   const stage = $('arena');
   const stagePanel = $('stage');
   const stick = $('move-stick');
@@ -377,10 +379,12 @@
 
   function queueCup() {
     if (OngEngine.weight(profile) < .005) return say('重量已经耗尽，在「我的猪猪」喂食后再参加大赛。');
+    OngAudio.unlock();
     confirmMatchRules('scoring-dialog', () => window.OngOnline.findMatch($('practice-mode').value, 'cup'));
   }
 
   function queuePractice() {
+    OngAudio.unlock();
     confirmMatchRules('practice-notice', () => window.OngOnline.findMatch($('practice-mode').value, 'practice', beginPractice));
   }
 
@@ -575,8 +579,11 @@
   function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '') {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
+    if (!joining && snapshot.time < game.time) return;
     if (snapshot.result && !joining) {
-      endPose = new Map(displayMatch(now).fighters.map(pig => [pig.id, pig]));
+      const displayed = displayMatch(now);
+      endPose = new Map(displayed.fighters.map(pig => [pig.id, pig]));
+      endVisualTime = Math.min(snapshot.time, displayed.visualTime ?? game.time);
       const travel = Math.max(0, ...snapshot.fighters.map(pig => {
         const from = endPose.get(pig.id);
         return from ? Math.hypot(pig.x - from.x, pig.y - from.y) : 0;
@@ -585,11 +592,22 @@
     }
     if (joining) {
       endPose = null;
+      endBlendMs = 0;
+      pendingFinishAudio = '';
       snapshots.length = 0;
+      onlineEffects.clear();
       visualClock = snapshot.time;
       packetJitter = 0;
       visualAt = now;
-    } else if (snapshot.time < game.time) return;
+    }
+    for (const effect of [...snapshot.effects, ...(snapshot.cues || [])]) {
+      const at = effect.at ?? Math.round((snapshot.time - effect.max + effect.life) / OngEngine.STEP) * OngEngine.STEP;
+      const key = [effect.kind, at, effect.x, effect.y].join(':');
+      if (!onlineEffects.has(key)) onlineEffects.set(key, { ...effect, at });
+    }
+    for (const [key, effect] of onlineEffects) {
+      if (effect.at + effect.max + 4 < snapshot.time) onlineEffects.delete(key);
+    }
     const previous = snapshots.at(-1);
     if (!previous || snapshot.time > previous.time) {
       if (previous) {
@@ -654,7 +672,7 @@
       }
       save();
     }
-    OngAudio.play(won ? 'player' : 'bot');
+    pendingFinishAudio = won ? 'player' : 'bot';
     setAvailability(false);
     $('leave-spectate').hidden = true;
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
@@ -666,15 +684,25 @@
       $('cup').textContent = '回到练习';
       $('cup').onclick = showIdle;
     }
-    if (won) OngAudio.cheer('victory');
+  }
+
+  function effectsAt(time) {
+    const active = [];
+    for (const effect of onlineEffects.values()) {
+      const life = effect.max + effect.at - time;
+      if (life > 0 && life <= effect.max + 1e-7) active.push({ ...effect, life });
+    }
+    return active;
   }
 
   function displayMatch(now) {
     if (mode !== 'online') return game;
     if (game.result) {
-      if (!endPose) return game;
-      const progress = clamp((now - resultAt) / endBlendMs, 0, 1);
-      if (progress >= 1) return game;
+      const progress = endPose ? clamp((now - resultAt) / endBlendMs, 0, 1) : 1;
+      const visualTime = progress < 1 ? endVisualTime + (game.time - endVisualTime) * progress : game.time;
+      const effectTime = visualTime + (progress === 1 ? Math.max(0, now - resultAt - endBlendMs) / 1000 : 0);
+      const effects = effectsAt(effectTime);
+      if (progress >= 1) return { ...game, visualTime, effectTime, effects };
       const fighters = game.fighters.map(pig => {
         const from = endPose.get(pig.id) || pig;
         return { ...pig, x: from.x + (pig.x - from.x) * progress,
@@ -682,7 +710,7 @@
           out: from.out && pig.out };
       });
       OngEngine.keepApart(fighters);
-      return { ...game, fighters };
+      return { ...game, visualTime, effectTime, fighters, effects };
     }
     const newest = snapshots.at(-1);
     if (!newest) return game;
@@ -732,10 +760,7 @@
         correctionX -= inwardCorrection * nx; correctionY -= inwardCorrection * ny;
       }
     }
-    const effects = game.effects.flatMap(effect => {
-      const life = effect.life + game.time - visualClock;
-      return life <= effect.max + 1e-7 && life > 0 ? [{ ...effect, life }] : [];
-    });
+    const effects = effectsAt(visualClock);
     return { ...game, visualTime: visualClock, fighters, effects };
   }
 
@@ -839,7 +864,7 @@
       lastRenderPhase = phase;
       const frame = displayMatch(now);
       if (mode === 'online') {
-        const effectTime = frame.visualTime ?? frame.time;
+        const effectTime = frame.effectTime ?? frame.visualTime ?? frame.time;
         for (const effect of frame.effects) {
           const stamp = Math.round((effectTime - effect.max + effect.life) / OngEngine.STEP);
           const key = [effect.kind, stamp, effect.x, effect.y].join(':');
@@ -848,6 +873,11 @@
           OngAudio.play(effect.kind);
         }
         for (const [key, time] of heardEffects) if (effectTime - time > 1) heardEffects.delete(key);
+        if (pendingFinishAudio && now - resultAt >= endBlendMs) {
+          OngAudio.play(pendingFinishAudio);
+          if (pendingFinishAudio === 'player') OngAudio.cheer('victory');
+          pendingFinishAudio = '';
+        }
       }
       const time = phase === 'paused' ? game.time : now / 1000;
       if (!globalThis.OngArena3D?.(stage, frame, time, phase === 'idle', resultAge, phase === 'active')) {
@@ -1001,6 +1031,7 @@
   }
   function showIdle() {
     onlineCup = false;
+    pendingFinishAudio = '';
     OngAudio.stopCheer();
     cupActive = false;
     phase = 'idle';

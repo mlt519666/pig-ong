@@ -25,7 +25,12 @@
       audio = new Audio();
       master = audio.createGain();
       master.gain.value = .72;
-      master.connect(audio.destination);
+      const limiter = audio.createDynamicsCompressor();
+      limiter.threshold.value = -12;
+      limiter.ratio.value = 5;
+      limiter.attack.value = .004;
+      limiter.release.value = .13;
+      master.connect(limiter).connect(audio.destination);
       for (const id of ['fight', 'victory']) loadClip(id);
     }
     if (audio.state === 'suspended') audio.resume().catch(() => {});
