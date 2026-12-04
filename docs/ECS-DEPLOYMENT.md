@@ -10,6 +10,8 @@
 
 游戏代理使用 HTTP/1.1 转发 WebSocket。在公开的 HTTPS 代理段透传 Upgrade 和 Connection 头，并保留空 Upgrade 请求的上游长连接。配置后用容器内的 **nginx -t** 校验，再平滑重载。对战长连接使用 **/api/rooms/房间号/stream**。
 
+当前 ECS 的中继连接走 IPv4。网关使用 Docker DNS `127.0.0.11` 动态刷新上游地址，在解析器上禁用 IPv6，并为中继的 TCP/TLS 建连预留 5 秒。排查间歇性的 502 或 504 时，先检查网关日志中的握手超时，并从公网连续请求 `/api/me`。双客户端对战时再分别测 WebSocket 往返、收包间隔和渲染帧时长，以定位网络等待或本地掉帧。
+
 
 IP 证书由 Let’s Encrypt 签发。服务 `pig-ong-ip-renew.timer` 定期检查续签，续签后重新加载 Nginx。保留公网 TCP 443 供证书挑战，并保留 TCP 8082 供玩家访问。
 
