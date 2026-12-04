@@ -242,13 +242,13 @@
         i % 3 === 0 ? 25 : 20, '#ae735a77'));
     for (const p of [...game.fighters].sort((a, b) => a.y - b.y)) {
       if (p.demoHidden) continue;
-      const outAge = p.out ? game.time - p.outAt + resultAge : 0;
-      if (p.out && outAge > .5) continue;
+      const outAge = p.out ? p.fallAge ?? game.time - p.outAt + resultAge : 0;
+      if (p.out && outAge > .9) continue;
       p.trail.forEach((point, i) => {
         c.globalAlpha = (i + 1) / p.trail.length * .3;
         oval(c, point.x, point.y, 22, 22, '#965cdf');
       });
-      c.globalAlpha = p.out ? Math.max(0, 1 - outAge * 2) : 1;
+      c.globalAlpha = p.out ? Math.min(1, Math.max(0, (.9 - outAge) / .2)) : 1;
       if (idle) drawPig(c, { ...p, x: p.x * (1 + stretch * .22), y: -120, wobble: .28 }, time);
       else {
         if (p.color) oval(c, p.x, p.y + 9, 43, 28, '#fff7e370', p.color, p.id === game.self ? 7 : 4);

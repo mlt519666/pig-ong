@@ -44,6 +44,7 @@
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const onlineEffects = new Map();
+  const falling = new Map();
   const stage = $('arena');
   const stagePanel = $('stage');
   const forcedLandscape = () => document.documentElement.classList.contains('game-landscape');
@@ -456,6 +457,7 @@
   }
 
   function begin(nextMode, nextRound = 0) {
+    falling.clear();
     setSkillEditing(false);
     mode = nextMode;
     round = nextRound;
@@ -606,6 +608,7 @@
       endBlendMs = clamp(Math.max(snapshot.time - visualClock, travel / 440) * 1000, 140, 600);
     }
     if (joining) {
+      falling.clear();
       endPose = null;
       endBlendMs = 0;
       pendingFinishAudio = '';
@@ -875,9 +878,19 @@
       (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
       const blendMs = mode === 'online' && endPose ? endBlendMs : 0;
       const resultAge = phase === 'result' ? Math.max(0, (now - resultAt - blendMs) / 1000) : 0;
-      nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
+      nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > 1.1 ? 100 : 0);
       lastRenderPhase = phase;
       const frame = displayMatch(now);
+      for (const pig of frame.fighters) {
+        if (!pig.out || pig.withdrew) { falling.delete(pig.id); continue; }
+        const stamp = pig.outAt;
+        let flight = falling.get(pig.id);
+        if (!flight || flight.stamp !== stamp) {
+          flight = { stamp, at: now - Math.max(0, (frame.visualTime ?? frame.time) - stamp) * 1000 };
+          falling.set(pig.id, flight);
+        }
+        pig.fallAge = Math.max(0, (now - flight.at) / 1000);
+      }
       if (mode === 'online') {
         const effectTime = frame.effectTime ?? frame.visualTime ?? frame.time;
         for (const effect of frame.effects) {

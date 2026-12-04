@@ -205,8 +205,37 @@
       return { type, points, axes: hullAxes(points) };
     });
     bound = { parts, reach: Math.max(...parts.flatMap(({ points }) => points.map(p => Math.hypot(p.x, p.y)))) };
+    const solid = parts.filter(part => part.type !== 'tail');
+    const vertices = solid.flatMap(part => part.points);
+    const left = Math.min(...vertices.map(p => p.x)), right = Math.max(...vertices.map(p => p.x));
+    const top = Math.min(...vertices.map(p => p.y)), bottom = Math.max(...vertices.map(p => p.y));
+    bound.support = [];
+    for (let row = 0; row < 12; row++) for (let col = 0; col < 16; col++) {
+      const point = { x: left + (col + .5) * (right - left) / 16,
+        y: top + (row + .5) * (bottom - top) / 12 };
+      if (solid.some(part => !outside({ points: part.points }, point.x, point.y))) bound.support.push(point);
+    }
     footprints.set(shape, bound);
     return bound;
+  }
+
+  function bodyOutside(arena, pig) {
+    const bound = footprint(pig.shape);
+    const sx = (arena.size || 1) * (arena.widthScale || 1), sy = arena.size || 1;
+    let edgeDistance = Infinity;
+    for (let i = 0; i < arena.points.length; i++) {
+      const a = arena.points[i], b = arena.points[(i + 1) % arena.points.length];
+      const ax = a.x * sx, ay = a.y * sy, dx = (b.x - a.x) * sx, dy = (b.y - a.y) * sy;
+      const t = clamp(((pig.x - ax) * dx + (pig.y - ay) * dy) / Math.max(1e-9, dx * dx + dy * dy), 0, 1);
+      edgeDistance = Math.min(edgeDistance, Math.hypot(pig.x - ax - t * dx, pig.y - ay - t * dy));
+    }
+    if (edgeDistance > bound.reach) return outside(arena, pig.x, pig.y);
+    const cos = Math.cos(pig.a), sin = Math.sin(pig.a);
+    let beyond = 0;
+    for (const point of bound.support) {
+      if (outside(arena, pig.x + point.x * cos - point.y * sin, pig.y + point.x * sin + point.y * cos)) beyond++;
+    }
+    return beyond >= bound.support.length * .5;
   }
 
   const collisionPoses = new WeakMap();
@@ -612,7 +641,7 @@
     keepApart(active, 12, game);
     for (const p of active) {
       p.stun = p.stun > dt + 1e-9 ? p.stun - dt : 0;
-      if (!outside(game.arena, p.x, p.y)) continue;
+      if (!bodyOutside(game.arena, p)) continue;
       p.out = true;
       p.outAt = game.time;
       if (p.lastHit && game.time - p.lastHit.time < 3) {
@@ -651,6 +680,6 @@
   }
 
   globalThis.OngEngine = { R, STEP, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
-    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
+    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside, bodyOutside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats, rumpSpring };
 })();

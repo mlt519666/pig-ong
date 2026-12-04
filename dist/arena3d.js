@@ -428,8 +428,8 @@ function layer(canvas) {
     let trailCount = 0;
     for (const p of game.fighters) {
       if (p.demoHidden) continue;
-      const age = p.out ? game.time - p.outAt + resultAge : 0;
-      if (age > .5) continue;
+      const age = p.out ? p.fallAge ?? game.time - p.outAt + resultAge : 0;
+      if (age > .9) continue;
       visible.add(p.id);
       let model = pigs.get(p.id);
       if (!model || model.userData.shape !== p.shape || model.userData.coatValue !== p.coat ||
@@ -457,8 +457,11 @@ function layer(canvas) {
         trailPose.updateMatrix();
         trail.setMatrixAt(trailCount++, trailPose.matrix);
       }
-      const flight = Math.max(0, age - .11);
-      model.position.set(p.x + p.vx * flight * .8, 0, idle ? p.y - 65 : p.y + p.vy * flight * .8);
+      const flight = age;
+      const radial = Math.max(1, Math.hypot(p.x, p.y));
+      model.position.set(p.x + p.vx * flight * .8 + p.x / radial * flight * 45,
+        p.out ? 14 * Math.sin(Math.min(1, age / .3) * Math.PI) - 210 * age * age : 0,
+        idle ? p.y - 65 : p.y + p.vy * flight * .8 + p.y / radial * flight * 45);
       model.quaternion.setFromAxisAngle(up, -p.a);
       if (p.demoScale !== model.userData.demoScale) {
         model.scale.setScalar(pigScale * (p.demoScale || 1));
@@ -467,8 +470,9 @@ function layer(canvas) {
       const spring = E.rumpSpring(p, (game.visualTime ?? game.time) + resultAge);
       const wave = spring?.wave ?? 0;
       const rebound = spring?.rebound ?? 0;
-      body.position.y = hop + rebound * 9 + Math.sin(age * Math.PI * 2) * 22 + (p.demoLift || 0);
-      body.rotation.z = age * 6 + (p.demoRoll || 0);
+      body.position.y = hop + rebound * 9 + (p.demoLift || 0);
+      body.rotation.z = age * 7.5 + (p.demoRoll || 0);
+      body.rotation.x = p.out ? age * 2.5 : 0;
       body.scale.set(1, 1 + .18 * impact, 1);
       const rumpScale = spring?.scale ?? 1;
       rump.scale.set(rumpScale, 1, rumpScale);
