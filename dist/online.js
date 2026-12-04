@@ -83,28 +83,38 @@
       $('online-top-link').hidden = false;
       throw new Error('已打开本机文件，请从在线试玩页进入联机。');
     }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), (['login', 'register'].includes(path) || path.startsWith('auth/')) ? 15000 : 7500);
-    try {
-      const res = await fetch('/api/' + path, {
-        ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body) }),
-        credentials: 'same-origin', cache: 'no-store', signal: controller.signal
-      });
-      if (!(res.headers.get('content-type') || '').includes('application/json')) {
-        $('online-top-link').hidden = false;
-        throw new Error('暂时连不上联机服务，请重试或打开独立试玩页。');
+    if (path === 'rooms' && body) body = { ...body, clientRequestId: body.clientRequestId ||
+      Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('') };
+    const canRetry = body === undefined || path === 'rooms' || path === 'shape' ||
+      /^rooms\/[a-f0-9]{24}\/(join|start|input|rematch)$/.test(path);
+    for (let attempt = 0; ; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), /\/input$/.test(path) ? 4500 : 15000);
+      try {
+        const res = await fetch('/api/' + path, {
+          ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body) }),
+          credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+        });
+        if (!(res.headers.get('content-type') || '').includes('application/json')) {
+          $('online-top-link').hidden = false;
+          throw Object.assign(new Error('联机服务正在恢复连接，请稍后重试。'), { retryable: res.status >= 500 });
+        }
+        const data = await res.json();
+        if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status, retryable: res.status >= 500 });
+        return data;
+      } catch (error) {
+        const networkError = error.name === 'AbortError' || error instanceof TypeError;
+        if (canRetry && attempt < 1 && (networkError || error.retryable)) {
+          clearTimeout(timeout);
+          await new Promise(resolve => setTimeout(resolve, 250));
+          continue;
+        }
+        if (networkError) throw new Error('联机服务响应超时，请稍后重试。');
+        throw error;
+      } finally {
+        clearTimeout(timeout);
       }
-      const data = await res.json();
-      if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status });
-      return data;
-    } catch (error) {
-      if (error.name === 'AbortError' || error instanceof TypeError) {
-        throw new Error('联机请求超时或网络已断开，请重试。');
-      }
-      throw error;
-    } finally {
-      clearTimeout(timeout);
     }
   }
 
@@ -664,7 +674,7 @@
     let socket;
     try { socket = new WebSocket(url); }
     catch { retry(); return; }
-    const timeout = setTimeout(() => socket.close(), 3500);
+    const timeout = setTimeout(() => socket.close(), 6500);
     let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0, previousInput;
     function send() {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
@@ -994,7 +1004,7 @@
 
   forms.friend.onsubmit = e => {
     e.preventDefault();
-    actionWith(e.submitter, async () => {
+    actionWith(e.submitter || e.currentTarget.querySelector('button[type=submit],button:not([type])'), async () => {
       await request('friends', { username: forms.friend.elements.username.value });
       forms.friend.reset();
       $('friends-status').textContent = '好友申请已发送。';
@@ -1003,7 +1013,7 @@
   };
   forms.room.onsubmit = e => {
     e.preventDefault();
-    actionWith(e.submitter, async () => {
+    actionWith(e.submitter || e.currentTarget.querySelector('button[type=submit],button:not([type])'), async () => {
       const room = await request('rooms', { mode: forms.room.elements.mode.value, summary: true });
       status('房间已创建。选择一位好友发送邀请。');
       await enter(room.id, room);
@@ -1011,7 +1021,7 @@
   };
   forms.invite.onsubmit = e => {
     e.preventDefault();
-    actionWith(e.submitter, async () => {
+    actionWith(e.submitter || e.currentTarget.querySelector('button[type=submit],button:not([type])'), async () => {
       await request('rooms/' + roomId + '/invite', { friend: forms.invite.elements.friend.value,
         team: Number(forms.invite.elements.team.value) });
       inviteFromFriends = '';

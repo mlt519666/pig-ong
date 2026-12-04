@@ -818,8 +818,16 @@ export function createApi(engine, options = {}) {
     async function roomsHandler(me, body) {
       if (route.length === 1 && method === 'POST') {
         if (!Object.hasOwn(E.MODES, body.mode)) fail(400, '请选择有效的对局模式。');
+        if (body.clientRequestId && !matchId.test(body.clientRequestId)) fail(400, '建房请求无效。');
+        const id = body.clientRequestId
+          ? ecsLiveKey && ecsLiveEnabled ? ECS_LIVE_PREFIX + body.clientRequestId.slice(8) : body.clientRequestId
+          : newRoomId();
+        const existing = await one('SELECT * FROM rooms WHERE id=?', id);
+        if (existing) {
+          if (existing.host !== me.id || existing.mode !== body.mode) fail(409, '建房请求已变化。');
+          return response(body.summary === true ? await roomView(existing, '', me.id) : { id }, 201);
+        }
         await limit('rooms:' + me.id, 12, 15 * 60_000);
-        const id = newRoomId();
         await db.batch([
           statement('INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)', id, me.id, body.mode, now),
           statement('INSERT INTO room_members(room_id,account_id,joined_at) VALUES (?,?,?)', id, me.id, now)
@@ -858,6 +866,8 @@ export function createApi(engine, options = {}) {
         return response(body.summary === true ? await roomView(room) : { id });
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
+      if (action === 'start' && method === 'POST' && host && room.status === 'active')
+        return response({ id, launch: await liveLaunch(room, me.id) });
       if (action === 'rematch' && method === 'POST') {
         if (host && room.kind === 'friends' && room.status === 'waiting') return response({ id });
         if (!host || room.kind !== 'friends' || room.status !== 'done') fail(403, '请由房主在结算后继续。');

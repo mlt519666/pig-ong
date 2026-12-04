@@ -1,4 +1,19 @@
 services:
+  ong-account-relay:
+    image: node:24-alpine
+    user: node
+    working_dir: /app
+    command: ["node", "server/ecs-account-relay.mjs"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    environment:
+      ONG_RELAY_CONFIG: /run/ong-relay.inc
+    volumes:
+      - ./app:/app:ro
+      - ./relay.inc:/run/ong-relay.inc:ro
+    networks:
+      - arena
   ong-realtime:
     image: node:24-alpine
     user: node
