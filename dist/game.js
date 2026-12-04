@@ -830,7 +830,9 @@
       $('frenzy-text').hidden = !frenzy;
       $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
     }
-    if (!document.hidden && !$('arena-screen').hidden && !$('tutorial-dialog').open && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
+    const lobbyCover = phase !== 'active' && ($('online-dialog').open || $('friends-dialog').open);
+    if (!lobbyCover && !document.hidden && !$('arena-screen').hidden && !$('tutorial-dialog').open &&
+      (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
       const blendMs = mode === 'online' && endPose ? endBlendMs : 0;
       const resultAge = phase === 'result' ? Math.max(0, (now - resultAt - blendMs) / 1000) : 0;
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);

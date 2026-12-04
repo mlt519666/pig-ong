@@ -594,6 +594,13 @@ export function createApi(engine, options = {}) {
         lineup: game.fighters.map(p => ({ id: p.id, name: p.name, team: p.team, bot: p.bot,
           shape: p.shape, coat: p.coat, level: levels.get(p.id) ?? 1 })) };
     }
+    async function roomView(room, known = '') {
+      if (room.status !== 'waiting' && known) return { id: room.id, status: room.status };
+      const accounts = await members(room);
+      const version = (await digest(JSON.stringify(accounts.map(a => [a.id, a.team, a.display_name, a.shape, a.pig_level])))).slice(0, 16);
+      if (version === known) return { id: room.id, status: room.status, version };
+      return { ...roomSummary(room, accounts), version };
+    }
     async function matchmaking(me, body) {
       if (route.length === 2 && route[1] === 'cancel') {
         const removed = await run('DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL', me.id);
@@ -716,7 +723,9 @@ export function createApi(engine, options = {}) {
           statement('INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)', id, me.id, body.mode, now),
           statement('INSERT INTO room_members(room_id,account_id,joined_at) VALUES (?,?,?)', id, me.id, now)
         ]);
-        return response({ id }, 201);
+        return response(body.summary === true
+          ? await roomView({ id, host: me.id, mode: body.mode, status: 'waiting', kind: 'friends' })
+          : { id }, 201);
       }
       const [, id, action] = route;
       if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave', 'pause'].includes(action)) {
@@ -734,7 +743,7 @@ export function createApi(engine, options = {}) {
       const mode = E.MODES[room.mode];
       const max = mode.slots, teamSize = mode.teams ? max / mode.teams : max;
       if (action === 'join' && method === 'POST') {
-        if (membership) return response({ id });
+        if (membership) return response(body.summary === true ? await roomView(room) : { id });
         const joined = await run("WITH available(team) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2), " +
           "seat AS (SELECT t.team,count(m.account_id) AS occupied FROM available t " +
           "LEFT JOIN room_members m ON m.room_id=? AND m.team=t.team WHERE t.team<? " +
@@ -745,10 +754,10 @@ export function createApi(engine, options = {}) {
           "AND r.status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=r.id)<?",
         id, Math.max(1, mode.teams), id, me.id, teamSize, me.id, now, id, max);
         if (!joined.meta.changes) fail(409, '房间已满、比赛已开始或指定队伍没有空位。');
-        return response({ id });
+        return response(body.summary === true ? await roomView(room) : { id });
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
-      if (route.length === 2 && method === 'GET') return response(roomSummary(room, await members(room)));
+      if (route.length === 2 && method === 'GET') return response(await roomView(room, url.searchParams.get('version') || ''));
       if (action === 'pause' && method === 'POST') {
         if (room.kind !== 'cup' || room.status !== 'active') fail(409, '仅限单人大赛暂停。');
         const state = JSON.parse(room.state);

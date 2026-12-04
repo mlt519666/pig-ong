@@ -254,7 +254,9 @@ function layer(canvas) {
   const element = document.createElement('canvas');
   element.className = 'arena-mesh';
   element.setAttribute('aria-hidden', 'true');
-  const renderer = new T.WebGLRenderer({ canvas: element, antialias: true });
+  const touchScreen = matchMedia('(pointer: coarse)').matches;
+  const qualityLimit = touchScreen ? .86 : 1;
+  const renderer = new T.WebGLRenderer({ canvas: element, antialias: !touchScreen, powerPreference: 'high-performance' });
   canvas.before(element);
   canvas.classList.add('arena-labels');
   renderer.setClearColor('#e5d5f1');
@@ -288,7 +290,7 @@ function layer(canvas) {
   measure();
   const observer = new ResizeObserver(measure);
   observer.observe(canvas);
-  let quality = 1, lastDraw = 0, samples = 0, slowFrames = 0;
+  let quality = qualityLimit, lastDraw = 0, samples = 0, slowFrames = 0, stableWindows = 0;
   const visible = new Set();
   const footPose = new T.Object3D();
 
@@ -356,15 +358,20 @@ function layer(canvas) {
     if (viewWidth < 2 || viewHeight < 2) return;
     const elapsed = time - lastDraw;
     lastDraw = active ? time : 0;
-    if (active && elapsed > 0 && elapsed < .15 && quality > .7) {
+    if (active && elapsed > 0 && elapsed < .15) {
       samples++;
       if (elapsed > .023) slowFrames++;
-      if (samples === 60) {
-        if (slowFrames >= 18) quality = Math.max(.7, quality - .15);
+      if (samples === 24) {
+        stableWindows = slowFrames <= 2 ? stableWindows + 1 : 0;
+        if (slowFrames >= 9) quality = Math.max(touchScreen ? .60 : .70, quality - .13);
+        if (stableWindows >= 5) {
+          quality = Math.min(qualityLimit, quality + .06);
+          stableWindows = 0;
+        }
         samples = slowFrames = 0;
       }
     } else if (!active) {
-      samples = slowFrames = 0;
+      samples = slowFrames = stableWindows = 0;
     }
     const changed = game.arena.name !== arenaName || game.arena.size !== arenaSize ||
       game.arena.widthScale !== arenaStretch;
@@ -374,7 +381,7 @@ function layer(canvas) {
       scene.add(ring);
       ({ name: arenaName, size: arenaSize, widthScale: arenaStretch } = game.arena);
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, touchScreen ? 1.25 : 1.5);
     const gpuRatio = Math.min(dpr, Math.sqrt(1500000 / (viewWidth * viewHeight))) * quality;
     const resized = width !== viewWidth || height !== viewHeight;
     if (resized || sceneRatio !== gpuRatio) {

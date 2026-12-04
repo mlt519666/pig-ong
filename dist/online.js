@@ -5,6 +5,7 @@
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
+  let roomVersion = '', roomPolling = false;
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
   let nextNoticeCheck = 0, noticeAccount = '';
   const seenNotices = new Set();
@@ -398,8 +399,16 @@
     }
   }
 
-  let roomPaint = '', inviteFromFriends = '';
+  let roomPaint = '', inviteFromFriends = '', shownRoom;
+  const lobbyKeys = new Map();
+  function paintRows(id, items, build, empty) {
+    const key = JSON.stringify(items);
+    if (lobbyKeys.get(id) === key) return;
+    lobbyKeys.set(id, key);
+    rows(id, items.map(build), empty);
+  }
   function buildRoom(room) {
+    shownRoom = room;
     const mode = modes[room.mode];
     const squads = mode.teams && room.mode !== 'duel';
     const isHost = room.host === me.id;
@@ -424,7 +433,7 @@
         return card;
       }));
     }
-    const friends = hall.friends.filter(f => f.accepted && !room.members.some(p => p.id === f.id));
+    const friends = (hall?.friends || []).filter(f => f.accepted && !room.members.some(p => p.id === f.id));
     forms.invite.hidden = !isHost || !friends.length || room.members.length >= mode.slots;
     const list = forms.invite.elements.friend;
     const currentFriend = inviteFromFriends || list.value;
@@ -442,14 +451,37 @@
     if (!isHost) $('room-members').textContent += ' · 等待房主开赛';
   }
 
-  async function enter(id) {
-    roomId = id;
-    const room = await request('rooms/' + id);
+  function acceptRoom(room) {
+    if (room.id !== roomId || !dialog.open) return;
     if (room.status === 'active' || room.status === 'done') {
-      beginMatch(id);
+      beginMatch(room.id);
       return;
     }
-    buildRoom(room);
+    if (room.lineup) {
+      roomVersion = room.version || '';
+      buildRoom(room);
+    }
+  }
+
+  async function enter(id, summary) {
+    if (id !== roomId && !summary?.lineup) $('room-details').hidden = true;
+    roomId = id;
+    roomVersion = '';
+    acceptRoom(summary?.lineup ? summary : await request('rooms/' + id));
+  }
+
+  async function watchRoom() {
+    if (!dialog.open || !roomId || roomPolling || match) return;
+    roomPolling = true;
+    try {
+      const room = await request('rooms/' + roomId + (roomVersion ? '?version=' + roomVersion : ''));
+      acceptRoom(room);
+    } catch (error) {
+      if (error.status === 401) requireLogin('登录已过期，请重新登录。');
+      else status(error.message);
+    } finally {
+      roomPolling = false;
+    }
   }
 
   function paintLobby() {
@@ -458,21 +490,20 @@
     $('phone-bind').hidden = !phoneAuth || me.phoneBound;
     $('online-me').textContent = me.name + ' · 联机饲料 ' + me.feed + ' 袋 · Ong 出 ' + me.rings + ' 只';
     paintInvites('room-join-invites');
-    rows('online-rooms', hall.rooms.map(room => row(
+    paintRows('online-rooms', hall.rooms, room => row(
       room.name + ' · ' + modes[room.mode].label + (room.status === 'active' ? ' · 进行中' : ''),
-      () => enter(room.id), '进入')), '暂无在线房间');
+      () => enter(room.id), '进入'), '暂无在线房间');
   }
 
   async function joinRoom(id) {
-    await request('rooms/' + id + '/join', {});
+    const room = await request('rooms/' + id + '/join', { summary: true });
     if (friendsDialog.open) friendsDialog.close();
     showRooms();
-    await enter(id);
-    await refresh();
+    await enter(id, room);
   }
   function paintInvites(id) {
-    rows(id, hall.invites.map(invite => row(invite.name + ' · ' + modes[invite.mode].label,
-      () => joinRoom(invite.id), '加入')), '暂无邀请');
+    paintRows(id, hall.invites, invite => row(invite.name + ' · ' + modes[invite.mode].label,
+      () => joinRoom(invite.id), '加入'), '暂无邀请');
   }
   function paintFriends() {
     rows('online-friends', hall.friends.filter(friend => !friend.accepted).map(friend => {
@@ -522,15 +553,17 @@
   }
 
   async function refresh() {
-    if (!me || !inside || refreshPending || document.hidden) return;
+    if (!me || !inside || match || document.hidden) return;
+    if (dialog.open && roomId) void watchRoom();
+    if (refreshPending) return;
     const lobbyOpen = dialog.open || friendsDialog.open;
-    if (!lobbyOpen && performance.now() < nextNoticeCheck) return;
+    if ((!lobbyOpen || roomId && dialog.open) && performance.now() < nextNoticeCheck) return;
     nextNoticeCheck = performance.now() + 7500;
     refreshPending = true;
     const account = me.id;
     try {
       const data = await request('lobby');
-      if (me?.id !== account) return;
+      if (me?.id !== account || match) return;
       announceLobby(data);
       hall = data;
       OngGame.applyGiftFeed(data.me.giftsReceived);
@@ -538,7 +571,7 @@
       if (!dialog.open || match) return;
       me = hall.me;
       paintLobby();
-      if (roomId) await enter(roomId);
+      if (shownRoom?.id === roomId) buildRoom(shownRoom);
     } catch (error) {
       if (error.status === 401) {
         requireLogin('登录已过期，请重新登录。');
@@ -600,13 +633,19 @@
     try { socket = new WebSocket(url); }
     catch { retry(); return; }
     const timeout = setTimeout(() => socket.close(), 3500);
-    let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0;
+    let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0, previousInput;
     function send() {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
       const now = performance.now();
-      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192 || now - lastMove < 32) return;
+      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192 || now - lastMove < 24) return;
+      const input = active === match ? OngGame.readInput() : { x: 0, y: 0 };
+      const sameDirection = previousInput && Math.abs(previousInput.x - input.x) < .025 &&
+        Math.abs(previousInput.y - input.y) < .025 &&
+        (Math.hypot(previousInput.x, previousInput.y) > .04) === (Math.hypot(input.x, input.y) > .04);
+      if (sameDirection && !input.fart && !input.boost && now - lastMove < 112) return;
       lastMove = now;
-      socket.send(JSON.stringify({ ...(active === match ? OngGame.readInput() : {}), sentAt: now }));
+      previousInput = input;
+      socket.send(JSON.stringify({ ...input, sentAt: now }));
     }
     active.sendMovement = send;
     socket.onopen = () => {
@@ -676,6 +715,7 @@
     $('online-title').textContent = '联机 ONG';
     $('online-close').hidden = false;
     forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = true;
+    $('online-lobby').hidden = false;
     if (!dialog.open) dialog.showModal();
     if (hall) paintLobby();
   }
@@ -930,10 +970,9 @@
   forms.room.onsubmit = e => {
     e.preventDefault();
     actionWith(e.submitter, async () => {
-      const { id } = await request('rooms', { mode: forms.room.elements.mode.value });
+      const room = await request('rooms', { mode: forms.room.elements.mode.value, summary: true });
       status('房间已创建。选择一位好友发送邀请。');
-      await enter(id);
-      await refresh();
+      await enter(room.id, room);
     });
   };
   forms.invite.onsubmit = e => {
