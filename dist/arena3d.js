@@ -28,7 +28,7 @@ function sculptedRump(outline) {
       const rear = Math.max(0, -Math.cos(p.a));
       const center = Math.max(0, 1 - Math.abs(Math.sin(p.a)) * 4.8);
       // A shallow groove between the two cheeks, with the sculpted outline underneath.
-      const notch = rear * center * 5.5 * radius;
+      const notch = E.cheekNotch(p.a) * radius;
       const lift = rear * (1 - center) * 8 * radius;
       vertices.push(p.x * radius + notch,
         height * (height > 0 ? 38 : 25) + lift, p.y * radius);
@@ -165,12 +165,12 @@ function pigMesh(p) {
   const tail = [];
   const tailAnchor = p.shape.outline
     ? outline.reduce((back, point) => point.x < back.x ? point : back) : outline[Math.floor(outline.length / 2)];
-  const tailRoot = tailAnchor.x * .93 - 10 + 6;
   for (let i = 0; i <= 32; i++) {
-    const t = i / 32, a = t * 2 * Math.PI * (.75 + p.shape.curl * .52), r = 8 - t * 4.5;
-    tail.push(new T.Vector3(tailRoot - t * 15, 11 + t * 10 + (1 - Math.cos(a)) * r, tailAnchor.y * .93 + Math.sin(a) * r));
+    const point = E.tailPosition(p.shape, tailAnchor, i / 32);
+    tail.push(new T.Vector3(point.x, point.height, point.y));
   }
-  hip.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink));
+  const tailMesh = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tail), 32, 2.3, 6, false), lightPink);
+  hip.add(tailMesh);
   const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({
     color: '#603a63', opacity: .2, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
   }));
@@ -186,7 +186,7 @@ function pigMesh(p) {
     team.position.y = 2.2;
     group.add(team);
   }
-  group.userData = { body, hip, hipX, feet, coat, color: coat.color.clone() };
+  group.userData = { body, hip, tailMesh, feet, coat, color: coat.color.clone() };
   group.scale.setScalar(pigScale);
   return group;
 }
@@ -416,6 +416,7 @@ function layer(canvas) {
     ctx.clearRect(0, 0, width, height);
     light.intensity = 2.45 + Math.sin(time * 1.4) * .16;
     visible.clear();
+    const tucked = E.tailsToTuck(game.fighters.filter(p => !p.demoHidden && !p.demoScale));
     let trailCount = 0;
     for (const p of game.fighters) {
       if (p.demoHidden) continue;
@@ -437,7 +438,7 @@ function layer(canvas) {
         model.userData.coatValue = p.coat;
         model.userData.teamColor = p.color;
       }
-      const { body, hip, feet, coat, color } = model.userData;
+      const { body, hip, tailMesh, feet, coat, color } = model.userData;
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
@@ -465,6 +466,8 @@ function layer(canvas) {
       const lift = Math.abs(swing);
       hip.position.y = 30 + swing * 12;
       hip.scale.y = 1 + lift * .22;
+      const tailScale = tucked.has(p.id) ? .1 : Math.min(1, tailMesh.scale.x + .16);
+      tailMesh.scale.set(tailScale, 1, tailScale);
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));

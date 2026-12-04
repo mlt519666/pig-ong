@@ -7,7 +7,7 @@
   const SPIN_COOLDOWN = 6.8;
   const SCULPT_POINTS = 32;
   const PIG_SCALE = 1.3;
-  const CONTACT_GAP = 4;
+  const CONTACT_GAP = .65;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
   const OUTFITS = Object.freeze({
@@ -127,23 +127,115 @@
     return Math.max(base, ...rearContour(shape).map(p => Math.hypot(p.x, p.y) * 1.08 + 1.4));
   }
 
+  function cheekNotch(a) {
+    return Math.max(0, -Math.cos(a)) * Math.max(0, 1 - Math.abs(Math.sin(a)) * 4.8) * 5.5;
+  }
+
+  function tailPosition(shape, tip, t) {
+    const turn = t * TAU * (.75 + shape.curl * .52), radius = 8 - t * 4.5;
+    return { x: tip.x * .93 - 4 - t * 15, y: tip.y * .93 + Math.sin(turn) * radius,
+      height: 11 + t * 10 + (1 - Math.cos(turn)) * radius };
+  }
+
+  function convexHull(points) {
+    points.sort((a, b) => a.x - b.x || a.y - b.y);
+    const side = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    function chain(ordered) {
+      const result = [];
+      for (const point of ordered) {
+        while (result.length > 1 && side(result.at(-2), result.at(-1), point) <= 1e-6) result.pop();
+        result.push(point);
+      }
+      return result.slice(0, -1);
+    }
+    return [...chain(points), ...chain(points.reverse())];
+  }
+
+  function ellipse(x, y, rx, ry, count = 16) {
+    const margin = 1 / Math.cos(Math.PI / count);
+    return Array.from({ length: count }, (_, i) => {
+      const a = (i + .5) * TAU / count;
+      return { x: x + rx * margin * Math.cos(a), y: y + ry * margin * Math.sin(a) };
+    });
+  }
+
+  const body = convexHull([...ellipse(0, 0, 30, 24), ...ellipse(17, -14, 6, 6), ...ellipse(17, 14, 6, 6),
+    ...ellipse(-19, -14, 6, 6), ...ellipse(-19, 14, 6, 6)]);
+  const clothedBody = convexHull([...body, ...ellipse(4, 0, 20, 24.7), ...ellipse(10, 22.3, 6, 3),
+    ...ellipse(10, -22.3, 6, 3)]);
+  const starBody = convexHull([...clothedBody, ...ellipse(-19, 0, 17, 16)]);
+  const astronautBody = convexHull([...clothedBody, ...ellipse(-5, -21, 12, 6), ...ellipse(-5, 21, 12, 6)]);
+  const head = convexHull([...ellipse(25, 0, 21, 19), ...ellipse(42, 0, 9, 12)]);
   const footprints = new WeakMap();
   function footprint(shape) {
     let bound = footprints.get(shape);
     if (bound) return bound;
-    const outline = rearContour(shape);
+    const outline = rearContour(shape), rear = rearOffset(shape);
     const tip = shape.outline ? outline.reduce((left, point) => point.x < left.x ? point : left) : outline[outline.length / 2];
-    const tailX = tip.x * .93 - 1, tailY = tip.y * .93;
-    const left = Math.min(tailX - 17.5, ...outline.map(point => point.x));
-    const right = Math.max(0, ...outline.map(point => point.x));
-    const center = (left + right) / 2;
-    const radius = Math.max(...outline.map(({x,y}) => Math.max(Math.hypot(x - center, y), Math.hypot(center, y))),
-      Math.hypot(tailX - 6 - center, tailY) + 15);
-    const disks = [[28, 24, 'head'], [0, 31, 'body'], [rearOffset(shape) + center, radius, 'rear']]
-      .map(([x, r, type]) => ({x: x * PIG_SCALE, r: (r + 2.5) * PIG_SCALE, type}));
-    bound = { disks, reach: Math.max(...disks.map(({x,r}) => Math.abs(x) + r)) };
+    const rump = convexHull([{ x: rear, y: 0 }, ...outline.map(({ x, y, a }) => ({ x: x + rear + cheekNotch(a), y }))]);
+    const tail = convexHull(Array.from({ length: 33 }, (_, i) => {
+      const { x, y } = tailPosition(shape, tip, i / 32);
+      return ellipse(x + rear + 10, y, 2.5, 2.5, 6);
+    }).flat());
+    const parts = [
+      ['head', head], ['body', shape.outfit === 'astronaut' ? astronautBody : shape.outfit === 'star' ? starBody : shape.outfit ? clothedBody : body],
+      ['rear', rump], ['tail', tail]
+    ].map(([type, polygon]) => ({ type, points: polygon.map(({ x, y }) => ({ x: x * PIG_SCALE, y: y * PIG_SCALE })) }));
+    bound = { parts, reach: Math.max(...parts.flatMap(({ points }) => points.map(p => Math.hypot(p.x, p.y)))) };
     footprints.set(shape, bound);
     return bound;
+  }
+
+  const collisionPoses = new WeakMap();
+  function collisionParts(pig, bound) {
+    const saved = collisionPoses.get(pig);
+    if (saved?.angle === pig.a && saved.bound === bound) return saved.parts;
+    const cos = Math.cos(pig.a), sin = Math.sin(pig.a);
+    const parts = bound.parts.map(({ type, points }) => {
+      points = points.map(({ x, y }) => ({ x: x * cos - y * sin, y: x * sin + y * cos }));
+      const axes = points.map((point, i) => {
+        const next = points[(i + 1) % points.length];
+        const dx = next.x - point.x, dy = next.y - point.y, length = Math.hypot(dx, dy);
+        const x = -dy / length, y = dx / length;
+        let min = Infinity, max = -Infinity;
+        for (const point of points) {
+          const value = point.x * x + point.y * y;
+          min = Math.min(min, value); max = Math.max(max, value);
+        }
+        return { x, y, min, max };
+      });
+      return { type, points, axes, left: Math.min(...points.map(p => p.x)), right: Math.max(...points.map(p => p.x)),
+        top: Math.min(...points.map(p => p.y)), bottom: Math.max(...points.map(p => p.y)) };
+    });
+    collisionPoses.set(pig, { angle: pig.a, bound, parts });
+    return parts;
+  }
+
+  function polygonContact(a, b, dx, dy, margin) {
+    if (a.right + margin < b.left + dx || a.left - margin > b.right + dx ||
+      a.bottom + margin < b.top + dy || a.top - margin > b.bottom + dy) return null;
+    let depth = Infinity, nx = 0, ny = 0;
+    for (const part of [a, b]) {
+      const own = part === a ? 1 : -1;
+      const other = part === a ? b.points : a.points;
+      for (const axis of part.axes) {
+        const shift = (dx * axis.x + dy * axis.y) * own;
+        let min = Infinity, max = -Infinity;
+        for (const point of other) {
+          const value = point.x * axis.x + point.y * axis.y;
+          min = Math.min(min, value); max = Math.max(max, value);
+        }
+        const forward = axis.max - min - shift, backward = max + shift - axis.min;
+        const overlap = Math.min(forward, backward) + margin;
+        if (overlap <= .015) return null;
+        if (overlap < depth) {
+          depth = overlap;
+          const sign = forward <= backward ? own : -own;
+          nx = axis.x * sign; ny = axis.y * sign;
+        }
+      }
+    }
+    return { depth, nx, ny };
   }
 
   function pig(x, a, shape, stamina, mass) {
@@ -332,9 +424,7 @@
     const pBound = footprint(p.shape), qBound = footprint(q.shape);
     const reach = pBound.reach + qBound.reach + CONTACT_GAP + 1;
     if (Math.abs(p.x - q.x) > reach || Math.abs(p.y - q.y) > reach) return false;
-    const pc = Math.cos(p.a), ps = Math.sin(p.a), qc = Math.cos(q.a), qs = Math.sin(q.a);
-    const pParts = pBound.disks.map(part => ({...part, x: p.x + part.x * pc, y: p.y + part.x * ps}));
-    const qParts = qBound.disks.map(part => ({...part, x: q.x + part.x * qc, y: q.y + part.x * qs}));
+    const pParts = collisionParts(p, pBound), qParts = collisionParts(q, qBound);
     const impulse = (attacker, defender, nx, ny, closing, from) => {
       if (p.team === q.team || attacker.hit || attacker.stun || closing < 24) return;
       const effort = attacker.exhausted ? .6 : 1;
@@ -351,37 +441,32 @@
       game.effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
         life: .49, max: .49 });
     };
-    if (game) for (const a of pParts) for (const b of qParts) {
-      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-      if (d > a.r + b.r + CONTACT_GAP + 1) continue;
-      const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
-      const pClosing = p.vx * nx + p.vy * ny + p.turn * ((a.x - p.x) * ny - (a.y - p.y) * nx);
-      const qClosing = -q.vx * nx - q.vy * ny - q.turn * ((b.x - q.x) * ny - (b.y - q.y) * nx);
-      if (a.type === 'rear' && pc * nx + ps * ny < -.27) {
-        impulse(p, q, nx, ny, pClosing + (p.boost ? 70 : 0), a);
-      }
-      if (b.type === 'rear' && qc * nx + qs * ny > .27) {
-        impulse(q, p, -nx, -ny, qClosing + (q.boost ? 70 : 0), b);
-      }
-    }
     const pStartX = p.x, pStartY = p.y, qStartX = q.x, qStartY = q.y;
     let moved = false;
     for (let iteration = 0; iteration < 5; iteration++) {
       let separated = false;
       for (const [i, j] of pairs) {
         const a = pParts[i], b = qParts[j];
-        const dx = b.x + q.x - qStartX - a.x - p.x + pStartX;
-        const dy = b.y + q.y - qStartY - a.y - p.y + pStartY;
-        const d = Math.hypot(dx, dy);
-        const overlap = a.r + b.r + CONTACT_GAP - d;
-        if (overlap <= .02) continue;
+        const contact = polygonContact(a, b, q.x - p.x, q.y - p.y, CONTACT_GAP);
+        if (!contact) continue;
         separated = moved = true;
-        const nx = d > .001 ? dx / d : 1, ny = d > .001 ? dy / d : 0;
+        const { nx, ny, depth } = contact;
+        if (game) {
+          const strike = (attacker, defender, part, x, y) => {
+            if (part.type !== 'rear' || Math.cos(attacker.a) * x + Math.sin(attacker.a) * y >= -.27) return;
+            const point = part.points.reduce((far, point) => point.x * x + point.y * y > far.x * x + far.y * y ? point : far);
+            const closing = attacker.vx * x + attacker.vy * y + attacker.turn * (point.x * y - point.y * x);
+            impulse(attacker, defender, x, y, closing + (attacker.boost ? 70 : 0),
+              { x: attacker.x + point.x, y: attacker.y + point.y, r: 0 });
+          };
+          strike(p, q, a, nx, ny);
+          strike(q, p, b, -nx, -ny);
+        }
         const pShare = q.mass / (p.mass + q.mass);
-        p.x -= nx * overlap * pShare;
-        p.y -= ny * overlap * pShare;
-        q.x += nx * overlap * (1 - pShare);
-        q.y += ny * overlap * (1 - pShare);
+        p.x -= nx * depth * pShare;
+        p.y -= ny * depth * pShare;
+        q.x += nx * depth * (1 - pShare);
+        q.y += ny * depth * (1 - pShare);
         const closing = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
         if (game && closing > 0) {
           p.vx -= nx * closing * pShare;
@@ -399,6 +484,21 @@
   }
 
   const pairs = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => [i, j]));
+
+  // The spring tails tuck into the rump at contact instead of keeping the solid models apart.
+  function tailsToTuck(fighters) {
+    const tucked = new Set();
+    for (let i = 0; i < fighters.length; i++) for (let j = i + 1; j < fighters.length; j++) {
+      const p = fighters[i], q = fighters[j];
+      if (p.out || q.out) continue;
+      const a = footprint(p.shape), b = footprint(q.shape), dx = q.x - p.x, dy = q.y - p.y;
+      if (Math.abs(dx) > a.reach + b.reach || Math.abs(dy) > a.reach + b.reach) continue;
+      const pParts = collisionParts(p, a), qParts = collisionParts(q, b);
+      if (qParts.some(part => polygonContact(pParts[3], part, dx, dy, 1))) tucked.add(p.id);
+      if (pParts.some(part => polygonContact(part, qParts[3], dx, dy, 1))) tucked.add(q.id);
+    }
+    return tucked;
+  }
 
   function keepApart(fighters, passes = 6, game) {
     for (let pass = 0; pass < passes; pass++) {
@@ -492,5 +592,5 @@
 
   globalThis.OngEngine = { R, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
-    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, footprint, keepApart };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck };
 })();
