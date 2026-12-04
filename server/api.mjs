@@ -132,6 +132,7 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
 export class LiveRoom {
   constructor(ctx, env) {
     this.storage = ctx.storage;
+    this.context = ctx;
     this.db = env.DB;
     this.room = null;
     this.loading = null;
@@ -192,7 +193,7 @@ export class LiveRoom {
       if (!room.done) {
         const now = Date.now();
         if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
-        await this.sync(room, now);
+        if (room.state.game.result) await this.sync(room, now);
       }
       const snapshot = JSON.stringify(publicMatch(room.state.game, true));
       for (const [socket, session] of this.sockets) {
@@ -200,6 +201,10 @@ export class LiveRoom {
         const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
         socket.send('{"game":' + snapshot + ',' + meta.slice(1));
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
+      }
+      if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= 2000) {
+        const checkpoint = this.sync(room, Date.now()).catch(() => { this.checkpointAt = 0; });
+        this.context.waitUntil?.(checkpoint);
       }
     } catch {
       for (const socket of this.sockets.keys()) socket.close(1011, 'sync failed');
@@ -213,7 +218,7 @@ export class LiveRoom {
     const session = { accountId, last: 0, echo: null };
     server.accept();
     this.sockets.set(server, session);
-    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 50);
+    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
     server.addEventListener('message', event => {
       if (room.done || room.state.game.result || typeof event.data !== 'string' || event.data.length > 1024) return;
       const now = Date.now();

@@ -668,12 +668,13 @@
   function displayMatch(now) {
     if (mode !== 'online') return game;
     if (game.result) {
-      const progress = clamp((now - resultAt) / 160, 0, 1);
+      const progress = clamp((now - resultAt) / finishBlendMs(), 0, 1);
       if (!endPose || progress >= 1) return game;
       const fighters = game.fighters.map(pig => {
         const from = endPose.get(pig.id) || pig;
         return { ...pig, x: from.x + (pig.x - from.x) * progress,
-          y: from.y + (pig.y - from.y) * progress, a: from.a + OngEngine.angle(pig.a - from.a) * progress };
+          y: from.y + (pig.y - from.y) * progress, a: from.a + OngEngine.angle(pig.a - from.a) * progress,
+          out: from.out && pig.out };
       });
       OngEngine.keepApart(fighters);
       return { ...game, fighters };
@@ -683,7 +684,7 @@
     const elapsed = Math.min(.06, Math.max(0, (now - visualAt) / 1000));
     visualAt = now;
     const sincePacket = Math.max(0, (now - lastPacketAt) / 1000);
-    const delay = clamp(.09 + packetJitter * .0014, .09, .27);
+    const delay = clamp(.075 + packetJitter * .00125, .075, .24);
     const target = newest.time + Math.min(sincePacket, delay + .045) - delay;
     const correction = clamp((target - visualClock) * 4, -.45, 1.05);
     // Recover gradually after a slow render or late packet instead of skipping across a collision.
@@ -710,9 +711,26 @@
         impact: from.impact + (to.impact - from.impact) * blend,
         gait: from.gait + (to.gait - from.gait) * blend };
     });
-    // Local prediction and delayed opponents may otherwise occupy the same space between server frames.
-    OngEngine.keepApart(fighters.filter(p => !p.out));
+    // Keep remote poses on their recorded paths. Correct the locally predicted pig at contact.
+    OngEngine.keepApart(fighters.filter(p => !p.out), 10, undefined, game.self);
+    const self = fighters.find(p => p.id === game.self);
+    if (prediction && self && !self.out && !game.paused) {
+      const dx = self.x - prediction.x, dy = self.y - prediction.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > .015) {
+        const nx = dx / distance, ny = dy / distance;
+        const inwardSpeed = Math.min(0, prediction.vx * nx + prediction.vy * ny);
+        const inwardCorrection = Math.min(0, correctionX * nx + correctionY * ny);
+        prediction.x = self.x; prediction.y = self.y;
+        prediction.vx -= inwardSpeed * nx; prediction.vy -= inwardSpeed * ny;
+        correctionX -= inwardCorrection * nx; correctionY -= inwardCorrection * ny;
+      }
+    }
     return { ...game, visualTime: visualClock, fighters };
+  }
+
+  function finishBlendMs() {
+    return clamp((game.time - visualClock) * 1000, 140, 250);
   }
 
   function tick(now) {
@@ -804,7 +822,8 @@
       $('player-bar').parentElement.classList.toggle('is-frenzy', frenzy);
     }
     if (!document.hidden && !$('arena-screen').hidden && !$('tutorial-dialog').open && (phase === 'active' || phase !== lastRenderPhase || now >= nextRender)) {
-      const resultAge = phase === 'result' ? Math.max(0, (now - resultAt) / 1000) : 0;
+      const blendMs = mode === 'online' && endPose ? finishBlendMs() : 0;
+      const resultAge = phase === 'result' ? Math.max(0, (now - resultAt - blendMs) / 1000) : 0;
       nextRender = now + (phase === 'idle' ? 32 : phase === 'paused' || resultAge > .55 ? 100 : 0);
       lastRenderPhase = phase;
       const frame = displayMatch(now);

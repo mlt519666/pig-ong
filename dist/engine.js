@@ -7,7 +7,7 @@
   const SPIN_COOLDOWN = 6.8;
   const SCULPT_POINTS = 32;
   const PIG_SCALE = 1.3;
-  const CONTACT_GAP = .65;
+  const CONTACT_GAP = .25;
   const TAU = 2 * Math.PI;
   const DEFAULT_SHAPE = { length: 1, width: 1, curl: 1, color: '#f6a1ae' };
   const OUTFITS = Object.freeze({
@@ -420,13 +420,12 @@
     }
   }
 
-  function resolve(p, q, game) {
+  function resolve(p, q, game, localId) {
     const pBound = footprint(p.shape), qBound = footprint(q.shape);
     const reach = pBound.reach + qBound.reach + CONTACT_GAP + 1;
     if (Math.abs(p.x - q.x) > reach || Math.abs(p.y - q.y) > reach) return false;
     const pParts = collisionParts(p, pBound), qParts = collisionParts(q, qBound);
-    const impulse = (attacker, defender, nx, ny, closing, from) => {
-      if (p.team === q.team || attacker.hit || attacker.stun || closing < 24) return;
+    const impulse = (attacker, defender, { nx, ny, closing, point }) => {
       const effort = attacker.exhausted ? .6 : 1;
       const push = (125 + closing * .94) * 10 / defender.mass * (attacker.boost ? 1.34 : effort);
       defender.vx += nx * push;
@@ -438,10 +437,35 @@
       defender.impact = 1;
       const cos = Math.cos(defender.a), sin = Math.sin(defender.a);
       defender.rearKick = { at: game.time, side: ny * cos - nx * sin, along: nx * cos + ny * sin };
-      game.effects.push({ kind: 'hit', x: from.x + nx * from.r, y: from.y + ny * from.r,
+      game.effects.push({ kind: 'hit', x: attacker.x + point.x, y: attacker.y + point.y,
         life: .49, max: .49 });
     };
+    // Pick rear strikes before the constraint solver removes inward velocity at body contacts.
+    if (game && p.team !== q.team && (!p.hit && !p.stun || !q.hit && !q.stun)) {
+      let pStrike, qStrike;
+      const strike = (attacker, part, nx, ny, best) => {
+        if (part.type !== 'rear' || attacker.hit || attacker.stun) return best;
+        const cos = Math.cos(attacker.a), sin = Math.sin(attacker.a);
+        if (cos * nx + sin * ny >= -.27) return best;
+        const point = part.points.reduce((far, point) => point.x * nx + point.y * ny > far.x * nx + far.y * ny ? point : far);
+        const spin = attacker.turn * rearOffset(attacker.shape) * (cos * ny - sin * nx);
+        const closing = attacker.vx * nx + attacker.vy * ny + spin + (attacker.boost ? 70 : 0);
+        if (closing >= 24 && (!best || closing > best.closing)) return { nx, ny, closing, point };
+        return best;
+      };
+      for (const [i, j] of rearPairs) {
+        const a = pParts[i], b = qParts[j];
+        const contact = polygonContact(a, b, q.x - p.x, q.y - p.y, CONTACT_GAP);
+        if (!contact) continue;
+        const { nx, ny } = contact;
+        pStrike = strike(p, a, nx, ny, pStrike);
+        qStrike = strike(q, b, -nx, -ny, qStrike);
+      }
+      if (pStrike) impulse(p, q, pStrike);
+      if (qStrike) impulse(q, p, qStrike);
+    }
     const pStartX = p.x, pStartY = p.y, qStartX = q.x, qStartY = q.y;
+    const pShare = p.id === localId ? 1 : q.id === localId ? 0 : q.mass / (p.mass + q.mass);
     let moved = false;
     for (let iteration = 0; iteration < 5; iteration++) {
       let separated = false;
@@ -451,24 +475,17 @@
         if (!contact) continue;
         separated = moved = true;
         const { nx, ny, depth } = contact;
-        if (game) {
-          const strike = (attacker, defender, part, x, y) => {
-            if (part.type !== 'rear' || Math.cos(attacker.a) * x + Math.sin(attacker.a) * y >= -.27) return;
-            const point = part.points.reduce((far, point) => point.x * x + point.y * y > far.x * x + far.y * y ? point : far);
-            const closing = attacker.vx * x + attacker.vy * y + attacker.turn * (point.x * y - point.y * x);
-            impulse(attacker, defender, x, y, closing + (attacker.boost ? 70 : 0),
-              { x: attacker.x + point.x, y: attacker.y + point.y, r: 0 });
-          };
-          strike(p, q, a, nx, ny);
-          strike(q, p, b, -nx, -ny);
-        }
-        const pShare = q.mass / (p.mass + q.mass);
         p.x -= nx * depth * pShare;
         p.y -= ny * depth * pShare;
         q.x += nx * depth * (1 - pShare);
         q.y += ny * depth * (1 - pShare);
         const closing = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
         if (game && closing > 0) {
+          if (closing > 36) {
+            const squash = Math.min(.32, closing / 360);
+            p.impact = Math.max(p.impact, squash);
+            q.impact = Math.max(q.impact, squash);
+          }
           p.vx -= nx * closing * pShare;
           p.vy -= ny * closing * pShare;
           q.vx += nx * closing * (1 - pShare);
@@ -484,6 +501,7 @@
   }
 
   const pairs = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => [i, j]));
+  const rearPairs = pairs.filter(([i, j]) => i === 2 || j === 2);
 
   // The spring tails tuck into the rump at contact instead of keeping the solid models apart.
   function tailsToTuck(fighters) {
@@ -500,12 +518,12 @@
     return tucked;
   }
 
-  function keepApart(fighters, passes = 6, game) {
+  function keepApart(fighters, passes = 6, game, localId) {
     for (let pass = 0; pass < passes; pass++) {
       let moved = false;
       for (let i = 0; i < fighters.length; i++) {
         for (let j = i + 1; j < fighters.length; j++) {
-          if (resolve(fighters[i], fighters[j], game)) moved = true;
+          if (resolve(fighters[i], fighters[j], game, localId)) moved = true;
         }
       }
       if (!moved || fighters.length < 3) break;
@@ -549,7 +567,7 @@
       const protectedTime = clamp((p.frenzyUntil || 0) - (game.time - dt), 0, dt);
       steer(p, input, dt, dt - protectedTime);
     }
-    keepApart(active, 6, game);
+    keepApart(active, 12, game);
     for (const p of active) {
       p.stun = p.stun > dt + 1e-9 ? p.stun - dt : 0;
       if (!outside(game.arena, p.x, p.y)) continue;

@@ -67,6 +67,8 @@ function pigMesh(p) {
   const hip = new T.Group();
   const hipX = E.rearOffset(p.shape) + 10;
   hip.position.set(hipX, 30, 0);
+  hip.matrixAutoUpdate = false;
+  hip.updateMatrix();
   const rump = new T.Mesh(sculptedRump(outline), coat);
   rump.position.x = -10;
   hip.add(rump);
@@ -464,8 +466,12 @@ function layer(canvas) {
       const swing = kickAge >= 0 && kickAge < .66
         ? Math.sin(kickAge * 29) * Math.exp(-kickAge * 6) * (1 - kickAge / .66) : 0;
       const lift = Math.abs(swing);
-      hip.position.y = 30 + swing * 12;
-      hip.scale.y = 1 + lift * .22;
+      hip.position.y = 30 + swing * 15;
+      hip.scale.y = 1 + lift * .27;
+      hip.updateMatrix();
+      // Rock the cheeks vertically without swinging the solid contour through the other pig.
+      hip.matrix.elements[1] = (kick?.along || 0) * swing * .45;
+      hip.matrix.elements[9] = (kick?.side || 0) * swing * .55;
       const tailScale = tucked.has(p.id) ? .1 : Math.min(1, tailMesh.scale.x + .16);
       tailMesh.scale.set(tailScale, 1, tailScale);
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
