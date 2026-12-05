@@ -416,9 +416,9 @@ html.game-landscape { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { #tutorial-welcome .brand { animation: none; } }
 
 /* Use the game-facing viewport for both physical and page-rotated landscape. */
-:root { --play-width: 100dvw; --play-height: 100dvh; }
+:root { --play-width: 100dvw; --play-height: 100dvh; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 :root.game-landscape { --play-width: 100dvh; --play-height: 100dvw; }
-body { min-width: 0; min-height: 0; overflow: hidden; }
+body { min-width: 0; min-height: 0; overflow: hidden; padding-bottom: env(safe-area-inset-bottom); }
 .top { min-width: 0; gap: clamp(5px, 1vw, 12px); }
 .top-actions { min-width: 0; max-width: 100%; overflow-x: auto; flex-wrap: nowrap;
   scrollbar-width: thin; padding: 2px 2px 4px; }

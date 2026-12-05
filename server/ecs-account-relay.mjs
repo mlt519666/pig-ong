@@ -9,6 +9,7 @@ const token = /X-Ong-Bridge-Token "([a-f0-9]{64})"/.exec(
 if (!token) throw Error('Configure the account relay credential.');
 let session;
 let pendingConnection, addresses = [], resolvedAt = 0, nextAddress = 0;
+const responseAt = new WeakMap();
 const blocked = new Set(['host', 'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'transfer-encoding',
   'http2-settings', 'te', 'x-ong-bridge-token']);
 
@@ -19,23 +20,28 @@ async function connection() {
       addresses = await resolve4(new URL(upstream).hostname);
       resolvedAt = Date.now();
     }
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const candidates = [];
+    const attempts = Array.from({ length: Math.min(2, addresses.length) }, () => {
       const address = addresses[nextAddress++ % addresses.length];
       const current = connect(upstream, { family: 4,
         lookup: (_host, options, callback) => callback(null, options.all ? [{ address, family: 4 }] : address, 4) });
+      candidates.push(current);
       current.on('error', () => {});
-      try {
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { current.destroy(); reject(new Error('Handshake timeout')); }, 2500);
-          current.once('connect', () => { clearTimeout(timer); resolve(); });
-          current.once('error', error => { clearTimeout(timer); reject(error); });
-        });
-        session = current;
-        current.on('goaway', () => { if (session === current) session = null; });
-        current.once('close', () => { if (session === current) session = null; });
-        return current;
-      } catch (error) { current.destroy(); if (attempt === 1) throw error; }
-    }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { current.destroy(); reject(new Error('Handshake timeout')); }, 3500);
+        current.once('connect', () => { clearTimeout(timer); resolve(current); });
+        current.once('error', error => { clearTimeout(timer); reject(error); });
+        current.once('close', () => { clearTimeout(timer); reject(new Error('Handshake closed')); });
+      });
+    });
+    let ready;
+    try { ready = await Promise.any(attempts); }
+    finally { for (const current of candidates) if (current !== ready) current.destroy(); }
+    session = ready;
+    responseAt.set(ready, Date.now());
+    ready.on('goaway', () => { if (session === ready) session = null; });
+    ready.once('close', () => { if (session === ready) session = null; });
+    return ready;
   })().finally(() => { pendingConnection = null; });
   return pendingConnection;
 }
@@ -67,8 +73,14 @@ createServer(async (req, res) => {
     stream = ready.request(headers);
   }
   catch { fail(); return; }
-  const timer = setTimeout(() => { stream.session?.destroy(); stream.close(); fail(); }, 6500);
+  const activeSession = stream.session;
+  const timer = setTimeout(() => {
+    stream.close();
+    if (Date.now() - (responseAt.get(activeSession) || 0) >= 9000) activeSession.destroy();
+    fail();
+  }, 9000);
   stream.once('response', incoming => {
+    responseAt.set(activeSession, Date.now());
     const outgoing = {};
     for (const [name, value] of Object.entries(incoming)) if (!name.startsWith(':') && !blocked.has(name)) outgoing[name] = value;
     res.writeHead(incoming[':status'], outgoing);
