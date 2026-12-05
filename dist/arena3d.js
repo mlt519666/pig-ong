@@ -489,10 +489,13 @@ function layer(canvas) {
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
       coat.color.copy(color);
       if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
+      const teamLabel = !idle && !p.out && E.teamLabel(game, p);
       if (!p.out && Number.isFinite(p.demoScore)) paintLabel(ctx, String(p.demoScore),
         model.position.x, model.position.z, (73 + hop + (p.demoLift || 0)) * pigScale * p.demoScale, '#623292', 18);
-      else if (!idle && !p.out && p.name) paintLabel(ctx, p.id === (game.self || 'player') ? '你' : p.name,
+      else if (!idle && !p.out && p.name && teamLabel !== '你') paintLabel(ctx, !teamLabel && p.id === (game.self || 'player') ? '你' : p.name,
         model.position.x, model.position.z, (64 + hop) * pigScale, '#533661', 12);
+      if (teamLabel) paintLabel(ctx, teamLabel, model.position.x, model.position.z,
+        (teamLabel === '你' ? 64 + hop : 87 + hop) * pigScale, '#22745d', 15);
       if (p.stun) paintLabel(ctx, '✦', p.x, p.y, (83 + hop) * pigScale + Math.sin(time * 9) * 4, '#c28712', 17);
       else if (p.exhausted && !p.out) paintLabel(ctx, '💧', p.x, p.y, (77 + hop) * pigScale, '#368baa', 13);
     }

@@ -260,12 +260,14 @@
           : pose, time, false, (game.visualTime ?? game.time) + resultAge);
         if (!p.out && Number.isFinite(p.demoScore)) {
           label(c, String(p.demoScore), p.x, p.y - 40 - (p.demoLift || 0), Math.max(18, 14 / scale), '#623292', '#fff4e0');
-        } else if (p.color && !p.out) {
+        } else if (p.color && !p.out && OngEngine.teamLabel(game, p) !== '你') {
           const size = Math.max(15, 9 / scale);
           label(c, p.id === game.self ? '你' : Array.from(p.name).slice(0, 12).join(''),
             p.x, p.y + 41, size, p.color, '#fff4e0');
         }
       }
+      const teamLabel = !idle && !p.out && OngEngine.teamLabel(game, p);
+      if (teamLabel) label(c, teamLabel, p.x, p.y - 57, Math.max(17, 11 / scale), '#22745d', '#fff4e0');
       c.globalAlpha = 1;
     }
     for (const e of game.effects) {

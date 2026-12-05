@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const modes = OngEngine.MODES;
-  const teamNames = ['粉队', '蓝队', '绿队'];
+  const teamNames = ['第一队', '第二队', '第三队'];
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
@@ -636,7 +636,7 @@
         return;
       }
     } catch { /* Retry while this room remains selected. */ }
-    setTimeout(() => awaitFriendRound(id), 1600);
+    setTimeout(() => awaitFriendRound(id), 800);
   }
 
   function applySnapshot(active, data, latency) {
@@ -653,11 +653,22 @@
       if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
       fighter.shape = active.shapes.get(fighter.id);
     }
-    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency, active.id);
+    if (active === match) {
+      if (!active.resultShown) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency, active.id, data.settlementPending === true);
+      else if (data.game.result && !data.settlementPending) OngGame.onlineSettled(active.id, data.reward);
+    }
     if (!data.game.result) return false;
+    active.resultShown = true;
+    // Keep receiving the persistence acknowledgement without replaying the result
+    // animation, resetting its clock or reopening a round that has already ended.
+    if (data.settlementPending) return false;
     if (active === match) { match = null; if (data.kind !== 'friends') roomId = null; }
-    if (data.kind === 'friends' && roomId === active.id) setTimeout(() => awaitFriendRound(active.id), 1600);
+    if (data.kind === 'friends' && roomId === active.id) {
+      if (shownRoom?.id === active.id) shownRoom = { ...shownRoom, status: 'done' };
+      setTimeout(() => awaitFriendRound(active.id), 800);
+    }
     detached.delete(active.id);
+    if (active.rematchRequested && roomId === active.id) queueMicrotask(() => window.dispatchEvent(new Event('ong-friend-rematch')));
     return true;
   }
 
@@ -674,6 +685,7 @@
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('ticket', active.ticket);
     url.searchParams.set('format', 'motion');
+    url.searchParams.set('result', 'async');
     let socket;
     try { socket = new WebSocket(url); }
     catch { retry(); return; }
@@ -719,6 +731,7 @@
     const sentAt = performance.now();
     const input = active.first || active !== match ? {} : OngGame.readInput();
     input.compact = !!active.shapes;
+    input.asyncResult = true;
     input.ticket = active.ticket;
     if (active.launch) input.launch = active.launch;
     input.fart ||= active.edges.fart;
@@ -1036,13 +1049,24 @@
     if (shownRoom?.status === 'done') {
       const next = await request('rooms/' + id + '/rematch', {});
       id = next.id;
-      await enter(id);
+      roomId = id;
+      roomVersion = '';
+      shownRoom = { ...shownRoom, id, status: 'waiting' };
     }
     const { launch } = await request('rooms/' + id + '/start', {});
     beginMatch(id, launch);
   });
   window.addEventListener('ong-friend-rematch', () => {
+    if (match?.resultShown && match.kind === 'friends') {
+      match.rematchRequested = true;
+      OngGame.notify('已准备下一局，保存完成后会自动继续。');
+      return;
+    }
     showRooms();
+    if (shownRoom?.id === roomId && shownRoom.status === 'done' && shownRoom.host === me.id) {
+      $('room-start').click();
+      return;
+    }
     if (roomId) actionWith($('start'), async () => {
       await enter(roomId);
       if (shownRoom?.status === 'done' && shownRoom.host === me.id) $('room-start').click();

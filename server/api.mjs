@@ -218,7 +218,7 @@ export class LiveRoom {
         if (room.state.game.result) await this.sync(room, now);
       }
       const frame = publicMatch(room.state.game, true);
-      if (!room.done) frame.result = null;
+      if (!room.done && room.kind !== 'friends') frame.result = null;
       const step = globalThis.OngEngine.STEP;
       // Keep cues through a short gap so a skipped frame does not lose the impact or its sound.
       for (const effect of frame.effects) {
@@ -231,20 +231,27 @@ export class LiveRoom {
       }
       for (const [key, { cue }] of this.recentCues) if (cue.at + 2.5 < frame.time) this.recentCues.delete(key);
       while (this.recentCues.size > 64) this.recentCues.delete(this.recentCues.keys().next().value);
-      let snapshot;
+      const fullFrames = new Map();
       const motionFrames = new Map();
       for (const [socket, session] of this.sockets) {
         if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
         let payload;
+        const earlyResult = room.kind === 'friends' && session.asyncResult;
+        const visibleFrame = !room.done && !earlyResult ? { ...frame, result: null } : frame;
         if (session.motion) {
           const cursor = session.sentCueSequence || 0;
-          if (!motionFrames.has(cursor)) {
+          const cacheKey = cursor + ':' + Number(earlyResult);
+          if (!motionFrames.has(cacheKey)) {
             const cues = [...this.recentCues.values()].flatMap(({ cue, sequence }) => sequence > cursor ? [cue] : []);
-            motionFrames.set(cursor, JSON.stringify({ ...frame, arena: undefined, cues: cues.length ? cues : undefined }));
+            motionFrames.set(cacheKey, JSON.stringify({ ...visibleFrame, arena: undefined, cues: cues.length ? cues : undefined }));
           }
-          payload = motionFrames.get(cursor);
-        } else payload = snapshot ??= JSON.stringify(frame);
-        const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
+          payload = motionFrames.get(cacheKey);
+        } else {
+          if (!fullFrames.has(earlyResult)) fullFrames.set(earlyResult, JSON.stringify(visibleFrame));
+          payload = fullFrames.get(earlyResult);
+        }
+        const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo,
+          ...(earlyResult && frame.result ? { settlementPending: !room.done } : {}) });
         socket.send('{"game":' + payload + ',' + meta.slice(1));
         session.sentCueSequence = this.cueSequence;
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
@@ -267,8 +274,8 @@ export class LiveRoom {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  attach(server, room, accountId, motion) {
-    const session = { accountId, motion, last: 0, echo: null, pending: null, burst: 0 };
+  attach(server, room, accountId, motion, asyncResult = false) {
+    const session = { accountId, motion, asyncResult, last: 0, echo: null, pending: null, burst: 0 };
     this.sockets.set(server, session);
     if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
     server.addEventListener('message', event => {
@@ -303,10 +310,11 @@ export class LiveRoom {
       advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
   }
 
-  snapshot(room, accountId, compact) {
+  snapshot(room, accountId, compact, asyncResult = false) {
     const game = publicMatch(room.state.game, compact);
-    if (!room.done) game.result = null;
-    return { game, kind: room.kind, reward: room.state.rewards[accountId] || 0 };
+    if (!room.done && !(room.kind === 'friends' && asyncResult)) game.result = null;
+    return { game, kind: room.kind, reward: room.state.rewards[accountId] || 0,
+      ...(room.kind === 'friends' && asyncResult && game.result ? { settlementPending: !room.done } : {}) };
   }
 
   async pauseCup(room, paused, now) {

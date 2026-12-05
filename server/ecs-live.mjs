@@ -218,7 +218,7 @@ const server = createServer(async (req, res) => {
       live.save();
       return json(res, 200, { ok: true });
     }
-    const data = live.snapshot(room, accountId, body.compact === true);
+    const data = live.snapshot(room, accountId, body.compact === true, body.asyncResult === true);
     json(res, 200, { ...data, ticket: issueTicket({ ...grant, accountId }) });
   } catch (error) {
     if (!error.status) console.warn('Realtime request', error.name);
@@ -235,7 +235,7 @@ server.on('upgrade', (req, socket, head) => {
     const room = live.room;
     if (room.done) throw fault(409, '比赛已结束。');
     const motion = url.searchParams.get('format') === 'motion';
-    sockets.handleUpgrade(req, socket, head, ws => live.attach(ws, room, accountId, motion));
+    sockets.handleUpgrade(req, socket, head, ws => live.attach(ws, room, accountId, motion, url.searchParams.get('result') === 'async'));
   } catch (error) { socket.end('HTTP/1.1 ' + (error.status || 400) + ' Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); }
 });
 server.listen(Number(port), host, () => console.log('Guangzhou realtime listening', port));

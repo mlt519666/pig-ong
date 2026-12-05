@@ -707,7 +707,7 @@
 
   }
 
-  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '') {
+  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '', settlementPending = false) {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     if (!joining && snapshot.time < game.time) return;
@@ -754,6 +754,8 @@
     OngEngine.applyMatchCoats(snapshot, kind);
     const wasPaused = game.paused;
     game = attachMatch(snapshot, account.id);
+    game.matchKind = kind;
+    game.onlineRoomId = roomId;
     if (game.paused && !wasPaused) resetInput();
     correctPrediction(game.player, joining, latency);
     if (joining) {
@@ -809,13 +811,20 @@
     $('leave-spectate').hidden = true;
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
-        (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
+        (won && reward && !settlementPending ? ' 奖励 +' + reward + ' 袋饲料。' : '') +
+        (settlementPending ? ' 成绩正在后台保存，可先准备下一局。' : ''),
       kind === 'friends' ? '再来一把' : '再匹配一局',
       kind === 'friends' ? () => window.dispatchEvent(new Event('ong-friend-rematch')) : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
     if (kind === 'cup') {
       $('cup').textContent = '回到练习';
       $('cup').onclick = showIdle;
     }
+  }
+
+  function onlineSettled(roomId, reward) {
+    if (mode !== 'online' || phase !== 'result' || game.onlineRoomId !== roomId) return;
+    const won = game.result.team === game.player.team;
+    $('status-text').textContent = matchResultText(won) + (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : '');
   }
 
   function effectsAt(time) {
@@ -1412,6 +1421,7 @@
   globalThis.OngGame = {
     localLevel: () => Math.max(profile.stamina, profile.mass),
     onlineUpdate,
+    onlineSettled,
     prepareGraphics,
     applyGiftFeed,
     canTutorial: () => phase !== "active",

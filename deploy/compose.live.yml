@@ -28,7 +28,7 @@ services:
       ONG_LIVE_PORT: "8770"
       ONG_LIVE_DB: /data/realtime.sqlite
       ONG_LIVE_ORIGIN: https://8.134.14.88:8082
-      ONG_LIVE_CONTROL: http://gateway:8977
+      ONG_LIVE_CONTROL: http://ong-account-relay:8771
     volumes:
       - ./app:/app:ro
       - ./data:/data

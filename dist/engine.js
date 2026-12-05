@@ -384,6 +384,16 @@
   }
 
   const eligibleForFrenzy = (game, pig) => game.fighters.filter(other => other.team !== pig.team).length >= 3;
+  function teamLabel(game, pig) {
+    if (game.matchKind !== 'friends' || game.modeKey === 'duel' || !MODES[game.modeKey]?.teams) return '';
+    const self = game.fighters.find(other => other.id === game.self);
+    if (!self) return '';
+    if (pig.id === self.id) return '你';
+    if (pig.team !== self.team) return '';
+    const index = game.fighters.filter(other => other.team === self.team && other.id !== self.id)
+      .findIndex(other => other.id === pig.id);
+    return (['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧'][index] || String(index + 1)) + ' 队友';
+  }
   const frenzyActive = (game, pig) => !pig.out && (pig.frenzyUntil || 0) > game.time;
 
   function rumpSpring(pig, time) {
@@ -681,5 +691,5 @@
 
   globalThis.OngEngine = { R, STEP, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
     clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside, bodyOutside,
-    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats, rumpSpring };
+    rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats, rumpSpring, teamLabel };
 })();
