@@ -32,7 +32,7 @@
     { title: '联机 ONG', path: '顶栏 → 联机 ONG', scene: 'room', feature: 'online-button', demo: '演示入队',
       text: '选择规模建房、输入房间号加入或接受好友邀请。房间会显示猪猪的形象、姓名和等级，等房主开打。' },
     { title: '查看分赛制排行榜', path: '顶栏 → 排行榜', scene: 'rank', feature: 'ranking', demo: '重播猪猪登场',
-      text: '用顶部筛选按钮切换总榜或任一规模。只有从 Ong 大赛开局的成绩上榜。真人与陪练都计分，练习与联机 ONG 好友房不计入。' },
+      text: '用顶部筛选按钮切换总榜或任一规模。Ong 大赛和联机 ONG 好友房结算后的出圈数均上榜，真人与陪练都计分，练习不计入。' },
     { title: '音效、全屏和账号', path: '顶栏 → 音效 / 全屏；我的猪猪 → 退出登录', scene: 'finish', demo: '重播欢迎动画',
       text: '点音效可开关声音，点全屏可放大擂台。手机建议横放。可在「我的猪猪」退出登录，从「教程说明 → 教程指引」重看。' }
   ];
@@ -104,7 +104,7 @@
       pig.demoLift = Math.max(0, 65 * (1 - elapsed / .38));
     }
     note(Math.min(fightersOnStage.length, 1 + Math.floor(seconds)) + ' / ' + fightersOnStage.length +
-      ' 位上榜 · 只计 Ong 大赛');
+      ' 位上榜 · 大赛与好友联机');
   }
 
   function createDemo() {

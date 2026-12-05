@@ -811,6 +811,7 @@
     $('leave-spectate').hidden = true;
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
+        (kind === 'friends' ? ' 联机出圈 +' + game.player.ko + (settlementPending ? '，保存中。' : '，已保存。') : '') +
         (won && reward && !settlementPending ? ' 奖励 +' + reward + ' 袋饲料。' : '') +
         (settlementPending ? ' 成绩正在后台保存，可先准备下一局。' : ''),
       kind === 'friends' ? '再来一把' : '再匹配一局',
@@ -824,7 +825,8 @@
   function onlineSettled(roomId, reward) {
     if (mode !== 'online' || phase !== 'result' || game.onlineRoomId !== roomId) return;
     const won = game.result.team === game.player.team;
-    $('status-text').textContent = matchResultText(won) + (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : '');
+    $('status-text').textContent = matchResultText(won) + ' 联机出圈 +' + game.player.ko + '，已保存。' +
+      (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : '');
   }
 
   function effectsAt(time) {

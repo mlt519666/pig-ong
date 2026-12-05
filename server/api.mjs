@@ -998,7 +998,7 @@ export function createApi(engine, options = {}) {
         if (mode !== 'all' && !Object.hasOwn(E.MODES, mode)) fail(400, '对战规模无效。');
         const entries = await all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
           "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
-          "WHERE r.kind='cup' AND r.status='done' " + (mode === 'all' ? '' : 'AND r.mode=? ') +
+          "WHERE r.kind IN ('cup','friends') AND r.status='done' " + (mode === 'all' ? '' : 'AND r.mode=? ') +
           "GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
           ...(mode === 'all' ? [] : [mode]), pageSize + 1, offset);
         return response({ page: Number(page), hasNext: entries.length > pageSize,
