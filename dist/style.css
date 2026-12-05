@@ -441,6 +441,23 @@ dialog { max-width: calc(var(--play-width) - 24px); max-height: calc(var(--play-
 .game-landscape #shape-dialog #sculpt { max-height: calc(var(--play-height) * .5); width: auto; max-width: 100%; margin-inline: auto; }
 .overlay-card { max-width: calc(100% - 22px); max-height: calc(100% - 18px); overflow-y: auto; }
 .game-landscape .top-actions { flex-wrap: nowrap; }
+/* Native keyboards stay on the device axis when only the page is rotated. */
+dialog.editing { max-height: calc(var(--entry-height, 100dvh) - 16px); }
+html:not(.game-landscape) dialog.editing[open] { position: fixed; inset: auto; margin: 0;
+  left: 50%; top: calc(var(--entry-top, 0px) + var(--entry-height, 100dvh) / 2);
+  transform: translate(-50%, -50%); }
+.game-landscape dialog.keyboard-aligned[open] { width: min(420px, calc(100dvw - 20px)) !important;
+  max-width: calc(100dvw - 20px); max-height: calc(var(--entry-height, 100dvh) - 16px);
+  left: 50%; top: calc(var(--entry-top, 0px) + var(--entry-height, 100dvh) / 2);
+  transform: translate(-50%, -50%); overflow: auto; }
+.keyboard-direction-hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+#landscape-choices { width: min(440px, calc(var(--play-width) - 24px)); }
+.landscape-choice-list { display: grid; gap: 8px; }
+.landscape-choice-list button { min-height: 42px; padding: 9px 14px; text-align: start; }
+.landscape-color-preview { min-height: 54px; border: 2px solid var(--ink); border-radius: 10px;
+  display: grid; place-items: center; color: white; text-shadow: 0 1px 3px black; }
+.landscape-color-channel { display: flex; align-items: center; gap: 12px; }
+.landscape-color-channel input { flex: 1; min-width: 0; min-height: 32px; }
 @media (orientation: landscape) and (max-width: 950px) {
   .game { grid-template-columns: minmax(75px, 19%) minmax(0, 1fr) auto; }
   .game-head { padding: 4px 7px; }

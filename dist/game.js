@@ -259,14 +259,18 @@
   }
   const touch = window.matchMedia('(any-pointer: coarse)');
   const viewport = window.visualViewport;
+  const textEntry = element => element instanceof HTMLElement && element.matches(
+    'textarea, [contenteditable="true"], input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=hidden])');
   const isTouchPortrait = () => (touch.matches || navigator.maxTouchPoints > 0) &&
-    document.documentElement.clientWidth <= 1180 && window.innerHeight > window.innerWidth;
+    document.documentElement.clientWidth <= 1180 && (screen.orientation?.type
+      ? screen.orientation.type.startsWith('portrait') : window.innerHeight > window.innerWidth);
   const fullscreen = $('fullscreen-button');
   const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
   let optedOut = false, priorPortrait = null, orientationFrame = 0, orientationTimer = 0;
   function forceLandscape(value) {
     if (forcedLandscape() === value) return;
     document.documentElement.classList.toggle('game-landscape', value);
+    paintEntryViewport();
     resetInput();
     if (phase === 'idle') game.arena = fitArena(game.arena);
     nextRender = 0;
@@ -284,6 +288,7 @@
     const active = Boolean(fullElement()) || forcedLandscape();
     fullscreen.textContent = forcedLandscape() ? '退出横屏' : active ? '退出全屏' : '全屏';
     fullscreen.setAttribute('aria-pressed', String(active));
+    paintEntryViewport();
   }
   function refreshOrientation() {
     if (!orientationFrame) orientationFrame = requestAnimationFrame(paintOrientation);
@@ -326,6 +331,115 @@
   touch.addEventListener?.('change', refreshOrientation);
   $('keep-portrait').onclick = () => { optedOut = true; paintOrientation(); };
   $('landscape-fullscreen').onclick = enterLandscape;
+
+  // CSS rotation cannot rotate an operating-system keyboard. Keep its editor on
+  // the same axis, then restore the game-facing dialog when editing finishes.
+  function paintEntryViewport() {
+    const root = document.documentElement;
+    root.style.setProperty('--entry-height', `${viewport?.height || innerHeight}px`);
+    root.style.setProperty('--entry-top', `${viewport?.offsetTop || 0}px`);
+    const editor = textEntry(document.activeElement) ? document.activeElement : null;
+    for (const dialog of document.querySelectorAll('dialog')) {
+      const aligned = forcedLandscape() && editor && dialog.contains(editor);
+      dialog.classList.toggle('keyboard-aligned', Boolean(aligned));
+      dialog.classList.toggle('editing', Boolean(editor && dialog.contains(editor)));
+      let hint = dialog.querySelector('.keyboard-direction-hint');
+      if (aligned && !hint) {
+        hint = document.createElement('p');
+        hint.className = 'keyboard-direction-hint';
+        hint.textContent = '输入时与系统键盘对齐，完成后恢复游戏横屏。横放手机并关闭方向锁，可使用系统横屏键盘。';
+        dialog.append(hint);
+      }
+      if (hint) hint.hidden = !aligned;
+    }
+  }
+  document.addEventListener('focusin', paintEntryViewport);
+  document.addEventListener('focusout', () => requestAnimationFrame(paintEntryViewport));
+  viewport?.addEventListener('resize', () => {
+    paintEntryViewport();
+    const editor = document.activeElement;
+    if (textEntry(editor)) editor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
+  // Render choices inside the page's top layer, rather than an unrotatable OS
+  // picker. Keep the real select as the sole value and event source.
+  const choiceDialog = document.createElement('dialog');
+  choiceDialog.id = 'landscape-choices';
+  const choiceHead = document.createElement('div'); choiceHead.className = 'panel-head';
+  const choiceTitle = document.createElement('h2'); choiceTitle.id = 'landscape-choices-title';
+  const choiceClose = document.createElement('button'); choiceClose.type = 'button';
+  choiceClose.className = 'icon-button'; choiceClose.textContent = '×'; choiceClose.setAttribute('aria-label', '取消选择');
+  choiceHead.append(choiceTitle, choiceClose);
+  const choiceList = document.createElement('div'); choiceList.className = 'landscape-choice-list';
+  choiceDialog.setAttribute('aria-labelledby', choiceTitle.id);
+  choiceDialog.append(choiceHead, choiceList); document.body.append(choiceDialog);
+  choiceClose.onclick = () => choiceDialog.close();
+  function openChoices(select) {
+    if (select.disabled || select.hidden || !select.options.length) return;
+    document.activeElement?.blur();
+    choiceTitle.textContent = select.getAttribute('aria-label') || [...(select.labels?.[0]?.childNodes || [])]
+      .filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('').trim() || '请选择';
+    choiceList.replaceChildren();
+    for (const option of select.options) {
+      if (option.hidden || option.parentElement.hidden) continue;
+      const button = document.createElement('button'); button.type = 'button';
+      button.textContent = option.textContent;
+      button.className = option.selected ? 'primary' : 'secondary';
+      button.setAttribute('aria-pressed', String(option.selected));
+      button.disabled = option.disabled || option.parentElement.disabled;
+      button.onclick = () => {
+        const changed = select.selectedIndex !== option.index;
+        select.selectedIndex = option.index;
+        choiceDialog.close();
+        if (changed) {
+          select.dispatchEvent(new Event('input', { bubbles: true }));
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        select.focus({ preventScroll: true });
+      };
+      choiceList.append(button);
+    }
+    choiceDialog.showModal();
+    choiceList.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  }
+  function openColors(input) {
+    if (input.disabled) return;
+    document.activeElement?.blur();
+    choiceTitle.textContent = '猪猪颜色'; choiceList.replaceChildren();
+    const preview = document.createElement('div'); preview.className = 'landscape-color-preview';
+    const value = input.value;
+    const channels = [1, 3, 5].map(offset => parseInt(value.slice(offset, offset + 2), 16));
+    const paint = () => {
+      preview.style.backgroundColor = `rgb(${channels.join(',')})`;
+      preview.textContent = '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join('');
+    };
+    choiceList.append(preview);
+    ['红', '绿', '蓝'].forEach((name, index) => {
+      const label = document.createElement('label'); label.className = 'landscape-color-channel';
+      const text = document.createElement('span'); text.textContent = name;
+      const range = document.createElement('input'); range.type = 'range'; range.min = '0'; range.max = '255';
+      range.value = String(channels[index]); range.setAttribute('aria-label', name + '色分量');
+      range.oninput = () => { channels[index] = Number(range.value); paint(); };
+      label.append(text, range); choiceList.append(label);
+    });
+    const confirm = document.createElement('button'); confirm.type = 'button';
+    confirm.className = 'primary'; confirm.textContent = '使用这个颜色';
+    confirm.onclick = () => {
+      const next = preview.textContent, changed = input.value !== next;
+      input.value = next; choiceDialog.close();
+      if (changed) for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+      input.focus({ preventScroll: true });
+    };
+    choiceList.append(confirm); paint(); choiceDialog.showModal();
+  }
+  for (const event of ['pointerdown', 'click', 'keydown']) document.addEventListener(event, e => {
+    const select = e.target.closest?.('select, input[type=color]');
+    if (!forcedLandscape() || !select || (event === 'keydown' && ![' ', 'Enter', 'ArrowDown', 'ArrowUp'].includes(e.key))) return;
+    e.preventDefault();
+    if (event !== 'pointerdown' && !choiceDialog.open) {
+      if (select.type === 'color') openColors(select); else openChoices(select);
+    }
+  }, true);
   paintOrientation();
 
 
