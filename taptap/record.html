@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>猪猪ONG! 实机录制</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#e5d5f1}canvas,.arena-mesh{position:absolute;inset:0;width:100%;height:100%}#controls{position:fixed;z-index:10;top:10px;left:10px;background:white;padding:12px}a{padding:8px}</style>
+<canvas id="scene"></canvas><div id="controls"><button id="record" disabled>录制20秒实机对战</button><output id="status">准备3D场景</output><a id="download" hidden>下载玩法视频</a></div>
+<script src="/engine.js"></script><script type="module">
+import '/arena3d.js';
+const E=globalThis.OngEngine,canvas=document.querySelector('#scene'),button=document.querySelector('#record'),status=document.querySelector('#status');
+let game,finishedAt=0,last=performance.now(),acc=0,recording=false,startTime=0,recorder;
+function reset(){game=E.create({name:'你',shape:{...E.DEFAULT_SHAPE,outfit:'star',crown:'gold'},stamina:1,mass:1,balance:100},0,{...E.nextArena(),size:.84,widthScale:1.35},()=>.6);game.player.x=-130;game.bot.x=40;game.bot.bot=false;game.keepCoat=true;finishedAt=0}
+reset();
+function frame(now){acc+=Math.min((now-last)/1000,.05);last=now;
+ while(acc>=E.STEP){
+  if(!game.result){E.updateMatch(game,{player:{x:1,y:Math.sin(game.time*.9)*.12,boost:game.time>4},bot:{x:game.time<5?-.16:0,y:0}},E.STEP);if(game.result)finishedAt=now;}
+  acc-=E.STEP;
+ }
+ const age=finishedAt?(now-finishedAt)/1000:0;
+ globalThis.OngArena3D(canvas,game,now/1000,false,age,true);
+ if(finishedAt&&age>2.4)reset();
+ if(recording&&now-startTime>=20000){recording=false;recorder.stop();}
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);button.disabled=false;status.textContent='场景就绪';
+button.onclick=()=>{
+ reset();const surface=document.querySelector('canvas.arena-mesh');if(!surface){status.textContent='3D画布未就绪';return}
+ const mime=['video/mp4;codecs=avc1.42001E','video/mp4','video/webm;codecs=vp9','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
+ const chunks=[];recorder=new MediaRecorder(surface.captureStream(30),{mimeType:mime,videoBitsPerSecond:6000000});
+ recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ recorder.onstop=()=>{const link=document.querySelector('#download');link.href=URL.createObjectURL(new Blob(chunks,{type:mime}));link.download='pig-ong-gameplay.'+(mime.includes('mp4')?'mp4':'webm');link.hidden=false;status.textContent='录制完成';document.querySelector('#controls').hidden=false;};
+ startTime=performance.now();recording=true;recorder.start(500);document.querySelector('#controls').hidden=true;
+};
+</script></html>
+
