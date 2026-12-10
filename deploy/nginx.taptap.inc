@@ -1,4 +1,8 @@
     # Cookie-isolated bearer-only H5 API. Never enable credentialed CORS.
+    location = /taptap-cover.html {
+        root /srv/ong-static;
+        add_header Cache-Control "no-store" always;
+    }
     location ^~ /taptap-api/ecs-live/ { return 404; }
 
     location /taptap-api/ {
