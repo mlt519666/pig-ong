@@ -163,11 +163,13 @@ function issueTicket(grant) {
   return payload + '.' + signature;
 }
 
-function verifyTicket(req, id, ticket) {
-  const { grantKey } = credentials(req, id);
+function verifyTicket(req, id, ticket, streamGrant) {
+  // Cross-site H5 clients do not rely on third-party cookies. A grant lookup
+  // still requires the short-lived, signed, account-bound stream ticket.
+  const grantKey = tokenPattern.test(streamGrant || '') ? streamGrant : credentials(req, id).grantKey;
   const grant = grants.get(grantKey);
   const fields = /^([a-f0-9]{24}\.\d{13})\.([a-f0-9]{64})$/.exec(ticket || '');
-  if (!grant || !fields || !fields[1].startsWith(grant.accountId + '.') ||
+  if (!grant || grant.room.room.id !== id || !fields || !fields[1].startsWith(grant.accountId + '.') ||
       Math.min(grant.until, Number(fields[1].split('.')[1])) <= Date.now()) throw fault(401, '对战连接凭据已过期。');
   const signature = createHmac('sha256', key).update('socket:' + grantKey + ':' + fields[1]).digest();
   if (!timingSafeEqual(signature, Buffer.from(fields[2], 'hex'))) throw fault(401, '对战连接凭据无效。');
@@ -219,7 +221,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
     const data = live.snapshot(room, accountId, body.compact === true, body.asyncResult === true);
-    json(res, 200, { ...data, ticket: issueTicket({ ...grant, accountId }) });
+    json(res, 200, { ...data, ticket: issueTicket({ ...grant, accountId }), streamGrant: grant.grantKey });
   } catch (error) {
     if (!error.status) console.warn('Realtime request', error.name);
     json(res, error.status || 503, { error: error.status ? error.message : '联机服务暂时不可用。' });
@@ -231,7 +233,7 @@ server.on('upgrade', (req, socket, head) => {
   try {
     const { id, action, url } = location(req);
     if (action !== 'stream') throw fault(404, '找不到房间操作。');
-    const { room: live, accountId } = verifyTicket(req, id, url.searchParams.get('ticket'));
+    const { room: live, accountId } = verifyTicket(req, id, url.searchParams.get('ticket'), url.searchParams.get('grant'));
     const room = live.room;
     if (room.done) throw fault(409, '比赛已结束。');
     const motion = url.searchParams.get('format') === 'motion';

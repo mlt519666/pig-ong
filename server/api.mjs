@@ -465,7 +465,7 @@ export function createApi(engine, options = {}) {
         : await store.run();
       if (!saved.meta.changes) fail(409, '账号设置已变化，请重新登录。');
       const me = { ...profile(account), phoneBound: !!account.phone };
-      if (client === 'wechat' && url.protocol === 'https:') return response({ me, token }, status);
+      if (['wechat', 'h5'].includes(client) && url.protocol === 'https:') return response({ me, token }, status);
       return response({ me }, status, { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
     }
     async function smsIssue(body, me) {
