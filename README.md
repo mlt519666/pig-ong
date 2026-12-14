@@ -1,6 +1,12 @@
 # 猪猪 ONG！
 
-项目技术选型、前后端设计、实时网络、并发处理与迭代经验已独立沉淀为 [实时 Web 经验与模板库](https://github.com/mlt519666/realtime-web-playbook)。包含需求触发词、技术备选与适用边界、可复用模板、测试证据，以及可在新项目调用的 `$realtime-web-experience` skill；后续经验按库内维护流程持续补充。
+## Architecture & Playbook
+
+核心架构：原生 JS/DOM 与 Three.js 分担界面和场景；共享模拟用于练习与 Node/ws 权威实时房间；广州 ECS 承载实时链路，Workers/D1 保存账号、好友与战绩，SQLite/WAL 保存实时检查点，Nginx 区分静态、控制与实时路由。
+
+[工程经验库](https://github.com/mlt519666/engineering-playbook) · [需求三维路由](https://github.com/mlt519666/engineering-playbook/blob/main/prd-trigger-matrix.md) · [选型 ADR](https://github.com/mlt519666/engineering-playbook/blob/main/adr/0003-realtime-web.md) · [本项目案例与证据](https://github.com/mlt519666/engineering-playbook/blob/main/cases/pig-ong.md) · [历史实时专项快照](https://github.com/mlt519666/realtime-web-playbook)。
+
+运行逻辑证据基线 `fc658d2`。区分源码、本地夹具、公网协议、浏览器与真机验证；P99、峰值容量与最新 TapTap 手机电脑联测未完整测量，不由局部结果推导。新项目默认按需求参考 `$engineering-architecture` / `$realtime-web-experience`，完成后将验证过的经验脱敏回填，避免生搬硬套。
 
 TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。沿用同一套账号与广州实时对战服务；详情见 [TapTap 接入说明](taptap/README.md)。[网页试玩](https://8.134.14.88:8082/) 继续可用。
 
