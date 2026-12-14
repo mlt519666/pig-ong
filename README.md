@@ -1,5 +1,7 @@
 # 猪猪 ONG！
 
+项目技术选型、前后端设计、实时网络、并发处理与迭代经验已独立沉淀为 [实时 Web 经验与模板库](https://github.com/mlt519666/realtime-web-playbook)。包含需求触发词、技术备选与适用边界、可复用模板、测试证据，以及可在新项目调用的 `$realtime-web-experience` skill；后续经验按库内维护流程持续补充。
+
 TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。沿用同一套账号与广州实时对战服务；详情见 [TapTap 接入说明](taptap/README.md)。[网页试玩](https://8.134.14.88:8082/) 继续可用。
 
 ![新版 TapTap 封面：上方标题与图标，下方猪猪顶撞](taptap/assets/banner-redesign-20261212.jpg)
