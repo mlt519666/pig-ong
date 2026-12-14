@@ -8,6 +8,8 @@
 
 运行逻辑证据基线 `fc658d2`。区分源码、本地夹具、公网协议、浏览器与真机验证；P99、峰值容量与最新 TapTap 手机电脑联测未完整测量，不由局部结果推导。新项目默认按需求参考 `$engineering-architecture` / `$realtime-web-experience`，完成后将验证过的经验脱敏回填，避免生搬硬套。
 
+[原始 v0.1 PRD 的 Skill 试跑](https://github.com/mlt519666/engineering-playbook/blob/main/examples/pig-ong-prd-replay.md)：35条需求逐项核对选型、阶段、模板与验收；仅修正知识资产，不回改当前游戏规则或手感。
+
 TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。沿用同一套账号与广州实时对战服务；详情见 [TapTap 接入说明](taptap/README.md)。[网页试玩](https://8.134.14.88:8082/) 继续可用。
 
 ![新版 TapTap 封面：上方标题与图标，下方猪猪顶撞](taptap/assets/banner-redesign-20261212.jpg)
