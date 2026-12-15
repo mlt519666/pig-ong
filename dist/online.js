@@ -110,6 +110,12 @@
     }
   }
 
+  function setBtnText(el, text) {
+    if (!el) return;
+    const label = el.querySelector('.btn-label');
+    if (label) label.textContent = text;
+    else el.textContent = text;
+  }
   function option(value, name) {
     return new Option(name, value);
   }
@@ -673,7 +679,7 @@
     const desired = squads ? teamNames.slice(0, mode.teams) : [];
     if (team.options.length !== desired.length) team.replaceChildren(...desired.map((name, i) => option(i, name)));
     $('room-start').hidden = !isHost;
-    $('room-start').textContent = room.status === 'done' ? '再来一把' : '房主开赛';
+    setBtnText($('room-start'), room.status === 'done' ? '再来一把' : '房主开赛');
     $('room-start').disabled = room.members.length < 2;
     if (!isHost) $('room-members').textContent += ' · 等待房主开赛';
   }

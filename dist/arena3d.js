@@ -205,19 +205,130 @@ function poseFeet(feet, lift, pose) {
   feet.instanceMatrix.needsUpdate = true;
 }
 
+function createWardrobeBackdrop() {
+  const box = document.createElement('canvas');
+  box.width = 320;
+  box.height = 196;
+  const c = box.getContext('2d');
+  const wall = c.createLinearGradient(0, 0, 320, 196);
+  wall.addColorStop(0, '#dfc9f2');
+  wall.addColorStop(.5, '#f4e5fa');
+  wall.addColorStop(1, '#e2cbf4');
+  c.fillStyle = wall;
+  c.fillRect(0, 0, 320, 196);
+
+  const floor = c.createLinearGradient(0, 132, 0, 196);
+  floor.addColorStop(0, 'rgba(246, 224, 250, 0)');
+  floor.addColorStop(.45, 'rgba(255, 228, 244, 0.55)');
+  floor.addColorStop(1, 'rgba(225, 192, 242, 0.85)');
+  c.fillStyle = floor;
+  c.fillRect(0, 132, 320, 64);
+
+  c.save();
+  c.beginPath();
+  c.moveTo(106, 0);
+  c.lineTo(214, 0);
+  c.lineTo(288, 184);
+  c.lineTo(32, 184);
+  c.closePath();
+  c.clip();
+  const beam = c.createLinearGradient(160, 0, 160, 184);
+  beam.addColorStop(0, 'rgba(255, 254, 245, 0.86)');
+  beam.addColorStop(.52, 'rgba(255, 247, 252, 0.44)');
+  beam.addColorStop(1, 'rgba(255, 232, 246, 0)');
+  c.fillStyle = beam;
+  c.fillRect(0, 0, 320, 196);
+  c.restore();
+
+  const halo = c.createRadialGradient(160, 92, 8, 160, 92, 118);
+  halo.addColorStop(0, 'rgba(255, 253, 244, 0.54)');
+  halo.addColorStop(.6, 'rgba(255, 236, 248, 0.20)');
+  halo.addColorStop(1, 'rgba(242, 224, 244, 0)');
+  c.fillStyle = halo;
+  c.fillRect(0, 0, 320, 196);
+
+  function drawSpark(x, y, r, color) {
+    c.save();
+    c.translate(x, y);
+    c.fillStyle = color;
+    c.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      const rad = i % 2 ? r * .28 : r;
+      c[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    c.closePath();
+    c.fill();
+    c.restore();
+  }
+  drawSpark(64, 54, 6.5, 'rgba(255, 234, 146, 0.92)');
+  drawSpark(256, 48, 7.2, 'rgba(255, 234, 146, 0.92)');
+  drawSpark(82, 108, 4.8, 'rgba(255, 245, 190, 0.85)');
+  drawSpark(242, 102, 5.4, 'rgba(255, 245, 190, 0.88)');
+  drawSpark(52, 134, 3.8, 'rgba(255, 196, 226, 0.80)');
+  drawSpark(268, 128, 4.2, 'rgba(255, 196, 226, 0.80)');
+
+  const texture = new T.CanvasTexture(box);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
+
+function createWardrobeTurntable() {
+  const turntable = new T.Group();
+  const ambientDisc = new T.Mesh(new T.CircleGeometry(70, 48), new T.MeshBasicMaterial({
+    color: '#a376c2', transparent: true, opacity: .22, depthWrite: false
+  }));
+  ambientDisc.rotation.x = -Math.PI / 2;
+  ambientDisc.position.y = -13.2;
+
+  const lowerPlinth = new T.Mesh(new T.CylinderGeometry(57, 62.5, 7.4, 48),
+    new T.MeshStandardMaterial({ color: '#f38cb5', roughness: .30, metalness: .04 }));
+  lowerPlinth.position.y = -9.4;
+
+  const midRim = new T.Mesh(new T.TorusGeometry(57.2, 1.2, 10, 56),
+    new T.MeshStandardMaterial({ color: '#ffdbe9', emissive: '#ffc4dc', emissiveIntensity: .22, roughness: .28 }));
+  midRim.rotation.x = Math.PI / 2;
+  midRim.position.y = -5.7;
+
+  const upperDeck = new T.Mesh(new T.CylinderGeometry(50.5, 55.5, 6.2, 48),
+    new T.MeshStandardMaterial({ color: '#ffb4d1', roughness: .26, metalness: .05 }));
+  upperDeck.position.y = -2.7;
+
+  const creamRim = new T.Mesh(new T.TorusGeometry(50.6, 1.75, 12, 56),
+    new T.MeshStandardMaterial({ color: '#fff8e2', emissive: '#ffe49c', emissiveIntensity: .44, roughness: .22 }));
+  creamRim.rotation.x = Math.PI / 2;
+  creamRim.position.y = .36;
+
+  const topSpot = new T.Mesh(new T.CircleGeometry(49.4, 48),
+    new T.MeshStandardMaterial({ color: '#ffe6f1', emissive: '#fff4f9', emissiveIntensity: .24, roughness: .32 }));
+  topSpot.rotation.x = -Math.PI / 2;
+  topSpot.position.y = .46;
+
+  turntable.add(ambientDisc, lowerPlinth, midRim, upperDeck, creamRim, topSpot);
+  return turntable;
+}
+
 function wardrobePreview(container) {
   const renderer = new T.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-  renderer.setSize(320, 160, false);
+  renderer.setSize(320, 192, false);
   renderer.setClearColor('#f2e0f4');
+  renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.setAttribute('aria-label', '猪猪衣装与皇冠的三维预览');
   container.prepend(renderer.domElement);
   const scene = new T.Scene();
-  const light = new T.DirectionalLight('#fff4e0', 2.6);
-  light.position.set(90, 140, 110);
-  scene.add(light, new T.HemisphereLight('#fff4fb', '#685279', 2.3));
-  const camera = new T.OrthographicCamera(-160, 160, 80, -80, 1, 1000);
+  scene.background = createWardrobeBackdrop();
+  const light = new T.DirectionalLight('#fff7e8', 2.65);
+  light.position.set(95, 165, 125);
+  const rim = new T.DirectionalLight('#cdeaff', .95);
+  rim.position.set(-120, 95, -90);
+  const bounce = new T.DirectionalLight('#ffcce2', .55);
+  bounce.position.set(0, -90, 140);
+  const turntable = createWardrobeTurntable();
+  scene.add(light, rim, bounce, new T.HemisphereLight('#fff8fd', '#8c70aa', 2.35), turntable);
+  const camera = new T.OrthographicCamera(-160, 160, 96, -96, 1, 1000);
+  const focus = new T.Vector3();
   let model, signature;
   return (shape, angle) => {
     const next = JSON.stringify(shape);
@@ -227,13 +338,16 @@ function wardrobePreview(container) {
       scene.add(model);
       model.updateMatrixWorld();
       const bounds = new T.Box3().setFromObject(model).getBoundingSphere(new T.Sphere());
-      camera.zoom = 74 / bounds.radius;
-      camera.position.copy(bounds.center).add(new T.Vector3(235, 175, 390));
-      camera.lookAt(bounds.center);
+      focus.set(bounds.center.x * .32, bounds.center.y - 6.5, 0);
+      camera.zoom = 72 / Math.max(57, bounds.radius);
+      camera.position.copy(focus).add(new T.Vector3(212, 146, 395));
+      camera.lookAt(focus);
       camera.updateProjectionMatrix();
       signature = next;
     }
-    model.rotation.y = angle * Math.PI / 180;
+    const rad = angle * Math.PI / 180;
+    model.rotation.y = rad;
+    turntable.rotation.y = rad;
     renderer.render(scene, camera);
   };
 }
@@ -256,26 +370,261 @@ function createSkyTexture() {
   sky.height = 512;
   const c = sky.getContext('2d');
   const grad = c.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#72c6ff');
-  grad.addColorStop(.27, '#9ee1ff');
-  grad.addColorStop(.54, '#ffd6ef');
-  grad.addColorStop(.79, '#ffe8d4');
-  grad.addColorStop(1, '#fff4ce');
+  grad.addColorStop(0, '#6bc1ff');
+  grad.addColorStop(.28, '#9ae0ff');
+  grad.addColorStop(.55, '#ffd8ef');
+  grad.addColorStop(.80, '#ffe9d3');
+  grad.addColorStop(1, '#fff4cc');
   c.fillStyle = grad;
   c.fillRect(0, 0, 256, 512);
-  const sun = c.createRadialGradient(186, 108, 6, 186, 108, 156);
-  sun.addColorStop(0, 'rgba(255, 253, 232, 0.76)');
-  sun.addColorStop(.46, 'rgba(255, 235, 246, 0.30)');
+  const sun = c.createRadialGradient(186, 104, 6, 186, 104, 162);
+  sun.addColorStop(0, 'rgba(255, 253, 232, 0.80)');
+  sun.addColorStop(.46, 'rgba(255, 236, 246, 0.32)');
   sun.addColorStop(1, 'rgba(255, 214, 239, 0)');
   c.fillStyle = sun;
   c.fillRect(0, 0, 256, 512);
-  const mist = c.createRadialGradient(56, 206, 10, 56, 206, 134);
-  mist.addColorStop(0, 'rgba(255, 246, 253, 0.44)');
+  const mist = c.createRadialGradient(56, 206, 10, 56, 206, 136);
+  mist.addColorStop(0, 'rgba(255, 246, 253, 0.46)');
   mist.addColorStop(1, 'rgba(255, 214, 239, 0)');
   c.fillStyle = mist;
   c.fillRect(0, 0, 256, 512);
   const texture = new T.CanvasTexture(sky);
   texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
+
+function createArenaFloorTexture() {
+  const tile = document.createElement('canvas');
+  tile.width = 256;
+  tile.height = 256;
+  const c = tile.getContext('2d');
+  const cell = 128;
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 2; col++) {
+      const x = col * cell, y = row * cell;
+      const light = (row + col) % 2 === 0;
+      const grad = c.createLinearGradient(x, y, x + cell, y + cell);
+      if (light) {
+        grad.addColorStop(0, '#ffec99');
+        grad.addColorStop(.5, '#ffe37b');
+        grad.addColorStop(1, '#f9d362');
+      } else {
+        grad.addColorStop(0, '#fbd369');
+        grad.addColorStop(.5, '#f5c44f');
+        grad.addColorStop(1, '#eab23d');
+      }
+      c.fillStyle = grad;
+      c.fillRect(x, y, cell, cell);
+
+      // Soft warm golden bevel highlight & inner groove seam
+      c.strokeStyle = light ? 'rgba(255, 251, 214, 0.72)' : 'rgba(255, 238, 168, 0.52)';
+      c.lineWidth = 4;
+      c.strokeRect(x + 3.5, y + 3.5, cell - 7, cell - 7);
+
+      c.strokeStyle = 'rgba(214, 146, 42, 0.42)';
+      c.lineWidth = 2.5;
+      c.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+    }
+  }
+  const texture = new T.CanvasTexture(tile);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = T.RepeatWrapping;
+  texture.repeat.set(1 / 176, 1 / 176);
+  texture.rotation = Math.PI / 4;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function createLobbyCarouselTexture() {
+  const size = 1024, half = size / 2, R = 502;
+  const pad = document.createElement('canvas');
+  pad.width = pad.height = size;
+  const c = pad.getContext('2d');
+  c.clearRect(0, 0, size, size);
+
+  const ringFill = (rOuter, style) => {
+    c.beginPath();
+    c.arc(half, half, rOuter, 0, Math.PI * 2);
+    c.fillStyle = style;
+    c.fill();
+  };
+
+  // 1. Outer butter-gold & cream rim (0.965..1.00)
+  const outerRim = c.createRadialGradient(half, half, R * .95, half, half, R);
+  outerRim.addColorStop(0, '#e39a3b');
+  outerRim.addColorStop(.35, '#ffe47a');
+  outerRim.addColorStop(.75, '#fff7d6');
+  outerRim.addColorStop(1, '#f2b857');
+  ringFill(R, outerRim);
+
+  // 2. Outer rose-pink candy pearl track (0.878..0.966)
+  const outerRose = c.createRadialGradient(half, half, R * .875, half, half, R * .966);
+  outerRose.addColorStop(0, '#d86296');
+  outerRose.addColorStop(.18, '#f58ab8');
+  outerRose.addColorStop(.55, '#f27eae');
+  outerRose.addColorStop(.90, '#e06599');
+  outerRose.addColorStop(1, '#c95586');
+  ringFill(R * .966, outerRose);
+
+  // 3. Outer-inner golden trim moulding (0.850..0.878)
+  const trim3 = c.createRadialGradient(half, half, R * .848, half, half, R * .878);
+  trim3.addColorStop(0, '#d69034');
+  trim3.addColorStop(.45, '#ffe885');
+  trim3.addColorStop(.8, '#fff7d4');
+  trim3.addColorStop(1, '#d98c38');
+  ringFill(R * .878, trim3);
+
+  // 4. Warm butter-gold carousel main deck (0.672..0.850)
+  const goldDeck = c.createRadialGradient(half, half, R * .67, half, half, R * .85);
+  goldDeck.addColorStop(0, '#f4bc48');
+  goldDeck.addColorStop(.18, '#ffd662');
+  goldDeck.addColorStop(.58, '#ffe177');
+  goldDeck.addColorStop(.92, '#f9ca52');
+  goldDeck.addColorStop(1, '#e3a53a');
+  ringFill(R * .850, goldDeck);
+
+  // 5. Mid golden-cream bevel moulding (0.638..0.672)
+  const trim2 = c.createRadialGradient(half, half, R * .636, half, half, R * .672);
+  trim2.addColorStop(0, '#d48735');
+  trim2.addColorStop(.4, '#ffe680');
+  trim2.addColorStop(.75, '#fff8da');
+  trim2.addColorStop(1, '#dc9339');
+  ringFill(R * .672, trim2);
+
+  // 6. Rose-pink & lilac scalloped star-patterned ring (0.456..0.638)
+  const innerRose = c.createRadialGradient(half, half, R * .454, half, half, R * .638);
+  innerRose.addColorStop(0, '#d6669c');
+  innerRose.addColorStop(.2, '#f592c0');
+  innerRose.addColorStop(.52, '#ea95d4');
+  innerRose.addColorStop(.85, '#f48ab8');
+  innerRose.addColorStop(1, '#d46397');
+  ringFill(R * .638, innerRose);
+
+  // Scalloped pastel garland arches inside the rose-lilac band
+  c.save();
+  c.strokeStyle = 'rgba(255, 245, 252, 0.55)';
+  c.lineWidth = 3.2;
+  c.beginPath();
+  const scallops = 24;
+  for (let i = 0; i <= scallops * 8; i++) {
+    const a = (i / (scallops * 8)) * Math.PI * 2;
+    const wave = Math.abs(Math.sin(a * scallops * .5));
+    const rad = R * (.495 + wave * .095);
+    const px = half + Math.cos(a) * rad, py = half + Math.sin(a) * rad;
+    c[i ? 'lineTo' : 'moveTo'](px, py);
+  }
+  c.closePath();
+  c.stroke();
+
+  const drawStar = (x, y, r, fill) => {
+    c.fillStyle = fill;
+    c.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      const rad = i % 2 ? r * .34 : r;
+      c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+    }
+    c.closePath();
+    c.fill();
+  };
+
+  // 12 golden 4-point stars interleaved between the 12 inner 3D pearls + pearl sockets
+  for (let i = 0; i < 12; i++) {
+    const pearlAngle = (i / 12) * Math.PI * 2;
+    const sx = half + Math.cos(pearlAngle) * R * .548;
+    const sy = half + Math.sin(pearlAngle) * R * .548;
+    c.beginPath();
+    c.arc(sx, sy, 15, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(176, 62, 118, 0.30)';
+    c.fill();
+    c.lineWidth = 2.4;
+    c.strokeStyle = 'rgba(255, 240, 214, 0.72)';
+    c.stroke();
+
+    const starAngle = ((i + .5) / 12) * Math.PI * 2;
+    drawStar(half + Math.cos(starAngle) * R * .548, half + Math.sin(starAngle) * R * .548, 12.5, '#ffe985');
+  }
+
+  // 18 pearl sockets + dainty star dots along the outer rose-pink pearl track
+  for (let i = 0; i < 18; i++) {
+    const pearlAngle = (i / 18) * Math.PI * 2;
+    const sx = half + Math.cos(pearlAngle) * R * .922;
+    const sy = half + Math.sin(pearlAngle) * R * .922;
+    c.beginPath();
+    c.arc(sx, sy, 14, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(168, 52, 108, 0.30)';
+    c.fill();
+    c.lineWidth = 2.2;
+    c.strokeStyle = 'rgba(255, 240, 210, 0.68)';
+    c.stroke();
+
+    const dotAngle = ((i + .5) / 18) * Math.PI * 2;
+    drawStar(half + Math.cos(dotAngle) * R * .922, half + Math.sin(dotAngle) * R * .922, 7.5, '#ffe98a');
+  }
+  c.restore();
+
+  // 7. Inner rose-gold spotlight trim (0.424..0.456)
+  const trim1 = c.createRadialGradient(half, half, R * .422, half, half, R * .456);
+  trim1.addColorStop(0, '#e3a548');
+  trim1.addColorStop(.35, '#fff6d4');
+  trim1.addColorStop(.72, '#ffe37c');
+  trim1.addColorStop(1, '#d87ca4');
+  ringFill(R * .456, trim1);
+
+  // 8. Soft glowing cream center spotlight disc (0.00..0.424)
+  const centerSpot = c.createRadialGradient(half - 18, half - 18, 10, half, half, R * .424);
+  centerSpot.addColorStop(0, '#fffef7');
+  centerSpot.addColorStop(.58, '#fff7df');
+  centerSpot.addColorStop(.88, '#fdedc3');
+  centerSpot.addColorStop(1, '#f4d99b');
+  ringFill(R * .424, centerSpot);
+
+  const texture = new T.CanvasTexture(pad);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function createRainbowRimTexture() {
+  const rim = document.createElement('canvas');
+  rim.width = 512;
+  rim.height = 64;
+  const c = rim.getContext('2d');
+  const hGrad = c.createLinearGradient(0, 0, 512, 0);
+  hGrad.addColorStop(0, '#6ff7e8');
+  hGrad.addColorStop(.18, '#7ec8ff');
+  hGrad.addColorStop(.36, '#d99bff');
+  hGrad.addColorStop(.54, '#ff8ec6');
+  hGrad.addColorStop(.72, '#ffe375');
+  hGrad.addColorStop(.88, '#8bf5b9');
+  hGrad.addColorStop(1, '#6ff7e8');
+  c.fillStyle = hGrad;
+  c.fillRect(0, 12, 512, 40);
+
+  // Bright white-pastel LED core line with soft feathered vertical alpha mask
+  const core = c.createLinearGradient(0, 10, 0, 54);
+  core.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  core.addColorStop(.35, 'rgba(255, 255, 255, 0.36)');
+  core.addColorStop(.5, 'rgba(255, 255, 255, 0.72)');
+  core.addColorStop(.65, 'rgba(255, 255, 255, 0.36)');
+  core.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  c.fillStyle = core;
+  c.fillRect(0, 10, 512, 44);
+
+  c.globalCompositeOperation = 'destination-in';
+  const mask = c.createLinearGradient(0, 0, 0, 64);
+  mask.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  mask.addColorStop(.22, 'rgba(0, 0, 0, 0.88)');
+  mask.addColorStop(.5, 'rgba(0, 0, 0, 1)');
+  mask.addColorStop(.78, 'rgba(0, 0, 0, 0.88)');
+  mask.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  c.fillStyle = mask;
+  c.fillRect(0, 0, 512, 64);
+
+  const texture = new T.CanvasTexture(rim);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.wrapS = T.RepeatWrapping;
+  texture.repeat.set(2, 1);
   return texture;
 }
 
@@ -294,7 +643,7 @@ function createCloudPark() {
     [.04, -.30, .20, 1.20, .54, .98, true]
   ];
   const cloudAnchors = [
-    // Cozy under-island & back-rim cloud wreath (0..11)
+    // Cozy under-island & back-rim cloud wreath (0..10)
     { kind: 'ring', angle: -2.62, pad: 34, yLobby: -24, yMatch: -46, size: 23, speed: 1.05, phase: .2 },
     { kind: 'ring', angle: -2.14, pad: 44, yLobby: -20, yMatch: -42, size: 26, speed: .92, phase: 1.1 },
     { kind: 'ring', angle: -1.62, pad: 38, yLobby: -18, yMatch: -42, size: 25, speed: 1.12, phase: 2.0 },
@@ -359,14 +708,14 @@ function createCloudPark() {
   const spinner = new T.Group();
   spinner.position.set(0, hubY, 0);
   const outerRim = new T.Mesh(new T.TorusGeometry(wheelRadius, 2.4, 10, 40),
-    new T.MeshStandardMaterial({ color: '#ff94c2', roughness: .42 }));
+    new T.MeshStandardMaterial({ color: '#ff8ebc', roughness: .38 }));
   const innerRim = new T.Mesh(new T.TorusGeometry(wheelRadius * .62, 1.6, 8, 32),
-    new T.MeshStandardMaterial({ color: '#ffe074', roughness: .44 }));
+    new T.MeshStandardMaterial({ color: '#ffe074', roughness: .42 }));
   spinner.add(outerRim, innerRim);
 
   const cabinCount = 10;
   const spokes = new T.InstancedMesh(cylGeo,
-    new T.MeshStandardMaterial({ color: '#fff9f0', roughness: .52 }), cabinCount);
+    new T.MeshStandardMaterial({ color: '#ffe89c', roughness: .48 }), cabinCount);
   for (let i = 0; i < cabinCount; i++) {
     const a = i * Math.PI * 2 / cabinCount;
     pose.position.set(Math.cos(a) * wheelRadius * .5, Math.sin(a) * wheelRadius * .5, 0);
@@ -378,9 +727,9 @@ function createCloudPark() {
   spinner.add(spokes);
   ferris.add(spinner);
 
-  const cabinColors = ['#ff8fb8', '#7fd4ff', '#ffe066', '#98efc4', '#c7a6ff'];
+  const cabinColors = ['#ff8fb8', '#7fd4ff', '#ffe066', '#8fefc4', '#c7a6ff'];
   const cabins = new T.InstancedMesh(sphere,
-    new T.MeshStandardMaterial({ color: '#ffffff', roughness: .38 }), cabinCount);
+    new T.MeshStandardMaterial({ color: '#ffffff', roughness: .34 }), cabinCount);
   cabins.instanceMatrix.setUsage(T.DynamicDrawUsage);
   cabins.frustumCulled = false;
   for (let i = 0; i < cabinCount; i++) {
@@ -390,13 +739,13 @@ function createCloudPark() {
   ferris.add(cabins);
   group.add(ferris);
 
-  // 3. Pastel Hot-Air Balloons with tiny caramel baskets (4 InstancedMesh draw calls).
+  // 3. Pastel Hot-Air Balloons matching Lobby A reference (4 InstancedMesh draw calls).
   const balloonSpecs = [
-    { lx: 174, ly: 48, lz: -122, mx: .78, my: 10, mz: -92, scale: 1.0, top: '#ff8fb8', band: '#7ed5ff', skirt: '#fff5e6', speed: 1.05, phase: .3 },
-    { lx: 88, ly: 76, lz: -164, mx: .42, my: 30, mz: -132, scale: .72, top: '#ffd863', band: '#92ecc2', skirt: '#fff6ea', speed: .88, phase: 2.1 },
-    { lx: -254, ly: 22, lz: -74, mx: -.88, my: -14, mz: -82, scale: .66, top: '#c3a3ff', band: '#ff9ec8', skirt: '#fff5ea', speed: .94, phase: 4.0 }
+    { lx: 176, ly: 44, lz: -118, mx: .78, my: 10, mz: -92, scale: 1.0, top: '#ff8aa8', band: '#6fd4ff', skirt: '#fff5e6', speed: 1.05, phase: .3 },
+    { lx: 84, ly: 80, lz: -162, mx: .42, my: 30, mz: -132, scale: .72, top: '#ffd658', band: '#7fe6c4', skirt: '#fff6ea', speed: .88, phase: 2.1 },
+    { lx: -246, ly: 18, lz: -68, mx: -.88, my: -14, mz: -82, scale: .66, top: '#bd96ff', band: '#8ad8ff', skirt: '#ffd4ec', speed: .94, phase: 4.0 }
   ];
-  const balloonMat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .42 });
+  const balloonMat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .40 });
   const balloonTops = new T.InstancedMesh(sphere, balloonMat, balloonSpecs.length);
   const balloonSkirts = new T.InstancedMesh(new T.ConeGeometry(15, 11, 18), balloonMat, balloonSpecs.length);
   const balloonBands = new T.InstancedMesh(new T.TorusGeometry(17.4, 2.2, 8, 28), balloonMat, balloonSpecs.length);
@@ -416,29 +765,57 @@ function createCloudPark() {
   balloonBands.instanceColor.needsUpdate = true;
   group.add(balloonTops, balloonSkirts, balloonBands, balloonBaskets);
 
-  // 4. Lobby Hero Showcase Star Stage Pad (visible only in pure Main Lobby).
+  // 4. Floating Pastel Sky Confetti Flecks (1 InstancedMesh draw call).
+  const confettiSpecs = [
+    [-218, 92, -148, '#ffd95e', .9, .4], [-118, 104, -172, '#74d6ff', 1.1, 1.3],
+    [-64, 96, -155, '#ff88b8', .85, 2.2], [54, 106, -168, '#85edb8', 1.0, 3.1],
+    [136, 94, -146, '#ff94be', .95, 4.0], [218, 86, -132, '#ffd95e', .88, 5.1],
+    [-232, -8, -18, '#c59eff', .92, .9], [228, -4, -14, '#74d6ff', 1.04, 2.7],
+    [-164, -52, 92, '#ff8eb8', .96, 1.8], [168, -48, 88, '#74d6ff', .90, 3.6],
+    [-198, 36, -86, '#85edb8', .86, 4.5], [198, 28, -74, '#ffd95e', .94, 5.6],
+    [-96, -68, 134, '#ffd95e', .82, 2.4], [104, -66, 132, '#ff8eb8', .88, 4.8]
+  ];
+  const confetti = new T.InstancedMesh(new T.PlaneGeometry(6.8, 3.6),
+    new T.MeshBasicMaterial({ color: '#ffffff', side: T.DoubleSide }), confettiSpecs.length);
+  confetti.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  confetti.frustumCulled = false;
+  confettiSpecs.forEach((spec, i) => confetti.setColorAt(i, palette.set(spec[3])));
+  confetti.instanceColor.needsUpdate = true;
+  group.add(confetti);
+
+  // 5. Lobby A Rainbow-Pearl Multi-Ring Starlight Stage (4 draw calls, visible only in Main Lobby).
   const lobbyPad = new T.Group();
-  const padDisc = new T.Mesh(new T.CircleGeometry(66, 48),
-    new T.MeshBasicMaterial({ color: '#fff9f0', transparent: true, opacity: .92 }));
-  padDisc.rotation.x = -Math.PI / 2;
-  padDisc.position.y = 1.62;
-  const padPinkRing = new T.Mesh(new T.RingGeometry(64, 71, 48),
-    new T.MeshBasicMaterial({ color: '#ff96c5', side: T.DoubleSide }));
-  padPinkRing.rotation.x = -Math.PI / 2;
-  padPinkRing.position.y = 1.68;
-  const padGoldRing = new T.Mesh(new T.RingGeometry(74, 77.5, 48),
-    new T.MeshBasicMaterial({ color: '#ffd96a', side: T.DoubleSide }));
-  padGoldRing.rotation.x = -Math.PI / 2;
-  padGoldRing.position.y = 1.68;
-  const pearlCount = 8;
+  const stageRadius = 148.5;
+  const carouselDisc = new T.Mesh(new T.CircleGeometry(stageRadius, 72),
+    new T.MeshStandardMaterial({ map: createLobbyCarouselTexture(), roughness: .54 }));
+  carouselDisc.rotation.x = -Math.PI / 2;
+  carouselDisc.position.y = 1.70;
+
+  const goldMoulding = new T.Mesh(new T.TorusGeometry(stageRadius * .656, 1.45, 8, 64),
+    new T.MeshStandardMaterial({ color: '#ffe580', emissive: '#ffd25a', emissiveIntensity: .16, roughness: .32 }));
+  goldMoulding.rotation.x = Math.PI / 2;
+  goldMoulding.position.y = 2.05;
+
+  const innerPearlCount = 12, outerPearlCount = 18;
+  const totalPearls = innerPearlCount + outerPearlCount;
   const pearls = new T.InstancedMesh(sphere,
-    new T.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff0d6', emissiveIntensity: .25, roughness: .32 }), pearlCount);
+    new T.MeshStandardMaterial({
+      color: '#ffffff', emissive: '#fff0f8', emissiveIntensity: .16, roughness: .24, metalness: .06
+    }), totalPearls);
   pearls.instanceMatrix.setUsage(T.DynamicDrawUsage);
   pearls.frustumCulled = false;
-  const pearlColors = ['#ffd966', '#ff94c2', '#84d8ff', '#a3f0c8'];
-  for (let i = 0; i < pearlCount; i++) pearls.setColorAt(i, palette.set(pearlColors[i % pearlColors.length]));
+  const pearlPalette = ['#7ff0d4', '#ff94c4', '#ffe372', '#7fd6ff', '#cda4ff'];
+  for (let i = 0; i < totalPearls; i++) {
+    pearls.setColorAt(i, palette.set(pearlPalette[i % pearlPalette.length]));
+  }
   pearls.instanceColor.needsUpdate = true;
-  lobbyPad.add(padDisc, padPinkRing, padGoldRing, pearls);
+
+  const rainbowTex = createRainbowRimTexture();
+  const rainbowSkirt = new T.Mesh(new T.CylinderGeometry(150.3, 150.3, 9.6, 72, 1, true),
+    new T.MeshBasicMaterial({ map: rainbowTex, transparent: true, opacity: .95, depthWrite: false }));
+  rainbowSkirt.position.y = -24.5;
+
+  lobbyPad.add(carouselDisc, goldMoulding, pearls, rainbowSkirt);
   group.add(lobbyPad);
 
   function update(time, isLobbyHero, edgeRx, edgeRz, pokeBoost) {
@@ -533,19 +910,42 @@ function createCloudPark() {
     balloonBands.instanceMatrix.needsUpdate = true;
     balloonBaskets.instanceMatrix.needsUpdate = true;
 
+    const confettiScale = isLobbyHero ? 1 : 1.15;
+    confettiSpecs.forEach(([lx, ly, lz, , speed, phase], i) => {
+      const cx = isLobbyHero ? lx : Math.sign(lx) * (rx * .55 + Math.abs(lx) * .72);
+      const cz = isLobbyHero ? lz : (lz < 0 ? -rz - 42 + lz * .45 : rz + 48 + lz * .35);
+      const cy = (isLobbyHero ? ly : ly - 18) + Math.sin(time * speed * 1.4 + phase) * 8;
+      pose.position.set(cx + Math.cos(time * speed + phase) * 6, cy, cz);
+      pose.rotation.set(time * 1.5 * speed + phase, time * 1.1 * speed, phase + Math.sin(time * speed) * .6);
+      pose.scale.setScalar(confettiScale);
+      pose.updateMatrix();
+      confetti.setMatrixAt(i, pose.matrix);
+    });
+    confetti.instanceMatrix.needsUpdate = true;
+
     lobbyPad.visible = isLobbyHero;
     if (isLobbyHero) {
-      const orbit = time * (.75 + pokeBoost * 2.4);
+      rainbowTex.offset.x = (time * .055) % 1;
       pose.rotation.set(0, 0, 0);
-      for (let i = 0; i < pearlCount; i++) {
-        const a = orbit + i * Math.PI * 2 / pearlCount;
-        const radius = 84 + pokeBoost * 10;
-        const bounce = Math.abs(Math.sin(time * 2.8 + i * .8)) * 3.5 + pokeBoost * 9;
-        pose.position.set(Math.cos(a) * radius, 4.2 + bounce, Math.sin(a) * radius);
-        const ps = 3.4 + (i % 2) * .9 + pokeBoost * 1.1;
-        pose.scale.set(ps, ps * .85, ps);
+      const innerR = stageRadius * .548;
+      for (let i = 0; i < innerPearlCount; i++) {
+        const a = (i / innerPearlCount) * Math.PI * 2;
+        const pulse = pokeBoost * (3.5 + Math.sin(i * 1.3 + time * 12) * 1.5);
+        pose.position.set(Math.cos(a) * innerR, 2.8 + pulse, Math.sin(a) * innerR);
+        const ps = 3.9 + pokeBoost * .6;
+        pose.scale.set(ps, ps * .76, ps);
         pose.updateMatrix();
         pearls.setMatrixAt(i, pose.matrix);
+      }
+      const outerR = stageRadius * .922;
+      for (let i = 0; i < outerPearlCount; i++) {
+        const a = (i / outerPearlCount) * Math.PI * 2;
+        const pulse = pokeBoost * (4.2 + Math.cos(i * 1.1 + time * 12) * 1.5);
+        pose.position.set(Math.cos(a) * outerR, 2.9 + pulse, Math.sin(a) * outerR);
+        const ps = 4.1 + pokeBoost * .65;
+        pose.scale.set(ps, ps * .76, ps);
+        pose.updateMatrix();
+        pearls.setMatrixAt(innerPearlCount + i, pose.matrix);
       }
       pearls.instanceMatrix.needsUpdate = true;
     }
@@ -567,6 +967,7 @@ function layer(canvas) {
   renderer.outputColorSpace = T.SRGBColorSpace;
   const scene = new T.Scene();
   scene.background = createSkyTexture();
+  const floorTexture = createArenaFloorTexture();
   const light = new T.DirectionalLight('#fff6e5', 2.55);
   light.position.set(-360, 680, 280);
   const fill = new T.DirectionalLight('#bce6ff', 1.05);
@@ -605,8 +1006,10 @@ function layer(canvas) {
   function arenaMesh(arena) {
     const shape = new T.Shape();
     const size = arena.size || 1;
-    for (const [i, p] of arena.points.entries()) {
-      shape[i ? 'lineTo' : 'moveTo'](p.x * size * (arena.widthScale || 1), -p.y * size);
+    const stretch = arena.widthScale || 1;
+    const scaled = arena.points.map(p => ({ x: p.x * size * stretch, y: -p.y * size }));
+    for (const [i, p] of scaled.entries()) {
+      shape[i ? 'lineTo' : 'moveTo'](p.x, p.y);
     }
     shape.closePath();
     const group = new T.Group();
@@ -616,32 +1019,78 @@ function layer(canvas) {
     const colors = [];
     const shade = new T.Color();
     for (let i = 0; i < position.count; i++) {
-      const value = E.clamp(.88 + position.getY(i) / 2200 + position.getZ(i) / 320, .75, 1);
+      const value = E.clamp(.91 + position.getY(i) / 2400 + position.getZ(i) / 360, .78, 1);
       shade.setRGB(value, value, value);
       colors.push(shade.r, shade.g, shade.b);
     }
     solid.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     const slab = new T.Mesh(solid, [
-      new T.MeshStandardMaterial({ color: '#f7c578', roughness: .78, vertexColors: true }),
-      new T.MeshStandardMaterial({ color: '#d86c9d', roughness: .42, vertexColors: true })
+      new T.MeshStandardMaterial({ color: '#ffffff', map: floorTexture, roughness: .72, vertexColors: true }),
+      new T.MeshStandardMaterial({ color: '#de5e98', roughness: .38, vertexColors: true })
     ]);
     slab.rotation.x = -Math.PI / 2;
     slab.position.y = -46;
     group.add(slab);
-    const edge = arena.points.map(p => new T.Vector3(p.x * size * (arena.widthScale || 1), 2, p.y * size));
+
+    // Golden-butter stadium border rail + soft inner border glow around the luminous checkerboard
+    const combatTrim = new T.Group();
+    const frameShape = new T.Shape();
+    for (const [i, p] of scaled.entries()) frameShape[i ? 'lineTo' : 'moveTo'](p.x, p.y);
+    frameShape.closePath();
+    const innerHole = new T.Path();
+    const innerRatio = .928;
+    for (let i = scaled.length - 1; i >= 0; i--) {
+      const p = scaled[i];
+      innerHole[i === scaled.length - 1 ? 'moveTo' : 'lineTo'](p.x * innerRatio, p.y * innerRatio);
+    }
+    innerHole.closePath();
+    frameShape.holes.push(innerHole);
+    const borderFrame = new T.Mesh(new T.ShapeGeometry(frameShape),
+      new T.MeshStandardMaterial({
+        color: '#ffe378', emissive: '#ffd25a', emissiveIntensity: .14, roughness: .56,
+        polygonOffset: true, polygonOffsetFactor: -1
+      }));
+    borderFrame.rotation.x = -Math.PI / 2;
+    borderFrame.position.y = 1.16;
+    combatTrim.add(borderFrame);
+
+    const glowShape = new T.Shape();
+    for (const [i, p] of scaled.entries()) glowShape[i ? 'lineTo' : 'moveTo'](p.x * innerRatio, p.y * innerRatio);
+    glowShape.closePath();
+    const glowHole = new T.Path();
+    const glowRatio = .892;
+    for (let i = scaled.length - 1; i >= 0; i--) {
+      const p = scaled[i];
+      glowHole[i === scaled.length - 1 ? 'moveTo' : 'lineTo'](p.x * glowRatio, p.y * glowRatio);
+    }
+    glowHole.closePath();
+    glowShape.holes.push(glowHole);
+    const innerGlow = new T.Mesh(new T.ShapeGeometry(glowShape),
+      new T.MeshBasicMaterial({ color: '#fff8cf', transparent: true, opacity: .34, depthWrite: false }));
+    innerGlow.rotation.x = -Math.PI / 2;
+    innerGlow.position.y = 1.14;
+    combatTrim.add(innerGlow);
+
+    const edge = arena.points.map(p => new T.Vector3(p.x * size * stretch, 2, p.y * size));
+    const innerEdge = arena.points.map(p => new T.Vector3(p.x * size * stretch * innerRatio, 1.30, p.y * size * innerRatio));
+    combatTrim.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(innerEdge),
+      new T.LineBasicMaterial({ color: '#dba03b' })));
+    const center = new T.Mesh(new T.RingGeometry(72, 74.5, 64),
+      new T.MeshBasicMaterial({ color: '#c48336', transparent: true, opacity: .38, side: T.DoubleSide }));
+    center.rotation.x = -Math.PI / 2;
+    center.position.y = 1.28;
+    combatTrim.add(center);
+    group.add(combatTrim);
+
     const accents = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge),
-      new T.LineBasicMaterial({ color: '#fff6d8' }));
+      new T.LineBasicMaterial({ color: '#fff8dc' }));
     group.add(accents);
     const band = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge.map(p =>
       new T.Vector3(p.x * 1.006, -18, p.z * 1.006))),
-    new T.LineBasicMaterial({ color: '#ffb8d8' }));
+    new T.LineBasicMaterial({ color: '#ffb3d6' }));
     group.add(band);
-    const center = new T.Mesh(new T.RingGeometry(73, 75, 64),
-      new T.MeshBasicMaterial({ color: '#b5674f', transparent: true, opacity: .36, side: T.DoubleSide }));
-    center.rotation.x = -Math.PI / 2;
-    center.position.y = 1.5;
-    group.add(center);
     group.userData.edge = edge;
+    group.userData.combatTrim = combatTrim;
     return group;
   }
 
@@ -710,6 +1159,7 @@ function layer(canvas) {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
     }
+    if (ring?.userData.combatTrim) ring.userData.combatTrim.visible = !isLobbyHero;
     if (resized || changed || isLobbyHero !== wasLobbyHero) {
       wasLobbyHero = isLobbyHero;
       if (isLobbyHero) {
@@ -718,7 +1168,7 @@ function layer(canvas) {
         const aspect = width / Math.max(1, height);
         const halfHeight = Math.max(194, 196 / Math.min(1, aspect * 1.05));
         const halfWidth = halfHeight * aspect;
-        const centerY = aspect < 1 ? 18 : 30;
+        const centerY = aspect < 1 ? 18 : 32;
         camera.left = -halfWidth;
         camera.right = halfWidth;
         camera.top = centerY + halfHeight;

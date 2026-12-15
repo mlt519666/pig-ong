@@ -34,22 +34,37 @@
   const setHidden = (id, value) => { const el = $(id); if (el) el.hidden = value; };
   function findButtonTextNode(el) {
     if (!el) return null;
-    const explicit = el.querySelector('[data-label], .btn-label, .rail-label, .card-label, .card-title, .dock-label, .snack-title, .snack-name, .feed-card-title, b, strong');
+    const explicit = el.querySelector('.btn-label, [data-label], .feature-card-label, .capsule-label, .rail-label, .card-label, .card-title, .dock-label, .snack-title, .snack-name, .feed-card-title, b, strong');
     if (explicit) return explicit;
     const spans = [...el.querySelectorAll('span')].filter(s =>
       !s.hasAttribute('aria-hidden') && !s.classList.contains('plus-badge') && !s.classList.contains('cost-tag') && !s.querySelector('svg') && s.textContent.trim().length > 1);
     if (spans.length) return spans.at(-1);
     return el.querySelector('svg') ? null : el;
   }
-  function getButtonLabel(el, fallback = '') {
+  function getBtnText(el, fallback = '') {
+    if (!el) return fallback;
+    const direct = el.querySelector('.btn-label');
+    if (direct) return direct.textContent.trim() || fallback;
     const node = findButtonTextNode(el);
     return node?.textContent?.trim() || fallback;
   }
-  function setButtonLabel(el, text) {
+  function setBtnText(el, text) {
     if (!el) return;
+    const direct = el.querySelector('.btn-label');
+    if (direct) {
+      direct.textContent = text;
+      return;
+    }
     const node = findButtonTextNode(el);
     if (node) node.textContent = text;
   }
+  const getButtonLabel = getBtnText;
+  const setButtonLabel = setBtnText;
+  const parseInlineSvg = (markup) => {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = markup.trim();
+    return tpl.content.firstElementChild;
+  };
   let mode = 'practice', round = 0, phase = 'idle';
   function selectedMode() {
     const select = $('practice-mode');
@@ -276,10 +291,10 @@
   }
   game.arena = fitArena(game.arena);
 
-  const initialSkillLabel = getButtonLabel($('skill-layout'), '操控布局');
-  const initialStartLabel = getButtonLabel($('start'), '🎉 派对开撞！');
-  const initialCupLabel = getButtonLabel($('cup'), '🏆 Ong 大赛');
-  const initialBackLobbyLabel = getButtonLabel($('result-back-lobby'), '返回云朵大厅');
+  const initialSkillLabel = getBtnText($('skill-layout'), '调整操控');
+  const initialStartLabel = getBtnText($('start'), '派对开撞！');
+  const initialCupLabel = getBtnText($('cup'), 'Ong 大赛');
+  const initialBackLobbyLabel = getBtnText($('result-back-lobby'), '返回云朵大厅');
 
   function setSkillEditing(value) {
     if (editingSkills === value) return;
@@ -434,13 +449,28 @@
     matchKOs = 0;
   }
 
-  function showBanner(title, sub = '', tone = 'ko', icon = '💥', ms = 1800) {
+  const bannerIconSvgs = {
+    fart: '<svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true"><path d="M10 25c-3.8 0-6.5-2.6-6.5-6 0-2.9 2.1-5.3 4.9-5.8C9.6 9.5 13 7 17.2 7c4.4 0 8.1 2.8 9.2 6.8 3 .5 5.1 2.9 5.1 5.9 0 3.4-2.7 5.3-6.3 5.3H10Z" fill="#ecffb8" stroke="#2d9d5b" stroke-width="2" stroke-linejoin="round"/><path d="M12.5 13.5c1.5-2.3 4.2-3.4 7-2.8" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/><circle cx="28.5" cy="10.5" r="2.1" fill="#fff59e"/><path d="M9 28.5c3-1.2 6.5-1.2 9.5 0M17 31c2.6-.9 5.5-.9 8.2 0" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>',
+    ko: '<svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true"><path d="M18 3l4.2 8.4L31 9.8l-5.4 7.6L32 24l-9.1 1.1L18 33l-4.9-7.9L4 24l6.4-6.6L5 9.8l8.8 1.6Z" fill="#ffe869" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/><path d="M18 8.5l2.6 5.2 5.7-.9-3.5 4.8 4 4.1-5.7.7L18 27.3l-3.1-4.9-5.7-.7 4-4.1-3.5-4.8 5.7.9Z" fill="#ff548e"/><circle cx="18" cy="18" r="3.2" fill="#ffffff"/></svg>',
+    start: '<svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true"><path d="M18 4l3.8 9.4L31 17l-9.2 3.6L18 30l-3.8-9.4L5 17l9.2-3.6Z" fill="#ffe55e" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/><circle cx="8.5" cy="9" r="2.2" fill="#ff7eb6"/><circle cx="28" cy="9.5" r="2" fill="#7fd4ff"/><circle cx="27.5" cy="27" r="2.2" fill="#7df0c0"/></svg>'
+  };
+  const feedIconSvgs = {
+    fart: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#7ce395" stroke="#ffffff" stroke-width="1.8"/><path d="M7.6 15.8c-2 0-3.4-1.3-3.4-3.1 0-1.5 1.1-2.8 2.6-3 .7-2 2.5-3.3 4.8-3.3 2.4 0 4.3 1.5 4.9 3.6 1.5.3 2.7 1.5 2.7 3.1 0 1.8-1.4 2.7-3.3 2.7H7.6Z" fill="#f4ffd4" stroke="#26874e" stroke-width="1.3"/></svg>',
+    ko: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#ff84b3" stroke="#ffffff" stroke-width="1.8"/><path d="M12 4.6l2.3 4.6 5-.8-3 4.2 3.4 3.6-4.9.6L12 21l-2.8-4.2-4.9-.6 3.4-3.6-3-4.2 5 .8Z" fill="#ffe86e" stroke="#c92b68" stroke-width="1.1" stroke-linejoin="round"/></svg>'
+  };
+
+  function showBanner(title, sub = '', tone = 'ko', icon = '', ms = 1800) {
     const banner = $('ko-banner');
     if (!banner) return;
     clearTimeout(bannerTimer);
     banner.classList.remove('tone-ko', 'tone-fart', 'tone-start', 'is-popping');
     banner.classList.add('tone-' + tone);
-    setText('ko-banner-icon', icon);
+    const iconBox = $('ko-banner-icon');
+    if (iconBox) {
+      const svgNode = parseInlineSvg(bannerIconSvgs[tone] || bannerIconSvgs.ko);
+      if (svgNode) iconBox.replaceChildren(svgNode);
+      else iconBox.textContent = icon || '';
+    }
     setText('ko-banner-title', title);
     setText('ko-banner-sub', sub);
     setHidden('ko-banner-sub', !sub);
@@ -461,7 +491,15 @@
     }
     const item = document.createElement('li');
     item.className = 'ko-feed-item tone-' + tone;
-    item.textContent = text;
+    const badge = document.createElement('span');
+    badge.className = 'ko-feed-icon';
+    badge.setAttribute('aria-hidden', 'true');
+    const svgNode = parseInlineSvg(feedIconSvgs[tone] || feedIconSvgs.ko);
+    if (svgNode) badge.append(svgNode);
+    const copy = document.createElement('span');
+    copy.className = 'ko-feed-text';
+    copy.textContent = text;
+    item.append(badge, copy);
     feed.append(item);
     const fadeTimer = setTimeout(() => {
       item.classList.add('is-fading');
@@ -500,14 +538,14 @@
           try { navigator.vibrate?.(30); } catch { /* Optional haptics. */ }
           const title = f.id === selfId
             ? '哎呀出圈啦！'
-            : (isEnemy && matchKOs >= 2 ? '🔥 连环顶飞 ×' + matchKOs + '！' : '💥 一屁入魂！');
-          showBanner(title, f.name + ' 飞出云朵擂台！', 'ko', f.id === selfId ? '💫' : '💥', 1800);
-          pushFeed('🍑 ' + f.name + ' 被 Ong 出圈！', 'ko');
+            : (isEnemy && matchKOs >= 2 ? '连环顶飞 ×' + matchKOs + '！' : '一屁入魂！');
+          showBanner(title, f.name + ' 飞出云朵擂台！', 'ko', '', 1800);
+          pushFeed(f.name + ' 被 Ong 出圈！', 'ko');
         } else if (prev.stun <= 0 && stunVal > 0 && f.team !== selfTeam) {
           OngAudio.play('banner');
           try { navigator.vibrate?.(20); } catch { /* Optional haptics. */ }
-          showBanner('💨 臭屁神命中！', f.name + ' 被熏晕 1 秒！', 'fart', '💨', 1500);
-          pushFeed('💨 ' + f.name + ' 惨遭臭屁眩晕！', 'fart');
+          showBanner('臭屁神命中！', f.name + ' 被熏晕 1 秒！', 'fart', '', 1500);
+          pushFeed(f.name + ' 惨遭臭屁眩晕！', 'fart');
         }
       }
       fighterStates.set(f.id, { out: isOut, stun: stunVal, ko: f.ko || 0 });
@@ -545,7 +583,7 @@
   function renderModePill() {
     const chosen = selectedMode();
     syncModeCards(chosen);
-    setText('lobby-mode-label', modeLobbyLabel(chosen));
+    setBtnText($('lobby-mode-label'), modeLobbyLabel(chosen));
     if (phase === 'idle') {
       const label = OngEngine.MODES[chosen]?.label || '练习赛';
       if ($('round-state')) setText('round-state', label);
@@ -813,8 +851,9 @@
     save();
     renderProfile();
     const teams = game.modeKey && OngEngine.MODES[game.modeKey].teams;
-    const title = champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
+    const rawTitle = champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
       : teams ? '对方队伍获胜' : '被 ONG 飞啦！';
+    const title = won && !rawTitle.startsWith('VICTORY') ? 'VICTORY · ' + rawTitle : rawTitle;
     const desc = matchResultText(won) + (champion ? ' 连胜奖励 +5 袋饲料。' : won && mode === 'field' ? ' 奖励 +2 袋饲料。' : '');
     const teamKOs = game.fighters.filter(pig => pig.team === game.player.team).reduce((total, pig) => total + (pig.ko || 0), 0);
     const koCount = Math.max(game.player.ko || 0, teamKOs, won && (!game.modeKey || game.modeKey === 'duel') ? 1 : 0);
@@ -822,13 +861,16 @@
       ? '顶飞 ' + koCount + ' 只 · ' + profile.cupStreak + '连胜'
       : '顶飞 ' + koCount + ' 只';
     const rewardSummary = champion
-      ? '+5 袋饲料 · 👑金冠'
+      ? '金冠奖励 · +5 袋饲料'
       : cup
         ? (won ? '第 ' + (round + 1) + ' 轮晋级' : '止步第 ' + (round + 1) + ' 轮')
         : (won && mode === 'field' ? '+2 袋饲料' : won ? '练习热身 · 获胜' : '练习热身 · 再战');
     setResultStats(won, koSummary, rewardSummary);
-    overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
-      cup ? '🎉 再挑战一局' : '🎉 再开一局', cup ? queueCup : queuePractice);
+    const hasStartIcon = Boolean($('start')?.querySelector('svg, .btn-label'));
+    const nextStartLabel = cup
+      ? (hasStartIcon ? '再挑战一局' : '🎉 再挑战一局')
+      : (hasStartIcon ? '再开一局' : '🎉 再开一局');
+    overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc, nextStartLabel, cup ? queueCup : queuePractice);
     syncUiState();
     $('start')?.focus({ preventScroll: true });
     setAvailability(false);
@@ -998,13 +1040,19 @@
       ? '顶飞 ' + onlineKoCount + ' 只 · ' + profile.cupStreak + '连胜'
       : '顶飞 ' + onlineKoCount + ' 只';
     const onlineRewardLabel = onlineCupChampion
-      ? '+5 袋饲料 · 👑金冠'
-      : (won && reward ? '+' + reward + ' 袋饲料' : kind === 'cup' ? '大赛出圈 +' + (game.player.ko || 0) : won ? '派对获胜 ✨' : '再接再厉 💪');
+      ? '金冠奖励 · +5 袋饲料'
+      : (won && reward ? '+' + reward + ' 袋饲料' : kind === 'cup' ? '大赛出圈 +' + (game.player.ko || 0) : won ? '派对获胜' : '再接再厉');
     setResultStats(won, onlineKoLabel, onlineRewardLabel);
-    overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
+    const onlineRawTitle = won ? '你方获胜！' : '对方获胜';
+    const onlineTitle = won && !onlineRawTitle.startsWith('VICTORY') ? 'VICTORY · ' + onlineRawTitle : onlineRawTitle;
+    const hasStartSvg = Boolean($('start')?.querySelector('svg, .btn-label'));
+    const onlineNextLabel = kind === 'friends'
+      ? (hasStartSvg ? '再来一把' : '🎉 再来一把')
+      : (hasStartSvg ? '再匹配一局' : '🎉 再匹配一局');
+    overlay('ROUND OVER', onlineTitle,
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
         (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
-      kind === 'friends' ? '🎉 再来一把' : '🎉 再匹配一局',
+      onlineNextLabel,
       kind === 'friends' ? () => window.dispatchEvent(new Event('ong-friend-rematch')) : kind === 'cup' ? queueCup : queuePractice, kind !== 'friends');
     syncUiState();
   }
@@ -1807,17 +1855,16 @@
   const wardrobeForm = $('wardrobe-form');
   const wardrobeNote = $('wardrobe-status');
   const outfitOptions = $('wardrobe-outfits') || $('outfit-options');
-  const outfitIcons = {
-    '': '🐷',
-    none: '🐷',
-    ribbon: '🍓',
-    sailor: '⚓',
-    garden: '🌻',
-    star: '🌟',
-    astronaut: '🚀',
-    dragon: '🐉',
-    racer: '🏎️',
-    explorer: '🧭'
+  const outfitSvgMap = {
+    none: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#ffeaf2" stroke="#ffffff" stroke-width="2"/><ellipse cx="10.5" cy="12" rx="4.2" ry="5.5" transform="rotate(-24 10.5 12)" fill="#ff8ab5" stroke="#ffffff" stroke-width="1.3"/><ellipse cx="25.5" cy="12" rx="4.2" ry="5.5" transform="rotate(24 25.5 12)" fill="#ff8ab5" stroke="#ffffff" stroke-width="1.3"/><ellipse cx="18" cy="19.5" rx="11.2" ry="9.8" fill="#ffb0ce" stroke="#f06d9e" stroke-width="1.2"/><ellipse cx="14.5" cy="13.8" rx="4.5" ry="1.8" transform="rotate(-14 14.5 13.8)" fill="#ffffff" fill-opacity=".55"/><ellipse cx="10.8" cy="21" rx="2.3" ry="1.4" fill="#ff669c" fill-opacity=".6"/><ellipse cx="25.2" cy="21" rx="2.3" ry="1.4" fill="#ff669c" fill-opacity=".6"/><circle cx="13.3" cy="17.8" r="1.5" fill="#371f4e"/><circle cx="12.8" cy="17.3" r=".55" fill="#ffffff"/><circle cx="22.7" cy="17.8" r="1.5" fill="#371f4e"/><circle cx="22.2" cy="17.3" r=".55" fill="#ffffff"/><ellipse cx="18" cy="21.4" rx="4.5" ry="3.3" fill="#ff7cab" stroke="#ffffff" stroke-width="1.1"/><ellipse cx="16.4" cy="21.4" rx=".9" ry="1.3" fill="#4c2048"/><ellipse cx="19.6" cy="21.4" rx=".9" ry="1.3" fill="#4c2048"/></svg>',
+    ribbon: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#ffe8ee" stroke="#ffffff" stroke-width="2"/><path d="M19 18l5.2 10.2c.5 1-.2 2.1-1.3 2.1h-3.6c-.8 0-1.4-.5-1.6-1.3L15.8 19Z" fill="#d62b57"/><path d="M15.2 18.5l-2.6 8.8c-.3 1 .4 2 1.4 2h3.4c.8 0 1.4-.6 1.5-1.4l.8-9.2Z" fill="#f04873"/><rect x="7.5" y="11.5" width="21" height="8.5" rx="4.2" fill="#ff547f" stroke="#c9234e" stroke-width="1.2"/><path d="M11 12.2v7.1M15.5 12.2v7.1M24.5 12.2v7.1" stroke="#ff95b0" stroke-width="1.2" stroke-linecap="round"/><circle cx="19.5" cy="16.2" r="4.5" fill="#e62e5c" stroke="#ffffff" stroke-width="1.2"/><path d="M18 11.5c1-1.5 2.4-1.6 3.3-.2-1.2.4-2.3.5-3.3.2Z" fill="#4ecb82"/><circle cx="18.2" cy="15.5" r=".7" fill="#ffe26a"/><circle cx="20.8" cy="15.3" r=".7" fill="#ffe26a"/><circle cx="19.5" cy="17.5" r=".7" fill="#ffe26a"/></svg>',
+    sailor: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#e8f5ff" stroke="#ffffff" stroke-width="2"/><path d="M8.5 13.5C8.5 11 11 9.5 18 9.5s9.5 1.5 9.5 4v11.5c0 2-1.6 3.5-3.6 3.5H12.1c-2 0-3.6-1.5-3.6-3.5Z" fill="#ffffff" stroke="#bdd8f2" stroke-width="1.2"/><path d="M8.5 12.5h19l-4.2 9.5H12.7Z" fill="#397cc5"/><path d="M10.2 14.2L18 22l7.8-7.8" fill="#4c94e0" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 11.5L18 18.2l5.5-6.7" fill="#eaf5ff"/><path d="M18 20.6l-4.4-2.4v5l4.4-2.1 4.4 2.1v-5Z" fill="#ff597b" stroke="#c92b4f" stroke-width=".9" stroke-linejoin="round"/><circle cx="18" cy="20.7" r="1.6" fill="#ff8da5"/></svg>',
+    garden: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#e9fcf1" stroke="#ffffff" stroke-width="2"/><rect x="9.5" y="13" width="17" height="15" rx="4.5" fill="#fff6d6" stroke="#dfc98b" stroke-width="1"/><path d="M11.5 10.5h3.2v7h-3.2ZM21.3 10.5h3.2v7h-3.2Z" fill="#469d77"/><path d="M10 16.5h16v9c0 2-1.6 3.5-3.5 3.5h-9c-1.9 0-3.5-1.5-3.5-3.5Z" fill="#52b389" stroke="#337d5d" stroke-width="1.2"/><circle cx="13.1" cy="17.2" r="1.3" fill="#ffe066"/><circle cx="22.9" cy="17.2" r="1.3" fill="#ffe066"/><g transform="translate(18 22.6)"><circle cx="0" cy="-3.6" r="1.8" fill="#ffd233"/><circle cx="2.6" cy="-2.6" r="1.8" fill="#ffd233"/><circle cx="3.6" cy="0" r="1.8" fill="#ffd233"/><circle cx="2.6" cy="2.6" r="1.8" fill="#ffd233"/><circle cx="0" cy="3.6" r="1.8" fill="#ffd233"/><circle cx="-2.6" cy="2.6" r="1.8" fill="#ffd233"/><circle cx="-3.6" cy="0" r="1.8" fill="#ffd233"/><circle cx="-2.6" cy="-2.6" r="1.8" fill="#ffd233"/><circle cx="0" cy="0" r="2.2" fill="#9c521b"/></g></svg>',
+    star: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#f1eaff" stroke="#ffffff" stroke-width="2"/><path d="M12.5 10.5c2-1.5 9-1.5 11 0l5 15.5c.4 1.3-.5 2.5-1.9 2.5H9.4c-1.4 0-2.3-1.2-1.9-2.5Z" fill="#764ec2" stroke="#533096" stroke-width="1.2" stroke-linejoin="round"/><path d="M15.5 12L18 28.5 20.5 12Z" fill="#57349c"/><path d="M8.5 26.8h19" stroke="#ffd95e" stroke-width="2" stroke-linecap="round"/><circle cx="18" cy="12.5" r="2.3" fill="#ffe066" stroke="#ffffff" stroke-width="1"/><path d="M12.8 19l.9 2 2 .9-2 .9-.9 2-.9-2-2-.9 2-.9ZM23.4 16.8l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8Z" fill="#ffe678"/></svg>',
+    astronaut: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#e8f3ff" stroke="#ffffff" stroke-width="2"/><rect x="6.5" y="15.5" width="3.2" height="6.5" rx="1.6" fill="#5ab5db"/><rect x="26.3" y="15.5" width="3.2" height="6.5" rx="1.6" fill="#5ab5db"/><circle cx="18" cy="18" r="10.2" fill="#f7fbff" stroke="#b5cae3" stroke-width="1.4"/><rect x="11" y="26" width="14" height="3.2" rx="1.6" fill="#9db4cf"/><rect x="10.8" y="13.2" width="14.4" height="9.8" rx="4.9" fill="#232f63" stroke="#64b5d6" stroke-width="1.1"/><path d="M13.2 15.6c1.6-1.2 4.2-1.5 6.5-.8" fill="none" stroke="#9beeff" stroke-width="1.8" stroke-linecap="round"/><circle cx="22.2" cy="19.8" r=".9" fill="#ffffff"/></svg>',
+    dragon: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#e6fcf6" stroke="#ffffff" stroke-width="2"/><path d="M18 5.8l2.5 4.6h-5ZM12.5 7.8l2.2 4-4.2.5ZM23.5 7.8l2 4.5-4.2-.5Z" fill="#ffd449" stroke="#e09b19" stroke-width=".8" stroke-linejoin="round"/><path d="M8 19c0-5.8 4.4-9.8 10-9.8s10 4 10 9.8v5.2c0 2.3-1.9 4.1-4.2 4.1H12.2C9.9 28.3 8 26.5 8 24.2Z" fill="#4cc4a4" stroke="#2c8f75" stroke-width="1.2"/><ellipse cx="18" cy="21.5" rx="6.8" ry="5.2" fill="#fff7e8"/><circle cx="14.5" cy="16.2" r="1.4" fill="#293b36"/><circle cx="21.5" cy="16.2" r="1.4" fill="#293b36"/><circle cx="14.1" cy="15.8" r=".5" fill="#ffffff"/><circle cx="21.1" cy="15.8" r=".5" fill="#ffffff"/><ellipse cx="18" cy="21.5" rx="3.3" ry="2.2" fill="#ff9ebb"/><circle cx="16.9" cy="21.5" r=".6" fill="#592842"/><circle cx="19.1" cy="21.5" r=".6" fill="#592842"/></svg>',
+    racer: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#fff0e3" stroke="#ffffff" stroke-width="2"/><path d="M8.5 19.2c0-5.8 4.2-10 9.5-10s9.5 4.2 9.5 10v5c0 2.2-1.8 3.8-4 3.8h-11c-2.2 0-4-1.6-4-3.8Z" fill="#f3762b" stroke="#c24e0e" stroke-width="1.2"/><rect x="16.2" y="9.3" width="3.6" height="18.6" fill="#fff6d9"/><path d="M10.5 15.2h15c1.1 0 1.8.9 1.5 2l-.8 2.8c-.3.9-1.1 1.5-2 1.5H11.8c-.9 0-1.7-.6-2-1.5l-.8-2.8c-.3-1.1.4-2 1.5-2Z" fill="#313d5a" stroke="#ffffff" stroke-width="1.4"/><path d="M12.8 17.2h5.8" stroke="#9be9ff" stroke-width="1.6" stroke-linecap="round"/><circle cx="18" cy="25.2" r="1.8" fill="#ffd94a" stroke="#ffffff" stroke-width=".9"/></svg>',
+    explorer: '<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><circle cx="18" cy="18" r="16.5" fill="#f0f6e8" stroke="#ffffff" stroke-width="2"/><ellipse cx="18" cy="22.5" rx="12.2" ry="3.8" fill="#5c754b" stroke="#3f5432" stroke-width="1.1"/><path d="M10.2 21.8c.5-6.6 3.5-10.6 7.8-10.6s7.3 4 7.8 10.6Z" fill="#779160" stroke="#475c38" stroke-width="1.2"/><path d="M10.4 19.6h15.2v2.4H10.4Z" fill="#dba048"/><circle cx="18" cy="18.5" r="3.4" fill="#ffe27a" stroke="#8f5d14" stroke-width="1"/><circle cx="18" cy="18.5" r="2.1" fill="#ffffff"/><path d="M18 16.7l1 1.8-1 1.8-1-1.8Z" fill="#e64848"/></svg>'
   };
   if (outfitOptions) {
     const preservedLegend = outfitOptions.querySelector(':scope > legend');
@@ -1842,7 +1889,8 @@
       const icon = document.createElement('span');
       icon.className = 'outfit-icon';
       icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = outfitIcons[key] || '🎀';
+      const svgNode = parseInlineSvg(outfitSvgMap[key || 'none'] || outfitSvgMap.none);
+      if (svgNode) icon.append(svgNode);
       const nameSpan = document.createElement('span');
       nameSpan.className = 'outfit-name';
       nameSpan.textContent = outfit.name;
