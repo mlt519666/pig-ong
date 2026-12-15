@@ -34,10 +34,10 @@
   const setHidden = (id, value) => { const el = $(id); if (el) el.hidden = value; };
   function findButtonTextNode(el) {
     if (!el) return null;
-    const explicit = el.querySelector('[data-label], .btn-label, .rail-label, .card-label, .dock-label, b, strong');
+    const explicit = el.querySelector('[data-label], .btn-label, .rail-label, .card-label, .card-title, .dock-label, .snack-title, .snack-name, .feed-card-title, b, strong');
     if (explicit) return explicit;
     const spans = [...el.querySelectorAll('span')].filter(s =>
-      !s.hasAttribute('aria-hidden') && !s.classList.contains('plus-badge') && !s.querySelector('svg') && s.textContent.trim().length > 1);
+      !s.hasAttribute('aria-hidden') && !s.classList.contains('plus-badge') && !s.classList.contains('cost-tag') && !s.querySelector('svg') && s.textContent.trim().length > 1);
     if (spans.length) return spans.at(-1);
     return el.querySelector('svg') ? null : el;
   }
@@ -437,6 +437,11 @@
     setText('lobby-stats-pill', 'Lv.' + level + ' · ' + currentWeight.toFixed(1) + 'kg');
     setText('lobby-feed-count', String(profile.feed));
     setHidden('logout-button', !onlineAccount);
+    const nameInput = $('pig-name-input') || document.querySelector('#pig-dialog input[data-pig-name], #pig-dialog input[name="pig-name"]');
+    if (nameInput) {
+      if (document.activeElement !== nameInput) nameInput.value = profile.name;
+      nameInput.readOnly = Boolean(onlineAccount);
+    }
     renderModePill();
     if ($('portrait')) OngView.portrait($('portrait'), profile.shape);
   }
@@ -1186,11 +1191,48 @@
   document.querySelectorAll('[data-close]').forEach(button => {
     button.onclick = () => button.closest('dialog')?.close();
   });
-  $('my-pig').onclick = () => {
-    if (cupActive && phase !== 'paused') toggleCupPause();
-    renderProfile();
-    $('pig-dialog').showModal();
+  const studioDialogMap = {
+    pig: 'pig-dialog',
+    wardrobe: 'wardrobe-dialog',
+    shape: 'shape-dialog',
+    feed: 'feed-dialog'
   };
+
+  function syncStudioTabBar(activeKey) {
+    for (const [key, dlgId] of Object.entries(studioDialogMap)) {
+      const dlg = $(dlgId);
+      if (!dlg) continue;
+      const expected = key === activeKey ? activeKey : key;
+      for (const tabBtn of dlg.querySelectorAll('[data-studio-tab]')) {
+        const isCurrent = tabBtn.dataset.studioTab === expected;
+        tabBtn.classList.toggle('is-active', isCurrent);
+        tabBtn.setAttribute('aria-selected', String(isCurrent));
+        tabBtn.setAttribute('aria-pressed', String(isCurrent));
+      }
+    }
+  }
+
+  function showStudioModal(targetKey, prepareBeforeShow, renderAfterShow) {
+    const targetId = studioDialogMap[targetKey];
+    const targetDlg = $(targetId);
+    if (!targetDlg) return;
+    if (cupActive && phase !== 'paused') toggleCupPause();
+    if (prepareBeforeShow) prepareBeforeShow();
+    syncStudioTabBar(targetKey);
+    if (!targetDlg.open) targetDlg.showModal();
+    if (renderAfterShow) renderAfterShow();
+    for (const [key, dlgId] of Object.entries(studioDialogMap)) {
+      if (key === targetKey) continue;
+      const other = $(dlgId);
+      if (other?.open) other.close();
+    }
+  }
+
+  function openPigStudio() {
+    showStudioModal('pig', renderProfile);
+  }
+
+  $('my-pig').onclick = () => openPigStudio();
   function openRankingDialog() {
     if (cupActive && phase !== 'paused') toggleCupPause();
     $('rank-dialog').showModal();
@@ -1350,30 +1392,106 @@
       $('mode-dialog')?.close();
       if (kind === 'cup') queueCup();
       else if (kind === 'practice') queuePractice();
+      return;
+    }
+    const studioTab = target.closest('[data-studio-tab]');
+    if (studioTab) {
+      const tabKey = studioTab.dataset.studioTab;
+      const targetDlg = $(studioDialogMap[tabKey]);
+      if (!targetDlg || targetDlg.open) return;
+      if (tabKey === 'pig') openPigStudio();
+      else if (tabKey === 'wardrobe') openWardrobeStudio();
+      else if (tabKey === 'shape') openShapeStudio();
+      else if (tabKey === 'feed') openFeedStudio();
+      return;
+    }
+    const crownCard = target.closest('#crown-card-grid [data-crown-value]');
+    if (crownCard && !crownCard.disabled && crownPicker) {
+      const raw = crownCard.dataset.crownValue || '';
+      const normalized = raw === 'none' ? '' : raw;
+      const matchedOpt = [...crownPicker.options].find(opt => (opt.value === 'none' ? '' : opt.value) === normalized);
+      crownPicker.value = matchedOpt ? matchedOpt.value : normalized;
+      syncCrownCards();
+      previewWardrobe();
+      crownPicker.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    const swatchBtn = target.closest('#color-swatch-grid [data-pig-color]');
+    if (swatchBtn) {
+      const hexColor = swatchBtn.dataset.pigColor || '';
+      const colorInput = $('color');
+      if (colorInput && /^#[0-9a-f]{6}$/i.test(hexColor)) {
+        colorInput.value = hexColor;
+        if (draft) draft.color = hexColor;
+        syncColorSwatches();
+        colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+  });
+
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.matches('#pig-name-input, #pig-dialog input[data-pig-name], #pig-dialog input[name="pig-name"]')) return;
+    if (onlineAccount) return;
+    const cleaned = target.value.trim().slice(0, 20);
+    if (!cleaned) {
+      target.value = profile.name;
+      return;
+    }
+    profile.name = cleaned;
+    save();
+    renderProfile();
+    if (phase === 'idle') {
+      game = OngEngine.create(profile);
+      game.arena = fitArena(game.arena);
+      nextRender = 0;
     }
   });
 
   const fields = ['length', 'width', 'curl', 'color'];
   const copyShape = (shape) => ({ ...shape, ...(shape.clay ? { clay: [...shape.clay] } : {}),
     ...(shape.outline ? { outline: shape.outline.map(point => [...point]) } : {}) });
+  function syncShapeReadouts() {
+    const source = draft || profile.shape;
+    setText('length-val', Number($('length')?.value || source.length || 1).toFixed(2) + '×');
+    setText('width-val', Number($('width')?.value || source.width || 1).toFixed(2) + '×');
+    setText('curl-val', Number($('curl')?.value || source.curl || 1).toFixed(2) + '×');
+  }
+  function syncColorSwatches() {
+    const current = String(draft?.color || $('color')?.value || DEFAULT_SHAPE.color).toLowerCase();
+    const grid = $('color-swatch-grid');
+    if (!grid) return;
+    for (const swatch of grid.querySelectorAll('[data-pig-color]')) {
+      const active = (swatch.dataset.pigColor || '').toLowerCase() === current;
+      swatch.classList.toggle('is-selected', active);
+      swatch.setAttribute('aria-pressed', String(active));
+    }
+  }
   function paintSculpt() {
     sculptView = OngView.portrait(sculpt, draft, true);
   }
   function renderDraft() {
-    fields.forEach(field => { $(field).value = draft[field]; });
-    $('shape-undo').disabled = sculptHistory.length === 0;
+    fields.forEach(field => { if ($(field)) $(field).value = draft[field]; });
+    if ($('shape-undo')) $('shape-undo').disabled = sculptHistory.length === 0;
+    syncShapeReadouts();
+    syncColorSwatches();
     paintSculpt();
   }
-  $('customize').onclick = () => {
+  function openShapeStudio() {
     draft = copyShape(profile.shape);
-    $('sculpt-message').textContent = '';
+    setText('sculpt-message', '');
     sculptHistory = [];
-    renderDraft();
-    $('shape-dialog').showModal();
-  };
+    showStudioModal('shape', null, renderDraft);
+  }
+  $('customize').onclick = () => openShapeStudio();
   fields.forEach(field => {
+    if (!$(field)) return;
     $(field).oninput = () => {
+      if (!draft) draft = copyShape(profile.shape);
       draft[field] = field === 'color' ? $(field).value : Number($(field).value);
+      syncShapeReadouts();
+      if (field === 'color') syncColorSwatches();
       paintSculpt();
     };
   });
@@ -1479,43 +1597,184 @@
   const wardrobe = $('wardrobe-dialog');
   const wardrobeForm = $('wardrobe-form');
   const wardrobeNote = $('wardrobe-status');
-  const outfitOptions = $('outfit-options');
-  for (const [key, outfit] of [['', { name: '原装', color: DEFAULT_SHAPE.color }], ...Object.entries(OngEngine.OUTFITS)]) {
-    const option = document.createElement('label');
-    option.className = 'outfit-option';
-    option.style.setProperty('--outfit-color', outfit.color);
-    const input = document.createElement('input');
-    input.type = 'radio';
-    input.name = 'outfit';
-    input.value = key;
-    option.append(input, document.createTextNode(outfit.name));
-    outfitOptions.append(option);
+  const outfitOptions = $('wardrobe-outfits') || $('outfit-options');
+  const outfitIcons = {
+    '': '🐷',
+    none: '🐷',
+    ribbon: '🍓',
+    sailor: '⚓',
+    garden: '🌻',
+    star: '🌟',
+    astronaut: '🚀',
+    dragon: '🐉',
+    racer: '🏎️',
+    explorer: '🧭'
+  };
+  if (outfitOptions) {
+    const preservedLegend = outfitOptions.querySelector(':scope > legend');
+    outfitOptions.replaceChildren(...(preservedLegend ? [preservedLegend] : []));
+    for (const [key, outfit] of [['', { name: '原装裸猪', color: DEFAULT_SHAPE.color, accent: '#ffe3ec' }], ...Object.entries(OngEngine.OUTFITS)]) {
+      const option = document.createElement('label');
+      option.className = 'outfit-option outfit-card';
+      const mainColor = outfit.color || DEFAULT_SHAPE.color;
+      const accentColor = outfit.accent || '#ffe3ec';
+      option.style.setProperty('--outfit-color', mainColor);
+      option.style.setProperty('--swatch-main', mainColor);
+      option.style.setProperty('--swatch-accent', accentColor);
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'outfit';
+      input.value = key;
+      const swatch = document.createElement('span');
+      swatch.className = 'outfit-swatch';
+      swatch.setAttribute('aria-hidden', 'true');
+      swatch.style.setProperty('--swatch-main', mainColor);
+      swatch.style.setProperty('--swatch-accent', accentColor);
+      const icon = document.createElement('span');
+      icon.className = 'outfit-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = outfitIcons[key] || '🎀';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'outfit-name';
+      nameSpan.textContent = outfit.name;
+      const check = document.createElement('span');
+      check.className = 'outfit-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.textContent = '✓';
+      option.append(input, swatch, icon, nameSpan, check);
+      outfitOptions.append(option);
+    }
   }
   const crownPicker = $('wear-crown');
   const turnPreview = $('wardrobe-turn');
-  for (const [key, crown] of Object.entries(OngEngine.CROWNS)) crownPicker.add(new Option(crown.name, key));
+  for (const [key, crown] of Object.entries(OngEngine.CROWNS)) {
+    if (![...crownPicker.options].some(opt => opt.value === key)) {
+      crownPicker.add(new Option(crown.name, key));
+    }
+  }
+  function syncOutfitCards() {
+    if (!outfitOptions || !wardrobeForm?.elements?.outfit) return;
+    const current = wardrobeForm.elements.outfit.value === 'none' ? '' : (wardrobeForm.elements.outfit.value || '');
+    for (const label of outfitOptions.querySelectorAll('.outfit-card')) {
+      const radio = label.querySelector('input[type="radio"]');
+      const radioVal = radio?.value === 'none' ? '' : (radio?.value || '');
+      const active = Boolean(radio?.checked) || radioVal === current;
+      label.classList.toggle('is-selected', active);
+    }
+  }
+  function syncCrownCards() {
+    if (!crownPicker) return;
+    const current = crownPicker.value === 'none' ? '' : (crownPicker.value || '');
+    const grid = $('crown-card-grid');
+    if (!grid) return;
+    for (const card of grid.querySelectorAll('[data-crown-value]')) {
+      const raw = card.dataset.crownValue || '';
+      const normalized = raw === 'none' ? '' : raw;
+      const opt = [...crownPicker.options].find(o => (o.value === 'none' ? '' : o.value) === normalized);
+      const locked = Boolean(opt?.disabled);
+      card.disabled = locked;
+      card.classList.toggle('is-locked', locked);
+      const active = normalized === current;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', String(active));
+    }
+  }
   function wardrobeShape() {
-    return { ...profile.shape, outfit: wardrobeForm.elements.outfit.value, crown: crownPicker.value };
+    const rawOutfit = wardrobeForm?.elements?.outfit?.value || '';
+    const rawCrown = crownPicker?.value || '';
+    return {
+      ...profile.shape,
+      outfit: rawOutfit === 'none' ? '' : rawOutfit,
+      crown: rawCrown === 'none' ? '' : rawCrown
+    };
   }
   function previewWardrobe() {
     const canvas = $('wardrobe-preview');
     const shape = wardrobeShape();
+    syncOutfitCards();
+    syncCrownCards();
     const is3D = window.OngWardrobe3D?.($('wardrobe-stage'), shape, Number(turnPreview.value));
-    canvas.hidden = !!is3D;
-    $('wardrobe-turn-label').hidden = !is3D;
-    if (!is3D) OngView.portrait(canvas, shape);
+    if (canvas) canvas.hidden = !!is3D;
+    if ($('wardrobe-turn-label')) $('wardrobe-turn-label').hidden = !is3D;
+    if (!is3D && canvas) OngView.portrait(canvas, shape);
   }
-  $('wardrobe').onclick = () => {
-    prepareGraphics().then(() => { if (wardrobe.open) previewWardrobe(); });
-    $('pig-dialog').close();
-    wardrobeForm.elements.outfit.value = profile.shape.outfit || '';
-    crownPicker.value = profile.shape.crown === true ? 'gold' : profile.shape.crown || '';
-    wardrobeNote.textContent = '';
+  function renderWardrobe() {
+    const desiredOutfit = profile.shape.outfit || '';
+    if (wardrobeForm?.elements?.outfit) {
+      wardrobeForm.elements.outfit.value = desiredOutfit;
+      if (wardrobeForm.elements.outfit.value !== desiredOutfit && desiredOutfit === '') {
+        const noneRadio = wardrobeForm.querySelector('input[name="outfit"][value="none"], input[name="outfit"][value=""]');
+        if (noneRadio) noneRadio.checked = true;
+      }
+    }
+    const desiredCrown = profile.shape.crown === true ? 'gold' : (profile.shape.crown || '');
+    if (crownPicker) {
+      const crownOpt = [...crownPicker.options].find(o => (o.value === 'none' ? '' : o.value) === desiredCrown);
+      crownPicker.value = crownOpt ? crownOpt.value : desiredCrown;
+    }
+    if (wardrobeNote) wardrobeNote.textContent = '';
+    syncOutfitCards();
+    syncCrownCards();
     previewWardrobe();
-    wardrobe.showModal();
+  }
+  function openWardrobeStudio() {
+    prepareGraphics().then(() => { if (wardrobe?.open) previewWardrobe(); });
+    showStudioModal('wardrobe', null, renderWardrobe);
+  }
+  $('wardrobe').onclick = () => openWardrobeStudio();
+  wardrobeForm.onchange = () => {
+    syncOutfitCards();
+    syncCrownCards();
+    previewWardrobe();
   };
-  wardrobeForm.onchange = previewWardrobe;
+  crownPicker?.addEventListener('change', () => {
+    syncCrownCards();
+    previewWardrobe();
+  });
   turnPreview.oninput = previewWardrobe;
+
+  const wardrobeOrbitSurface = $('wardrobe-stage') || $('wardrobe-preview');
+  let wardrobeOrbit = null;
+  if (wardrobeOrbitSurface && turnPreview) {
+    const startOrbit = (e) => {
+      if (wardrobeOrbit || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (e.target instanceof Element && e.target.closest('button, input, select, a, label')) return;
+      e.preventDefault();
+      const point = pointerPoint(e);
+      wardrobeOrbit = { id: e.pointerId, startX: point.x, startAngle: Number(turnPreview.value) || 20 };
+      try { wardrobeOrbitSurface.setPointerCapture?.(e.pointerId); } catch { /* Synthetic events may omit active pointer id. */ }
+      wardrobeOrbitSurface.classList.add('is-dragging');
+      $('wardrobe-preview')?.classList.add('is-dragging');
+    };
+    const moveOrbit = (e) => {
+      if (!wardrobeOrbit || (e.pointerId !== undefined && wardrobeOrbit.id !== undefined && wardrobeOrbit.id !== e.pointerId)) return;
+      const point = pointerPoint(e);
+      const dx = point.x - wardrobeOrbit.startX;
+      const min = Number.isFinite(Number(turnPreview.min)) ? Number(turnPreview.min) : -180;
+      const max = Number.isFinite(Number(turnPreview.max)) ? Number(turnPreview.max) : 180;
+      const span = (max - min) || 360;
+      let nextAngle = wardrobeOrbit.startAngle + dx * .85;
+      nextAngle = ((((nextAngle - min) % span) + span) % span) + min;
+      turnPreview.value = String(Math.round(nextAngle));
+      previewWardrobe();
+    };
+    const stopOrbit = (e) => {
+      if (!wardrobeOrbit || (e.pointerId !== undefined && wardrobeOrbit.id !== undefined && wardrobeOrbit.id !== e.pointerId)) return;
+      wardrobeOrbit = null;
+      wardrobeOrbitSurface.classList.remove('is-dragging');
+      $('wardrobe-preview')?.classList.remove('is-dragging');
+    };
+    wardrobeOrbitSurface.addEventListener('pointerdown', startOrbit);
+    if ($('wardrobe-preview') && $('wardrobe-preview') !== wardrobeOrbitSurface) {
+      $('wardrobe-preview').addEventListener('pointerdown', startOrbit);
+    }
+    window.addEventListener('pointermove', moveOrbit);
+    for (const ev of ['pointerup', 'pointercancel']) {
+      window.addEventListener(ev, stopOrbit);
+    }
+    wardrobeOrbitSurface.addEventListener('lostpointercapture', stopOrbit);
+  }
+
   wardrobeForm.onsubmit = async event => {
     event.preventDefault();
     const button = $('wardrobe-save');
@@ -1528,20 +1787,28 @@
     finally { button.disabled = false; }
   };
 
+  const initialDailyLabel = getButtonLabel($('daily'), '领取每日饲料 · 2 袋');
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',
     month: '2-digit', day: '2-digit' }).format(new Date());
   function renderFeed() {
-    $('feed-note').textContent = '库存 ' + profile.feed + ' 袋。喂食恢复重量与大赛磨损。每局开场自动补满体力。';
-    $('daily').disabled = profile.daily === today();
-    $('daily').textContent = $('daily').disabled ? '今日饲料已领' : '领取每日饲料 · 2 袋';
-    $('restore').disabled = profile.feed < 1 || (profile.balance === 100 && !profile.wearCents);
-    $('upgrade-stamina').disabled = profile.feed < 3 || profile.stamina >= 8;
-    $('upgrade-mass').disabled = profile.feed < 3 || profile.mass >= 8;
+    setText('feed-note', '库存 ' + profile.feed + ' 袋。喂食恢复重量与大赛磨损。每局开场自动补满体力。');
+    setText('feed-bag-count', profile.feed + ' 袋');
+    setText('feed-stamina-lv', 'Lv.' + profile.stamina);
+    setText('feed-mass-lv', 'Lv.' + profile.mass);
+    const claimedToday = profile.daily === today();
+    if ($('daily')) {
+      $('daily').disabled = claimedToday;
+      $('daily').classList.toggle('is-claimed', claimedToday);
+      setButtonLabel($('daily'), claimedToday ? '今日饲料已领' : initialDailyLabel);
+    }
+    if ($('restore')) $('restore').disabled = profile.feed < 1 || (profile.balance === 100 && !profile.wearCents);
+    if ($('upgrade-stamina')) $('upgrade-stamina').disabled = profile.feed < 3 || profile.stamina >= 8;
+    if ($('upgrade-mass')) $('upgrade-mass').disabled = profile.feed < 3 || profile.mass >= 8;
   }
-  $('feed').onclick = () => {
-    renderFeed();
-    $('feed-dialog').showModal();
-  };
+  function openFeedStudio() {
+    showStudioModal('feed', renderFeed);
+  }
+  $('feed').onclick = () => openFeedStudio();
   function changeFeed(change) {
     change();
     save();
