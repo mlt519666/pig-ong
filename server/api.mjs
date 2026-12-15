@@ -8,6 +8,12 @@ const MATCH_LIVE = 5000;
 const ROOM_LIFE = 90 * 60 * 1000;
 const SESSION_LIFE = 7 * 24 * 60 * 60 * 1000;
 const WIN_FEED = 2;
+const TICK_MS = 1000 / 30;
+const STALE_INPUT_MS = 220;
+const HEARTBEAT_MS = 20_000;
+const BACKPRESSURE_BYTES = 65_536;
+const BACKPRESSURE_LIMIT_MS = 1500;
+const EMPTY_FORFEIT_MS = 20_000;
 const encoder = new TextEncoder();
 const hex = (bytes) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 const randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
@@ -80,16 +86,154 @@ function sessionCookie(request, value, age) {
   return (https ? HTTPS_SESSION : ONLINE_SESSION) + '=' + value + '; Path=/; HttpOnly; Max-Age=' + age + settings;
 }
 
+const round1 = v => Math.round(v * 10) / 10;
+const round2 = v => Math.round(v * 100) / 100;
+const round3 = v => Math.round(v * 1000) / 1000;
+
 function sanitizeInput(input) {
   const unit = (v) => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
-  return { x: unit(input?.x), y: unit(input?.y), spin: input?.spin === true,
-    fart: input?.fart === true, boost: input?.boost === true };
+  const seq = Number.isInteger(input?.seq) && input.seq > 0 ? input.seq : 0;
+  const sentAt = Number.isFinite(input?.sentAt) && input.sentAt > 0 ? input.sentAt : 0;
+  return {
+    x: unit(input?.x), y: unit(input?.y), spin: input?.spin === true,
+    fart: input?.fart === true, boost: input?.boost === true, seq, sentAt
+  };
+}
+
+function quantizeKick(kick) {
+  if (!kick) return undefined;
+  return {
+    at: round3(kick.at), side: round2(kick.side),
+    along: round2(kick.along), strength: round2(kick.strength)
+  };
+}
+
+function compactFighter(pig) {
+  const out = {
+    id: pig.id,
+    x: round1(pig.x), y: round1(pig.y), vx: round1(pig.vx), vy: round1(pig.vy),
+    a: round3(pig.a),
+    stamina: round2(pig.stamina), maxStamina: round2(pig.maxStamina),
+    mass: round2(pig.mass), rearRadius: round2(pig.rearRadius),
+    stun: round2(pig.stun), fart: !!pig.fart, hit: round2(pig.hit),
+    wobble: round2(pig.wobble), boost: round2(pig.boost), boostWait: round2(pig.boostWait),
+    idle: round2(pig.idle), exhausted: !!pig.exhausted,
+    turn: round2(pig.turn), gait: round2(pig.gait), impact: round2(pig.impact),
+    out: !!pig.out, ko: pig.ko || 0, bot: !!pig.bot,
+    trail: Array.isArray(pig.trail) && pig.trail.length
+      ? pig.trail.map(pt => ({ x: round1(pt.x), y: round1(pt.y) })) : []
+  };
+  if (pig.outAt != null) out.outAt = round3(pig.outAt);
+  if (pig.withdrew) out.withdrew = true;
+  if (pig.contactAt != null) out.contactAt = round3(pig.contactAt);
+  if (pig.frenzyUntil != null) out.frenzyUntil = round3(pig.frenzyUntil);
+  if (pig.rearKick) out.rearKick = quantizeKick(pig.rearKick);
+  if (pig.rearFlex) out.rearFlex = quantizeKick(pig.rearFlex);
+  return out;
+}
+
+function quantizeEffect(effect) {
+  const item = {
+    ...(Number.isInteger(effect.id) ? { id: effect.id } : {}),
+    kind: effect.kind, x: round1(effect.x), y: round1(effect.y),
+    life: round2(effect.life), max: round2(effect.max)
+  };
+  if (effect.a != null) item.a = round3(effect.a);
+  return item;
 }
 
 function publicMatch(game, compact = false) {
   return { fighters: game.fighters.map(({ lastHit, frenzyHits, shape, ...pig }) =>
     compact ? pig : { ...pig, shape }), arena: game.arena, time: game.time,
     duration: game.duration, paused: !!game.paused, result: game.result, effects: game.effects, modeKey: game.modeKey };
+}
+
+function motionMatch(game, cues) {
+  return {
+    fighters: game.fighters.map(compactFighter),
+    time: round3(game.time),
+    duration: game.duration,
+    paused: !!game.paused,
+    result: game.result,
+    effects: game.effects.map(quantizeEffect),
+    modeKey: game.modeKey,
+    ...(cues.length ? { cues } : {})
+  };
+}
+
+function ensureProvisionalRewards(state) {
+  const { game } = state;
+  if (!game?.result) return;
+  if (state.rewards && Object.keys(state.rewards).length) return;
+  const humans = game.fighters.filter(pig => !pig.bot);
+  state.rewards = Object.fromEntries(humans.filter(pig => pig.team === game.result.team)
+    .map(pig => [pig.id, WIN_FEED]));
+}
+
+const dbCaches = new WeakMap();
+const CACHE_LIMIT = 2048;
+const SESSION_TTL = 3000;
+const LOBBY_TTL = 4000;
+const ROOM_META_TTL = 2500;
+
+function cacheSet(map, key, value) {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= CACHE_LIMIT) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
+
+function getDbCache(db) {
+  if (!db || typeof db !== 'object') return null;
+  let cache = dbCaches.get(db);
+  if (!cache) {
+    cache = {
+      sessions: new Map(),
+      accountTokens: new Map(),
+      lobbies: new Map(),
+      rooms: new Map()
+    };
+    dbCaches.set(db, cache);
+  }
+  return cache;
+}
+
+function cacheSession(cache, tokenHash, account, now) {
+  if (!cache || !account) return;
+  if (cache.sessions.size >= CACHE_LIMIT && !cache.sessions.has(tokenHash)) {
+    const oldestKey = cache.sessions.keys().next().value;
+    const oldest = cache.sessions.get(oldestKey);
+    cache.sessions.delete(oldestKey);
+    if (oldest) {
+      const set = cache.accountTokens.get(oldest.account.id);
+      set?.delete(oldestKey);
+      if (set && !set.size) cache.accountTokens.delete(oldest.account.id);
+    }
+  }
+  cache.sessions.delete(tokenHash);
+  cache.sessions.set(tokenHash, { account, until: now + SESSION_TTL });
+  let tokens = cache.accountTokens.get(account.id);
+  if (!tokens) { tokens = new Set(); cache.accountTokens.set(account.id, tokens); }
+  tokens.add(tokenHash);
+}
+
+function invalidateSessionToken(cache, tokenHash) {
+  if (!cache) return;
+  const entry = cache.sessions.get(tokenHash);
+  if (!entry) return;
+  cache.sessions.delete(tokenHash);
+  const set = cache.accountTokens.get(entry.account.id);
+  set?.delete(tokenHash);
+  if (set && !set.size) cache.accountTokens.delete(entry.account.id);
+}
+
+function invalidateAccountCache(cache, accountId) {
+  if (!cache || !accountId) return;
+  cache.lobbies.delete(accountId);
+  const tokens = cache.accountTokens.get(accountId);
+  if (tokens) {
+    for (const tokenHash of tokens) cache.sessions.delete(tokenHash);
+    cache.accountTokens.delete(accountId);
+  }
 }
 
 async function saveMatchResult(db, room) {
@@ -104,26 +248,61 @@ async function saveMatchResult(db, room) {
     db.prepare("UPDATE rooms SET state=?,status='done',revision=revision+1 WHERE id=? AND status='active'")
       .bind(JSON.stringify(room.state), room.id)
   ]);
+  const cache = getDbCache(db);
+  if (cache) {
+    cache.rooms.delete(room.id);
+    for (const pig of humans) invalidateAccountCache(cache, pig.id);
+  }
+}
+
+function stageInput(state, accountId, control, clock) {
+  if (!accountId || !control) return;
+  const previous = state.inputs[accountId];
+  const prevControl = previous?.control;
+  const prevLastSeq = previous?.lastSeq || 0;
+  const prevAppliedSeq = previous?.appliedSeq || 0;
+  const prevAckSeq = previous?.ackSeq || 0;
+  const seq = control.seq || 0;
+  const isStale = seq > 0 && seq <= prevLastSeq;
+  const nextControl = isStale && prevControl
+    ? {
+        x: prevControl.x, y: prevControl.y, spin: prevControl.spin,
+        fart: prevControl.fart === true || control.fart === true,
+        boost: prevControl.boost === true || control.boost === true
+      }
+    : {
+        x: control.x, y: control.y, spin: control.spin,
+        fart: prevControl?.fart === true || control.fart === true,
+        boost: prevControl?.boost === true || control.boost === true
+      };
+  state.inputs[accountId] = {
+    at: clock,
+    control: nextControl,
+    lastSeq: Math.max(prevLastSeq, seq),
+    appliedSeq: isStale ? prevAppliedSeq : Math.max(prevAppliedSeq, seq),
+    ackSeq: prevAckSeq,
+    pendingPongAt: (!isStale && control.sentAt) ? control.sentAt : (previous?.pendingPongAt || 0),
+    echoPongAt: previous?.echoPongAt || 0
+  };
 }
 
 function advanceBattle(E, state, accountId, control, now, leaving) {
   if (state.game.paused && !leaving) {
     state.clock = now;
-    return;
+    return false;
   }
   if (leaving) state.game.paused = false;
-  if (leaving) {
+  if (leaving && accountId) {
     const pig = state.game.fighters.find(fighter => fighter.id === accountId);
     if (pig) { pig.out = true; pig.withdrew = true; }
   }
   state.game.duration = null;
-  const previous = accountId && state.inputs[accountId];
   const clock = Math.max(now, state.clock);
+  if (accountId && control) stageInput(state, accountId, control, clock);
   const elapsed = Math.min(.6, (clock - state.clock) / 1000);
-  // The command received now applies to the next interval. Edges survive zero-step requests.
-  const inputs = Object.fromEntries(Object.entries(state.inputs)
-    .filter(([, saved]) => clock - saved.at < 480)
-    .map(([id, saved]) => [id, saved.control]));
+  const activeEntries = Object.entries(state.inputs)
+    .filter(([, saved]) => clock - saved.at < STALE_INPUT_MS);
+  const inputs = Object.fromEntries(activeEntries.map(([id, saved]) => [id, saved.control]));
   state.acc = Math.min(.62, state.acc + elapsed);
   let advanced = false;
   if (leaving && state.acc < E.STEP) state.acc = E.STEP;
@@ -131,22 +310,96 @@ function advanceBattle(E, state, accountId, control, now, leaving) {
     E.updateMatch(state.game, inputs, E.STEP);
     state.acc -= E.STEP;
     if (!advanced) {
-      for (const saved of Object.values(state.inputs)) {
+      for (const [, saved] of activeEntries) {
         saved.control.fart = saved.control.boost = false;
       }
     }
     advanced = true;
   }
+  if (advanced) {
+    state.serverTick = (state.serverTick || 0) + 1;
+    for (const [, saved] of activeEntries) {
+      if ((saved.appliedSeq || 0) > (saved.ackSeq || 0)) saved.ackSeq = saved.appliedSeq;
+      if (saved.pendingPongAt) {
+        saved.echoPongAt = saved.pendingPongAt;
+        saved.pendingPongAt = 0;
+      }
+    }
+  }
   if (leaving && !state.game.result && state.game.fighters.every(pig => pig.bot || pig.withdrew)) {
     const survivor = state.game.fighters.find(pig => pig.bot && !pig.out);
     if (survivor) state.game.result = { team: survivor.team, winner: 'bot', reason: 'withdrawal' };
   }
-  if (accountId) {
-    control.fart ||= !advanced && previous?.control.fart === true;
-    control.boost ||= !advanced && previous?.control.boost === true;
-    state.inputs[accountId] = { at: clock, control };
-  }
+  if (state.game.result) ensureProvisionalRewards(state);
   state.clock = clock;
+  return advanced;
+}
+
+const WHEEL_SLOTS = 8;
+const SLOT_MS = TICK_MS / WHEEL_SLOTS;
+const activeLiveRooms = new Set();
+const wheelBuckets = Array.from({ length: WHEEL_SLOTS }, () => new Set());
+let totalConnectedSockets = 0;
+let unifiedTickTimer = null;
+let nextWheelSlot = 0;
+let currentWheelSlot = 0;
+let nextSlotAt = 0;
+
+function unscheduleLiveRoom(live) {
+  activeLiveRooms.delete(live);
+  if (Number.isInteger(live.wheelSlot) && live.wheelSlot >= 0) {
+    wheelBuckets[live.wheelSlot].delete(live);
+    live.wheelSlot = -1;
+  }
+}
+
+function runUnifiedTick() {
+  unifiedTickTimer = null;
+  if (!activeLiveRooms.size) return;
+  const now = Date.now();
+  if (nextSlotAt < now - TICK_MS) nextSlotAt = now - TICK_MS;
+  let processed = 0;
+  while (nextSlotAt <= now + 1 && processed < 2) {
+    const bucket = wheelBuckets[currentWheelSlot];
+    currentWheelSlot = (currentWheelSlot + 1) & (WHEEL_SLOTS - 1);
+    nextSlotAt += SLOT_MS;
+    processed++;
+    for (const live of [...bucket]) {
+      if (!live.room || live.shouldStopTicking(now)) {
+        unscheduleLiveRoom(live);
+        continue;
+      }
+      void live.broadcast(live.room, now);
+    }
+  }
+  if (!activeLiveRooms.size) return;
+  const after = Date.now();
+  if (nextSlotAt <= after + 1) {
+    if (typeof setImmediate === 'function') {
+      unifiedTickTimer = setImmediate(runUnifiedTick);
+      unifiedTickTimer.unref?.();
+    } else {
+      unifiedTickTimer = setTimeout(runUnifiedTick, 0);
+    }
+  } else {
+    const delay = Math.max(1, Math.round(nextSlotAt - after));
+    unifiedTickTimer = setTimeout(runUnifiedTick, delay);
+    unifiedTickTimer.unref?.();
+  }
+}
+
+function scheduleLiveRoom(live) {
+  if (!activeLiveRooms.has(live)) {
+    const slot = (nextWheelSlot++) & (WHEEL_SLOTS - 1);
+    live.wheelSlot = slot;
+    activeLiveRooms.add(live);
+    wheelBuckets[slot].add(live);
+  }
+  if (!unifiedTickTimer) {
+    nextSlotAt = Date.now() + SLOT_MS;
+    unifiedTickTimer = setTimeout(runUnifiedTick, Math.max(1, Math.round(SLOT_MS)));
+    unifiedTickTimer.unref?.();
+  }
 }
 
 export class LiveRoom {
@@ -159,11 +412,47 @@ export class LiveRoom {
     this.settling = null;
     this.checkpointAt = 0;
     this.finishedAt = 0;
+    this.resultAt = 0;
+    this.emptySince = 0;
     this.sockets = new Map();
+    this.accountSockets = new Map();
     this.recentCues = new Map();
     this.cueSequence = 0;
     this.ticking = false;
     this.timer = null;
+    this.fastFlushTimer = null;
+    this.checkpointInterval = 2000;
+  }
+
+  shouldStopTicking(now) {
+    if (!this.room) return true;
+    if (this.sockets.size > 0) return false;
+    if (this.room.done) return true;
+    if (this.room.state.game.result) return !this.settling && now - (this.resultAt || now) > 15_000;
+    return now - this.room.createdAt > ROOM_LIFE;
+  }
+
+  stop() {
+    unscheduleLiveRoom(this);
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this.fastFlushTimer) {
+      clearTimeout(this.fastFlushTimer);
+      this.fastFlushTimer = null;
+    }
+    for (const socket of [...this.sockets.keys()]) this.dropSocket(socket, 1000, 'closed');
+  }
+
+  dropSocket(socket, code = 1000, reason = '') {
+    const session = this.sockets.get(socket);
+    if (this.sockets.delete(socket)) totalConnectedSockets = Math.max(0, totalConnectedSockets - 1);
+    if (session && this.accountSockets.get(session.accountId) === socket) {
+      this.accountSockets.delete(session.accountId);
+    }
+    if (!this.sockets.size && !this.emptySince) this.emptySince = Date.now();
+    try { if (socket.readyState === 0 || socket.readyState === 1) socket.close(code, reason); } catch {}
   }
 
   async load(id, accountId) {
@@ -186,9 +475,10 @@ export class LiveRoom {
 
   async sync(room, now) {
     if (room.state.game.result) {
+      ensureProvisionalRewards(room.state);
       this.settling ||= this.settle(room).finally(() => { this.settling = null; });
       await this.settling;
-    } else if (now - this.checkpointAt >= 2000) {
+    } else if (now - this.checkpointAt >= this.checkpointInterval) {
       const first = !this.checkpointAt;
       this.checkpointAt = now;
       await this.storage.put('game', { at: now, state: structuredClone(room.state) });
@@ -196,65 +486,163 @@ export class LiveRoom {
     }
   }
 
-  applyStreamInput(room, session, now) {
-    const packet = session.pending;
-    if (!packet) return;
-    session.pending = null;
-    session.last = now;
-    session.burst = 0;
-    session.echo = packet.echo;
-    advanceBattle(globalThis.OngEngine, room.state, session.accountId, packet.control, now, false);
+  drainStreamInputs(room, now) {
+    for (const session of this.sockets.values()) {
+      const packet = session.pending;
+      if (!packet) continue;
+      session.pending = null;
+      session.burst = 0;
+      stageInput(room.state, session.accountId, packet, now);
+    }
   }
 
-  async broadcast(room) {
+  sendInitialSnapshot(socket, session, room) {
+    if (socket.readyState !== 1) return;
+    const saved = room.state.inputs?.[session.accountId];
+    const fullGame = publicMatch(room.state.game, false);
+    const pongAt = saved?.echoPongAt || 0;
+    if (saved) saved.echoPongAt = 0;
+    const meta = JSON.stringify({
+      kind: room.kind,
+      reward: room.state.rewards?.[session.accountId] || 0,
+      serverTick: room.state.serverTick || 0,
+      ackSeq: saved?.ackSeq || 0,
+      pongAt,
+      echo: pongAt,
+      full: true
+    });
+    try {
+      socket.send('{"game":' + JSON.stringify(fullGame) + ',' + meta.slice(1));
+      session.sentFull = true;
+      session.lastRosterCount = room.state.game.fighters.length;
+      session.sentCueSequence = this.cueSequence;
+    } catch {
+      this.dropSocket(socket, 1011, 'send failed');
+    }
+  }
+
+  async broadcast(room, tickNow = Date.now()) {
     if (this.ticking) return;
+    if (this.fastFlushTimer) {
+      clearTimeout(this.fastFlushTimer);
+      this.fastFlushTimer = null;
+    }
     this.ticking = true;
     try {
-      if (!room.done) {
-        const now = Date.now();
-        // A relay can deliver several inputs together. Use the latest direction and retain skill taps.
-        for (const session of this.sockets.values()) this.applyStreamInput(room, session, now);
-        if (!room.state.game.result) advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
-        if (room.state.game.result) await this.sync(room, now);
-      }
-      const frame = publicMatch(room.state.game, true);
-      if (!room.done) frame.result = null;
-      const step = globalThis.OngEngine.STEP;
-      // Keep cues through a short gap so a skipped frame does not lose the impact or its sound.
-      for (const effect of frame.effects) {
-        const at = Math.round((frame.time - effect.max + effect.life) / step) * step;
-        const key = [effect.kind, at, effect.x, effect.y].join(':');
-        if (!this.recentCues.has(key)) {
-          const { life, ...cue } = effect;
-          this.recentCues.set(key, { cue: { ...cue, at }, sequence: ++this.cueSequence });
+      const now = tickNow;
+      if (!room.done && !room.state.game.result) {
+        if (!this.sockets.size && this.emptySince && now - this.emptySince >= EMPTY_FORFEIT_MS) {
+          for (const pig of room.state.game.fighters) {
+            if (!pig.bot && !pig.out) { pig.out = true; pig.withdrew = true; }
+          }
+          advanceBattle(globalThis.OngEngine, room.state, null, null, now, true);
+        } else {
+          this.drainStreamInputs(room, now);
+          advanceBattle(globalThis.OngEngine, room.state, null, null, now, false);
         }
       }
-      for (const [key, { cue }] of this.recentCues) if (cue.at + 2.5 < frame.time) this.recentCues.delete(key);
+      if (room.state.game.result && !room.done) {
+        ensureProvisionalRewards(room.state);
+        if (!this.resultAt) this.resultAt = now;
+        const settling = this.sync(room, now).catch(() => {});
+        this.context.waitUntil?.(settling);
+      }
+      if (!this.sockets.size) {
+        if (!room.done && !room.state.game.result && now - this.checkpointAt >= this.checkpointInterval) {
+          const checkpoint = this.sync(room, now).catch(() => { this.checkpointAt = 0; });
+          this.context.waitUntil?.(checkpoint);
+        }
+        return;
+      }
+      const game = room.state.game;
+      const step = globalThis.OngEngine.STEP;
+      for (const effect of game.effects) {
+        const at = Math.round((game.time - effect.max + effect.life) / step) * step;
+        const key = Number.isInteger(effect.id)
+          ? 'id:' + effect.id
+          : [effect.kind, Math.round(at * 120), Math.round(effect.x * 10), Math.round(effect.y * 10)].join(':');
+        if (!this.recentCues.has(key)) {
+          const { life, ...cue } = effect;
+          this.recentCues.set(key, {
+            cue: {
+              ...cue, x: round1(cue.x), y: round1(cue.y),
+              ...(cue.a != null ? { a: round3(cue.a) } : {}), at: round3(at)
+            },
+            sequence: ++this.cueSequence
+          });
+        }
+      }
+      for (const [key, { cue }] of this.recentCues) if (cue.at + 2.5 < game.time) this.recentCues.delete(key);
       while (this.recentCues.size > 64) this.recentCues.delete(this.recentCues.keys().next().value);
-      let snapshot;
+      const rosterCount = game.fighters.length;
+      const serverTick = room.state.serverTick || 0;
+      let fullJson;
       const motionFrames = new Map();
-      for (const [socket, session] of this.sockets) {
-        if (socket.readyState !== 1 || socket.bufferedAmount > 32_768) continue;
+      for (const [socket, session] of [...this.sockets]) {
+        if (socket.readyState !== 1) {
+          this.dropSocket(socket, 1006, 'closed');
+          continue;
+        }
+        if ((socket.bufferedAmount || 0) > BACKPRESSURE_BYTES) {
+          if (!session.congestedSince) session.congestedSince = now;
+          else if (now - session.congestedSince > BACKPRESSURE_LIMIT_MS) {
+            this.dropSocket(socket, 1008, 'slow consumer');
+          }
+          continue;
+        }
+        session.congestedSince = 0;
+        if (typeof socket.ping === 'function' && now - session.lastPingAt >= HEARTBEAT_MS) {
+          if (session.awaitingPong && now - session.lastActivity >= HEARTBEAT_MS * 2) {
+            this.dropSocket(socket, 1001, 'heartbeat timeout');
+            continue;
+          }
+          session.lastPingAt = now;
+          session.awaitingPong = true;
+          try { socket.ping(); } catch { this.dropSocket(socket, 1011, 'ping failed'); continue; }
+        }
+        const needFull = !session.motion || !session.sentFull || session.lastRosterCount !== rosterCount;
         let payload;
-        if (session.motion) {
+        if (needFull) {
+          payload = fullJson ??= JSON.stringify(publicMatch(game, false));
+        } else {
           const cursor = session.sentCueSequence || 0;
           if (!motionFrames.has(cursor)) {
             const cues = [...this.recentCues.values()].flatMap(({ cue, sequence }) => sequence > cursor ? [cue] : []);
-            motionFrames.set(cursor, JSON.stringify({ ...frame, arena: undefined, cues: cues.length ? cues : undefined }));
+            motionFrames.set(cursor, JSON.stringify(motionMatch(game, cues)));
           }
           payload = motionFrames.get(cursor);
-        } else payload = snapshot ??= JSON.stringify(frame);
-        const meta = JSON.stringify({ kind: room.kind, reward: room.state.rewards[session.accountId] || 0, echo: session.echo });
-        socket.send('{"game":' + payload + ',' + meta.slice(1));
-        session.sentCueSequence = this.cueSequence;
-        if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
+        }
+        const saved = room.state.inputs?.[session.accountId];
+        const ackSeq = saved?.ackSeq || 0;
+        const pongAt = saved?.echoPongAt || 0;
+        const meta = JSON.stringify({
+          kind: room.kind,
+          reward: room.state.rewards?.[session.accountId] || 0,
+          serverTick,
+          ackSeq,
+          pongAt,
+          echo: pongAt,
+          full: needFull
+        });
+        try {
+          socket.send('{"game":' + payload + ',' + meta.slice(1));
+          session.sentCueSequence = this.cueSequence;
+          if (saved && pongAt) saved.echoPongAt = 0;
+          if (needFull) {
+            session.sentFull = true;
+            session.lastRosterCount = rosterCount;
+          }
+          if (game.result && now - (this.finishedAt || this.resultAt || now) > 2000) {
+            this.dropSocket(socket, 1000, 'finished');
+          }
+        } catch {
+          this.dropSocket(socket, 1011, 'send failed');
+        }
       }
-      if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= 2000) {
-        const checkpoint = this.sync(room, Date.now()).catch(() => { this.checkpointAt = 0; });
+      if (!room.done && !game.result && now - this.checkpointAt >= this.checkpointInterval) {
+        const checkpoint = this.sync(room, now).catch(() => { this.checkpointAt = 0; });
         this.context.waitUntil?.(checkpoint);
       }
-    } catch {
-      for (const socket of this.sockets.keys()) socket.close(1011, 'sync failed');
     } finally {
       this.ticking = false;
     }
@@ -268,45 +656,114 @@ export class LiveRoom {
   }
 
   attach(server, room, accountId, motion) {
-    const session = { accountId, motion, last: 0, echo: null, pending: null, burst: 0 };
+    const previous = this.accountSockets.get(accountId);
+    if (previous && previous !== server) this.dropSocket(previous, 1000, 'replaced');
+    const now = Date.now();
+    const existing = room.state.inputs?.[accountId];
+    const session = {
+      accountId, motion,
+      lastSeq: existing?.lastSeq || 0,
+      pending: null,
+      burst: 0,
+      sentFull: false,
+      lastRosterCount: 0,
+      sentCueSequence: 0,
+      congestedSince: 0,
+      lastActivity: now,
+      lastPingAt: now,
+      awaitingPong: false
+    };
+    this.emptySince = 0;
+    if (!this.sockets.has(server)) totalConnectedSockets++;
     this.sockets.set(server, session);
-    if (!this.timer) this.timer = setInterval(() => this.broadcast(room), 40);
+    this.accountSockets.set(accountId, server);
+    scheduleLiveRoom(this);
     server.addEventListener('message', event => {
+      session.lastActivity = Date.now();
+      session.awaitingPong = false;
       if (room.done || room.state.game.result || typeof event.data !== 'string' || event.data.length > 1024) return;
-      const now = Date.now();
-      const ready = now - session.last >= 24;
-      if (!ready && session.burst >= 12) return;
       try {
         const input = JSON.parse(event.data);
         if (!input || typeof input !== 'object') return;
         const control = sanitizeInput(input);
-        control.fart ||= session.pending?.control.fart === true;
-        control.boost ||= session.pending?.control.boost === true;
-        session.pending = { control, echo: Number.isFinite(input.sentAt) ? input.sentAt : null };
-        if (ready) this.applyStreamInput(room, session, now);
-        else session.burst++;
+        const hasEdge = control.fart || control.boost;
+        const isStale = control.seq > 0 && control.seq <= session.lastSeq;
+        if (session.burst >= 20 && !hasEdge) return;
+        session.burst++;
+        if (control.seq > session.lastSeq) session.lastSeq = control.seq;
+        const prev = session.pending;
+        if (isStale && prev) {
+          prev.fart ||= control.fart;
+          prev.boost ||= control.boost;
+        } else if (isStale) {
+          if (hasEdge) {
+            const cur = room.state.inputs?.[accountId]?.control;
+            session.pending = {
+              x: cur?.x || 0, y: cur?.y || 0, spin: !!cur?.spin,
+              fart: control.fart, boost: control.boost, seq: 0, sentAt: 0
+            };
+          }
+        } else {
+          session.pending = {
+            x: control.x, y: control.y, spin: control.spin,
+            fart: prev?.fart === true || control.fart === true,
+            boost: prev?.boost === true || control.boost === true,
+            seq: Math.max(prev?.seq || 0, control.seq),
+            sentAt: control.sentAt || prev?.sentAt || 0
+          };
+          const flushNow = Date.now();
+          if (!this.ticking && totalConnectedSockets <= 48) {
+            const diff = flushNow - (room.state.clock || 0);
+            if (diff >= 9) {
+              void this.broadcast(room, flushNow);
+            } else if (!this.fastFlushTimer) {
+              this.fastFlushTimer = setTimeout(() => {
+                this.fastFlushTimer = null;
+                if (!this.ticking && this.sockets.size && this.room && !this.room.done) {
+                  void this.broadcast(this.room, Date.now());
+                }
+              }, Math.max(1, 9 - diff));
+              this.fastFlushTimer.unref?.();
+            }
+          }
+        }
       } catch { /* Ignore malformed input packets. */ }
     });
+    const onPong = () => {
+      session.lastActivity = Date.now();
+      session.awaitingPong = false;
+    };
+    if (typeof server.on === 'function') server.on('pong', onPong);
+    else server.addEventListener?.('pong', onPong);
     const disconnect = () => {
-      this.sockets.delete(server);
-      if (!this.sockets.size) {
-        clearInterval(this.timer);
-        this.timer = null;
-      }
+      if (this.sockets.delete(server)) totalConnectedSockets = Math.max(0, totalConnectedSockets - 1);
+      if (this.accountSockets.get(accountId) === server) this.accountSockets.delete(accountId);
+      if (!this.sockets.size && !this.emptySince) this.emptySince = Date.now();
     };
     server.addEventListener('close', disconnect);
     server.addEventListener('error', disconnect);
   }
 
   update(room, accountId, body, action, now) {
-    if (!room.done && !room.state.game.result)
-      advanceBattle(globalThis.OngEngine, room.state, accountId, sanitizeInput(body), now, action === 'leave');
+    if (room.done || room.state.game.result) return;
+    const control = sanitizeInput(body);
+    if (action !== 'leave' && this.sockets.size > 0 && now - room.state.clock < TICK_MS) {
+      stageInput(room.state, accountId, control, Math.max(now, room.state.clock));
+      return;
+    }
+    advanceBattle(globalThis.OngEngine, room.state, accountId, control, now, action === 'leave');
   }
 
   snapshot(room, accountId, compact) {
     const game = publicMatch(room.state.game, compact);
-    if (!room.done) game.result = null;
-    return { game, kind: room.kind, reward: room.state.rewards[accountId] || 0 };
+    const saved = room.state.inputs?.[accountId];
+    const ackSeq = saved?.ackSeq || 0;
+    const pongAt = saved?.echoPongAt || 0;
+    if (saved && pongAt) saved.echoPongAt = 0;
+    return {
+      game, kind: room.kind, reward: room.state.rewards?.[accountId] || 0,
+      serverTick: room.state.serverTick || 0, ackSeq, pongAt, echo: pongAt, full: !compact
+    };
   }
 
   async pauseCup(room, paused, now) {
@@ -349,18 +806,31 @@ export class LiveRoom {
       await this.db.prepare('DELETE FROM matchmaking WHERE account_id=? AND room_id=?').bind(accountId, id).run();
       return response({ ok: true });
     }
-    return response({ game: publicMatch(room.state.game, body.compact === true), kind: room.kind,
-      reward: room.state.rewards[accountId] || 0 });
+    return response(this.snapshot(room, accountId, body.compact === true));
   }
 
   async alarm() {
+    this.stop();
     await this.storage.deleteAll();
   }
+}
+
+export async function signLiveRoomTicket(secret, id, accountId, expires, cookie = '') {
+  return identityHmac(secret, JSON.stringify(['live-room', id, accountId, String(expires), cookie]));
+}
+
+export async function verifyLiveRoomTicket(secret, id, ticket, cookie = '', now = Date.now()) {
+  if (!secret || typeof ticket !== 'string') return null;
+  const match = /^([a-f0-9]{24})[.](\d{13})[.]([a-f0-9]{64})$/.exec(ticket);
+  if (!match || Number(match[2]) <= now) return null;
+  return equalHash(match[3], await signLiveRoomTicket(secret, id, match[1], match[2], cookie)) ? match[1] : null;
 }
 
 export function createApi(engine, options = {}) {
   const E = engine;
   const defaultIterations = options.iterations ?? 600_000;
+  const fallbackTicketSecret = options.ticketSecret || (options.requirePepper ? '' : randomHex(32));
+  let lastPruneAt = 0;
   return async function api(request, db, pepper = '', legacyPeppers = {}, ecsProofKey = '', identity = {}, liveRooms = null,
       ecsLiveKey = '', ecsLiveEnabled = true) {
     const url = new URL(request.url);
@@ -373,6 +843,7 @@ export function createApi(engine, options = {}) {
     const one = (sql, ...args) => statement(sql, ...args).first();
     const all = async (sql, ...args) => (await statement(sql, ...args).all()).results;
     const run = (sql, ...args) => statement(sql, ...args).run();
+    const cache = getDbCache(db);
     function credentialPepper(origin) {
       if (!origin) return pepper;
       if (Object.hasOwn(legacyPeppers, origin) && typeof legacyPeppers[origin] === 'string') return legacyPeppers[origin];
@@ -393,7 +864,25 @@ export function createApi(engine, options = {}) {
     const legacyCookie = findCookie(ONLINE_SESSION);
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
     const cookie = bearer || findCookie(HTTPS_SESSION) || legacyCookie;
+    const roomTicketSecret = options.ticketSecret || pepper || fallbackTicketSecret;
+    const ticketCookie = options.requirePepper ? cookie : '';
     const newRoomId = () => ecsLiveKey && ecsLiveEnabled ? ECS_LIVE_PREFIX + randomHex(8) : randomHex(12);
+    async function maybePrune() {
+      if (now - lastPruneAt < 120_000) return;
+      lastPruneAt = now;
+      try {
+        await db.batch([
+          statement('DELETE FROM sessions WHERE expires_at<=?', now),
+          statement(`DELETE FROM auth_limits WHERE
+            ((bucket LIKE 'matchmaking:%' OR bucket LIKE 'sms-minute:%') AND slot<?) OR
+            ((bucket LIKE 'login-%' OR bucket LIKE 'register-%' OR bucket LIKE 'wechat-%' OR bucket LIKE 'rooms:%' OR bucket LIKE 'friends:%') AND slot<?) OR
+            (bucket LIKE 'sms-ip:%' AND slot<?) OR
+            (bucket LIKE 'sms-day:%' AND slot<?)`,
+          Math.floor(now / 60_000) - 1, Math.floor(now / (15 * 60_000)) - 1,
+          Math.floor(now / (60 * 60_000)) - 1, Math.floor(now / (24 * 60 * 60_000)) - 1)
+        ]);
+      } catch { /* Best-effort TTL cleanup. */ }
+    }
     function rateLimit(bucket, windowMs) {
       const slot = Math.floor(now / windowMs);
       return statement("INSERT INTO auth_limits(bucket,slot,attempts) VALUES (?,?,1) " +
@@ -408,8 +897,16 @@ export function createApi(engine, options = {}) {
     }
     async function user() {
       if (!/^[a-f0-9]{64}$/.test(cookie || '')) return null;
-      return one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
-        WHERE s.token_hash=? AND s.expires_at>?`, await digest(cookie), now);
+      const tokenHash = await digest(cookie);
+      const cached = cache?.sessions.get(tokenHash);
+      if (cached) {
+        if (cached.until > now) return cached.account;
+        invalidateSessionToken(cache, tokenHash);
+      }
+      const row = await one(`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id
+        WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now);
+      if (row) cacheSession(cache, tokenHash, row, now);
+      return row;
     }
     async function ecsLive() {
       const [, id, action] = route;
@@ -435,6 +932,8 @@ export function createApi(engine, options = {}) {
         const { accountId } = JSON.parse(raw);
         if (!matchId.test(accountId || '')) fail(400, '账号无效。');
         await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', accountId, id);
+        cache?.rooms.delete(id);
+        cache?.lobbies.delete(accountId);
         return response({ ok: true });
       }
       if (action === 'settle') {
@@ -456,6 +955,7 @@ export function createApi(engine, options = {}) {
         ? (await db.batch([store, statement('DELETE FROM auth_limits WHERE bucket=?', clearedBucket)]))[0]
         : await store.run();
       if (!saved.meta.changes) fail(409, '账号设置已变化，请重新登录。');
+      await maybePrune();
       const me = { ...profile(account), phoneBound: !!account.phone };
       if (client === 'wechat' && url.protocol === 'https:') return response({ me, token }, status);
       return response({ me }, status, { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
@@ -505,6 +1005,7 @@ export function createApi(engine, options = {}) {
         const bound = await run(`UPDATE accounts SET phone=? WHERE id=? AND phone IS NULL
           AND NOT EXISTS(SELECT 1 FROM accounts WHERE phone=?)`, phone, me.id, phone);
         if (!bound.meta.changes) fail(409, '手机号已绑定，请检查账号设置。');
+        invalidateAccountCache(cache, me.id);
         return response({ ok: true });
       }
       const account = await one('SELECT * FROM accounts WHERE phone=?', phone);
@@ -519,6 +1020,7 @@ export function createApi(engine, options = {}) {
           account.id, account.id, hash)
       ]);
       if (!changed.meta.changes) fail(409, '账号设置已变化，请重试。');
+      invalidateAccountCache(cache, account.id);
       return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
     }
     async function wechatLogin(body, me) {
@@ -614,9 +1116,15 @@ export function createApi(engine, options = {}) {
     }
     async function lobby(me) {
       const [friends, invites, rooms] = await Promise.all([
-        all(`SELECT a.id,a.display_name AS name,f.accepted,(f.recipient=?) AS incoming
-          FROM friendships f JOIN accounts a ON a.id=CASE WHEN f.requester=? THEN f.recipient ELSE f.requester END
-          WHERE f.requester=? OR f.recipient=? ORDER BY a.display_name LIMIT 100`, me.id, me.id, me.id, me.id),
+        all(`SELECT id,name,accepted,incoming FROM (
+            SELECT a.id,a.display_name AS name,f.accepted,0 AS incoming
+            FROM friendships f JOIN accounts a ON a.id=f.recipient
+            WHERE f.requester=?
+            UNION ALL
+            SELECT a.id,a.display_name AS name,f.accepted,1 AS incoming
+            FROM friendships f JOIN accounts a ON a.id=f.requester
+            WHERE f.recipient=?
+          ) ORDER BY name LIMIT 100`, me.id, me.id),
         all(`SELECT r.id,r.mode,a.display_name AS name FROM room_invites i
           JOIN rooms r ON r.id=i.room_id JOIN accounts a ON a.id=r.host
           WHERE i.account_id=? AND r.status='waiting' AND r.created_at>?
@@ -637,7 +1145,11 @@ export function createApi(engine, options = {}) {
         "SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM friendships WHERE accepted=1 " +
         "AND ((requester=? AND recipient=?) OR (requester=? AND recipient=?)))",
       me.id, recipient, giftDay, me.id, recipient, recipient, me.id);
-      if (granted.meta.changes) return response({ ok: true });
+      if (granted.meta.changes) {
+        invalidateAccountCache(cache, recipient);
+        cache?.lobbies.delete(me.id);
+        return response({ ok: true });
+      }
       if (await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay))
         fail(409, '今天的免费饲料已经送过了。');
       fail(403, '只能赠送给已互加的好友。');
@@ -645,12 +1157,23 @@ export function createApi(engine, options = {}) {
     async function friendProfiles(me) {
       const after = url.searchParams.get('after') || '';
       if (after && !matchId.test(after)) fail(400, '好友分页位置无效。');
-      const rows = await all("SELECT a.id,a.display_name AS name,a.handle AS username,a.shape,a.rings, " +
-        "(SELECT count(*) FROM payouts p WHERE p.account_id=a.id) AS games, " +
-        "(SELECT count(*) FROM payouts p WHERE p.account_id=a.id AND p.feed>0) AS wins " +
-        "FROM friendships f JOIN accounts a ON a.id=CASE WHEN f.requester=? THEN f.recipient ELSE f.requester END " +
-        "WHERE f.accepted=1 AND (f.requester=? OR f.recipient=?) AND a.id>? ORDER BY a.id LIMIT 25",
-      me.id, me.id, me.id, after);
+      const rows = await all(`WITH page AS (
+          SELECT id,name,username,shape,rings FROM (
+            SELECT a.id,a.display_name AS name,a.handle AS username,a.shape,a.rings
+            FROM friendships f JOIN accounts a ON a.id=f.recipient
+            WHERE f.accepted=1 AND f.requester=? AND a.id>?
+            UNION ALL
+            SELECT a.id,a.display_name AS name,a.handle AS username,a.shape,a.rings
+            FROM friendships f JOIN accounts a ON a.id=f.requester
+            WHERE f.accepted=1 AND f.recipient=? AND a.id>?
+          ) ORDER BY id LIMIT 25
+        ), stats AS (
+          SELECT p.account_id,count(*) AS games,sum(CASE WHEN p.feed>0 THEN 1 ELSE 0 END) AS wins
+          FROM payouts p WHERE p.account_id IN (SELECT id FROM page) GROUP BY p.account_id
+        )
+        SELECT page.*,coalesce(stats.games,0) AS games,coalesce(stats.wins,0) AS wins
+        FROM page LEFT JOIN stats ON stats.account_id=page.id ORDER BY page.id`,
+      me.id, after, me.id, after);
       const friends = rows.slice(0, 24).map(friend => ({ ...friend, shape: safeShape(JSON.parse(friend.shape), E) }));
       const gifted = await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay);
       return response({ friends, giftAvailable: !gifted, next: rows.length > 24 ? friends.at(-1).id : '' });
@@ -682,24 +1205,44 @@ export function createApi(engine, options = {}) {
           shape: p.shape, coat: p.coat, level: levels.get(p.id) ?? 1 })) };
     }
     async function liveLaunch(room, accountId) {
-      if (!ecsLiveKey || !accountId || !room?.id.startsWith(ECS_LIVE_PREFIX) || room.status === 'waiting') return;
-      const data = JSON.stringify({ id: room.id, accountId, kind: room.kind, createdAt: room.created_at,
-        done: room.status === 'done', state: JSON.parse(room.state) });
-      const at = String(now);
-      return { at, data, proof: await ecsLiveSignature(ecsLiveKey, 'launch', room.id, at, cookie, data) };
+      if (!accountId || !room || room.status === 'waiting') return;
+      if (ecsLiveKey && room.id.startsWith(ECS_LIVE_PREFIX)) {
+        const data = JSON.stringify({ id: room.id, accountId, kind: room.kind, createdAt: room.created_at,
+          done: room.status === 'done', state: JSON.parse(room.state) });
+        const at = String(now);
+        const proof = await ecsLiveSignature(ecsLiveKey, 'launch', room.id, at, cookie, data);
+        const expires = String(Math.min(room.created_at + ROOM_LIFE, now + 120_000));
+        const grantKey = await digest(room.id + ':' + cookie);
+        const payload = accountId + '.' + expires;
+        const ticket = payload + '.' + await identityHmac(ecsLiveKey, 'socket:' + grantKey + ':' + payload);
+        return { at, data, proof, ticket, streamUrl: '/api/rooms/' + room.id + '/stream?format=motion&ticket=' + encodeURIComponent(ticket) };
+      }
+      if (liveRooms && roomTicketSecret) {
+        const expires = String(now + 60_000);
+        const ticket = accountId + '.' + expires + '.' + await signRoomTicket(room.id, accountId, expires);
+        return { ticket, streamUrl: '/api/rooms/' + room.id + '/stream?format=motion&ticket=' + encodeURIComponent(ticket) };
+      }
     }
     async function assignedRoom(id, accountId) {
-      if (!id?.startsWith(ECS_LIVE_PREFIX)) return { id };
+      if (!id) return { id };
+      if (!id.startsWith(ECS_LIVE_PREFIX) && !liveRooms) return { id };
       const room = await one('SELECT * FROM rooms WHERE id=?', id);
-      return { id, launch: await liveLaunch(room, accountId) };
+      const launch = await liveLaunch(room, accountId);
+      return launch ? { id, launch } : { id };
     }
     async function roomView(room, known = '', accountId) {
       const launch = await liveLaunch(room, accountId);
       if (room.status === 'active' && known) return { id: room.id, status: room.status, launch };
       const accounts = await members(room);
       const version = (await digest(JSON.stringify(accounts.map(a => [a.id, a.team, a.display_name, a.shape, a.pig_level])))).slice(0, 16);
+      const summary = roomSummary(room, accounts);
+      if (cache) {
+        cacheSet(cache.rooms, room.id, {
+          room, version, summary, memberIds: new Set(accounts.map(a => a.id)), until: now + ROOM_META_TTL
+        });
+      }
       if (version === known && room.status === 'waiting') return { id: room.id, status: room.status, version };
-      return { ...roomSummary(room, accounts), version, launch };
+      return { ...summary, version, launch };
     }
     async function matchmaking(me, body) {
       if (route.length === 2 && route[1] === 'cancel') {
@@ -729,13 +1272,14 @@ export function createApi(engine, options = {}) {
         return response(updated?.id ? await assignedRoom(updated.id, me.id) : { waiting: true });
       }
       const size = E.MODES[mode].slots;
-      const waiting = await all(`SELECT q.account_id,q.joined_at,a.*
+      const waiting = await all(`SELECT q.account_id,q.joined_at,q.last_seen,a.*
         FROM matchmaking q JOIN accounts a ON a.id=q.account_id
         WHERE q.mode=? AND q.kind=? AND q.room_id IS NULL AND q.last_seen>=?
         ORDER BY q.joined_at,q.account_id LIMIT ?`, mode, kind, now - MATCH_LIVE, size);
       const cupSolo = kind === 'cup' && waiting.length === 1;
       const wait = kind === 'practice' ? PRACTICE_WAIT : MATCH_WAIT;
-      if ((waiting.length >= 2 || cupSolo) && (waiting.length === size || waiting[0].joined_at <= now - wait)) {
+      const isLeader = waiting.length > 0 && (waiting[0].account_id === me.id || now - waiting[0].last_seen > 1800);
+      if (isLeader && (waiting.length >= 2 || cupSolo) && (waiting.length === size || waiting[0].joined_at <= now - wait)) {
         const id = newRoomId();
         const roster = waiting.map((account, index) => ({
           id: account.id, name: account.display_name, profile: profile(account), team: index % (E.MODES[mode].teams || 1)
@@ -756,6 +1300,10 @@ export function createApi(engine, options = {}) {
           statement(`UPDATE matchmaking SET room_id=? WHERE account_id IN (${slots})
             AND EXISTS(SELECT 1 FROM rooms WHERE id=?)`, id, ...ids, id)
         ]);
+        if (cache) {
+          cache.rooms.delete(id);
+          for (const pid of ids) cache.lobbies.delete(pid);
+        }
         const status = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
         if (status?.id) return response(await assignedRoom(status.id, me.id));
       }
@@ -774,10 +1322,15 @@ export function createApi(engine, options = {}) {
         const state = JSON.parse(room.state);
         E.applyMatchCoats(state.game, room.kind);
         if (room.status === 'done') return response({
-          game: publicMatch(state.game), kind: room.kind, reward: state.rewards[me.id] || 0
+          game: publicMatch(state.game), kind: room.kind, reward: state.rewards[me.id] || 0,
+          serverTick: state.serverTick || 0, ackSeq: state.inputs?.[me.id]?.ackSeq || 0, pongAt: 0, echo: 0, full: true
         });
         advanceBattle(E, state, me.id, control, now, leaving);
         const game = state.game;
+        const savedInput = state.inputs?.[me.id];
+        const ackSeq = savedInput?.ackSeq || 0;
+        const pongAt = savedInput?.echoPongAt || 0;
+        if (savedInput && pongAt) savedInput.echoPongAt = 0;
         if (game.result) {
           const humans = game.fighters.filter(p => !p.bot);
           state.rewards = Object.fromEntries(humans.filter(p => p.team === game.result.team)
@@ -787,11 +1340,17 @@ export function createApi(engine, options = {}) {
           p.id, state.rewards[p.id] || 0, p.ko, room.id, room.revision));
           const results = await db.batch([...settlement, statement(`UPDATE rooms SET state=?,status='done',revision=revision+1
             WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision)]);
-          if (results.at(-1).meta.changes) return response({ game: publicMatch(game), kind: room.kind, reward: state.rewards[me.id] || 0 });
+          if (results.at(-1).meta.changes) return response({
+            game: publicMatch(game), kind: room.kind, reward: state.rewards[me.id] || 0,
+            serverTick: state.serverTick || 0, ackSeq, pongAt, echo: pongAt, full: true
+          });
         } else {
           const saved = await run(`UPDATE rooms SET state=?,revision=revision+1
             WHERE id=? AND revision=? AND status='active'`, JSON.stringify(state), room.id, room.revision);
-          if (saved.meta.changes) return response({ game: publicMatch(game), kind: room.kind });
+          if (saved.meta.changes) return response({
+            game: publicMatch(game), kind: room.kind,
+            serverTick: state.serverTick || 0, ackSeq, pongAt, echo: pongAt, full: true
+          });
         }
         room = await one('SELECT * FROM rooms WHERE id=?', room.id);
       }
@@ -806,13 +1365,11 @@ export function createApi(engine, options = {}) {
       });
     }
     function signRoomTicket(id, accountId, expires) {
-      return identityHmac(pepper, JSON.stringify(['live-room', id, accountId, expires, cookie]));
+      return signLiveRoomTicket(roomTicketSecret, id, accountId, expires, ticketCookie);
     }
     async function ticketAccount(id, ticket) {
-      if (!pepper || !/^[a-f0-9]{64}$/.test(cookie || '') || typeof ticket !== 'string') return null;
-      const match = /^([a-f0-9]{24})[.](\d{13})[.]([a-f0-9]{64})$/.exec(ticket);
-      if (!match || Number(match[2]) <= now) return null;
-      return equalHash(match[3], await signRoomTicket(id, match[1], match[2])) ? match[1] : null;
+      if (!roomTicketSecret || (options.requirePepper && !/^[a-f0-9]{64}$/.test(cookie || ''))) return null;
+      return verifyLiveRoomTicket(roomTicketSecret, id, ticket, ticketCookie, now);
     }
 
     async function roomsHandler(me, body) {
@@ -824,6 +1381,8 @@ export function createApi(engine, options = {}) {
           statement('INSERT INTO rooms(id,host,mode,created_at) VALUES (?,?,?,?)', id, me.id, body.mode, now),
           statement('INSERT INTO room_members(room_id,account_id,joined_at) VALUES (?,?,?)', id, me.id, now)
         ]);
+        cache?.rooms.delete(id);
+        cache?.lobbies.delete(me.id);
         return response(body.summary === true
           ? await roomView({ id, host: me.id, mode: body.mode, status: 'waiting', kind: 'friends' })
           : { id }, 201);
@@ -831,12 +1390,30 @@ export function createApi(engine, options = {}) {
       const [, id, action] = route;
       if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave', 'pause'].includes(action)) {
         const result = await forwardRoom(id, me.id, action, body);
-        if (!result.ok || action !== 'input' || !pepper) return result;
-        const expires = String(now + 20_000);
+        if (action === 'leave' || action === 'pause') {
+          cache?.rooms.delete(id);
+          cache?.lobbies.delete(me.id);
+        }
+        if (!result.ok || action !== 'input' || !roomTicketSecret) return result;
+        const expires = String(now + 60_000);
         const ticket = me.id + '.' + expires + '.' + await signRoomTicket(id, me.id, expires);
         return response({ ...await result.json(), ticket });
       }
       if (!matchId.test(id || '')) fail(404, '房间不存在。');
+      if (route.length === 2 && method === 'GET' && cache) {
+        const cachedRoom = cache.rooms.get(id);
+        if (cachedRoom && cachedRoom.until > now && cachedRoom.memberIds.has(me.id) && cachedRoom.room.created_at > now - ROOM_LIFE) {
+          const known = url.searchParams.get('version') || '';
+          if (cachedRoom.room.status === 'waiting' && known && known === cachedRoom.version) {
+            return response({ id, status: 'waiting', version: cachedRoom.version });
+          }
+          const launch = await liveLaunch(cachedRoom.room, me.id);
+          if (cachedRoom.room.status === 'active' && known) {
+            return response({ id, status: 'active', launch });
+          }
+          return response({ ...cachedRoom.summary, version: cachedRoom.version, launch });
+        }
+      }
       const room = await one('SELECT * FROM rooms WHERE id=? AND created_at>?', id, now - ROOM_LIFE);
       if (!room) fail(404, '房间不存在或已过期。');
       const membership = await one('SELECT 1 FROM room_members WHERE room_id=? AND account_id=?', id, me.id);
@@ -855,6 +1432,8 @@ export function createApi(engine, options = {}) {
           "AND r.status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=r.id)<?",
         id, Math.max(1, mode.teams), id, me.id, teamSize, me.id, now, id, max);
         if (!joined.meta.changes) fail(409, '房间已满、比赛已开始或指定队伍没有空位。');
+        cache?.rooms.delete(id);
+        cache?.lobbies.delete(me.id);
         return response(body.summary === true ? await roomView(room) : { id });
       }
       if (!membership) fail(403, '你尚未加入这个房间。');
@@ -864,13 +1443,20 @@ export function createApi(engine, options = {}) {
         if (body.mode && body.mode !== room.mode) fail(409, '切换规模请重新创建房间并邀请好友。');
         const accounts = await members(room);
         const archiveId = randomHex(12);
-        await db.batch([
+        const results = await db.batch([
           statement("INSERT INTO rooms(id,host,mode,status,created_at,revision,state,kind) SELECT ?,host,mode,status,created_at,revision,state,kind FROM rooms WHERE id=? AND status='done' AND revision=?", archiveId, id, room.revision),
-          ...accounts.map((account, index) => statement('INSERT INTO room_members(room_id,account_id,joined_at,team) VALUES (?,?,?,?)',
-            archiveId, account.id, account.joined_at || now + index, account.team)),
-          statement('UPDATE payouts SET room_id=? WHERE room_id=?', archiveId, id),
-          statement("UPDATE rooms SET status='waiting',state=NULL,created_at=?,revision=revision+1 WHERE id=? AND status='done' AND revision=?", now, id, room.revision)
+          ...accounts.map((account, index) => statement(
+            'INSERT INTO room_members(room_id,account_id,joined_at,team) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM rooms WHERE id=?)',
+            archiveId, account.id, account.joined_at || now + index, account.team, archiveId)),
+          statement('UPDATE payouts SET room_id=? WHERE room_id=? AND EXISTS(SELECT 1 FROM rooms WHERE id=?)', archiveId, id, archiveId),
+          statement("UPDATE rooms SET status='waiting',state=NULL,created_at=?,revision=revision+1 WHERE id=? AND status='done' AND revision=? AND EXISTS(SELECT 1 FROM rooms WHERE id=?)", now, id, room.revision, archiveId)
         ]);
+        if (!results.at(-1).meta.changes) fail(409, '房间状态已更新，请刷新。');
+        if (cache) {
+          cache.rooms.delete(id);
+          for (const a of accounts) cache.lobbies.delete(a.id);
+        }
+        liveRooms?.evict?.(id);
         return response({ id });
       }
       if (route.length === 2 && method === 'GET') return response(await roomView(room, url.searchParams.get('version') || '', me.id));
@@ -884,15 +1470,19 @@ export function createApi(engine, options = {}) {
         const saved = await run("UPDATE rooms SET state=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'",
           JSON.stringify(state), id, room.revision);
         if (!saved.meta.changes) fail(409, '对局正在同步，请重试。');
+        cache?.rooms.delete(id);
         return response({ ok: true, paused: state.game.paused });
       }
       if (action === 'leave' && method === 'POST' && room.status !== 'waiting') {
         await battle(room, me, {}, true);
         await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
+        cache?.rooms.delete(id);
+        cache?.lobbies.delete(me.id);
         return response({ ok: true });
       }
       if (action === 'input' && method === 'POST') {
         if (room.status === 'waiting') fail(409, '比赛还未开始。');
+        cache?.rooms.delete(id);
         return battle(room, me, body);
       }
       if (room.status !== 'waiting' || !host) fail(403, '只有房主能在等候阶段操作。');
@@ -908,6 +1498,7 @@ export function createApi(engine, options = {}) {
         if (count.count >= teamSize) fail(409, '这支队伍已经满了。');
         await run(`INSERT INTO room_invites VALUES (?,?,?) ON CONFLICT(room_id,account_id)
           DO UPDATE SET team=excluded.team`, id, body.friend, team);
+        cache?.lobbies.delete(body.friend);
         return response({ ok: true });
       }
       if (action === 'start' && method === 'POST') {
@@ -919,6 +1510,10 @@ export function createApi(engine, options = {}) {
           AND status='waiting' AND (SELECT count(*) FROM room_members WHERE room_id=?)=?`,
         JSON.stringify(state), id, id, accounts.length);
         if (!saved.meta.changes) fail(409, '房间有新成员或已经开局，请刷新房间。');
+        if (cache) {
+          cache.rooms.delete(id);
+          for (const a of accounts) cache.lobbies.delete(a.id);
+        }
         return response({ id, launch: await liveLaunch({ ...room, status: 'active', state: JSON.stringify(state) }, me.id) });
       }
       fail(404, '没有这个房间操作。');
@@ -964,9 +1559,15 @@ export function createApi(engine, options = {}) {
       }
       if (method === 'POST' && route[0] === 'logout') {
         const tokens = [...new Set([cookie, legacyCookie])].filter(token => /^[a-f0-9]{64}$/.test(token || ''));
-        if (me) await run('DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL', me.id);
-        if (tokens.length) await db.batch(await Promise.all(tokens.map(async token =>
-          statement('DELETE FROM sessions WHERE token_hash=?', await digest(token)))));
+        if (me) {
+          await run('DELETE FROM matchmaking WHERE account_id=? AND room_id IS NULL', me.id);
+          cache?.lobbies.delete(me.id);
+        }
+        if (tokens.length) {
+          const hashes = await Promise.all(tokens.map(token => digest(token)));
+          await db.batch(hashes.map(tokenHash => statement('DELETE FROM sessions WHERE token_hash=?', tokenHash)));
+          for (const tokenHash of hashes) invalidateSessionToken(cache, tokenHash);
+        }
         return response({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
       }
       if (!me) fail(401, '请先登录。');
@@ -988,16 +1589,35 @@ export function createApi(engine, options = {}) {
             rank: offset + index + 1, name: entry.display_name, rings: entry.rings, self: entry.id === me.id
           })) });
       }
-      if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
+      if (route[0] === 'lobby' && method === 'GET') {
+        const inm = (request.headers.get('if-none-match') || '').replace(/^W\//, '').trim();
+        let cachedLobby = cache?.lobbies.get(me.id);
+        if (!cachedLobby || cachedLobby.until <= now) {
+          const data = await lobby(me);
+          const bodyText = JSON.stringify(data);
+          const etag = '"' + (await digest(bodyText)).slice(0, 20) + '"';
+          cachedLobby = { etag, bodyText, until: now + LOBBY_TTL };
+          if (cache) cacheSet(cache.lobbies, me.id, cachedLobby);
+        }
+        if (inm && inm === cachedLobby.etag) {
+          return new Response(null, { status: 304, headers: { ETag: cachedLobby.etag, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+        }
+        return new Response(cachedLobby.bodyText, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: cachedLobby.etag, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+        });
+      }
       if (route[0] === 'matchmaking' && method === 'POST') return await matchmaking(me, body);
       if (route[0] === 'rooms') return await roomsHandler(me, body);
       if (route[0] === 'profile' && route[1] === 'level' && method === 'POST') {
         if (!Number.isInteger(body.level) || body.level < 1 || body.level > 8) fail(400, '等级无效。');
         const saved = await one('UPDATE accounts SET pig_level=max(pig_level,?) WHERE id=? RETURNING pig_level', body.level, me.id);
+        invalidateAccountCache(cache, me.id);
         return response({ level: saved.pig_level });
       }
       if (route.length === 1 && route[0] === 'tutorial' && method === 'POST') {
         await run('UPDATE accounts SET tutorial_seen=1 WHERE id=?', me.id);
+        invalidateAccountCache(cache, me.id);
         return response({ ok: true });
       }
       if (route.length === 2 && route[0] === 'friends' && route[1] === 'gift' && method === 'POST')
@@ -1005,6 +1625,7 @@ export function createApi(engine, options = {}) {
       if (route[0] === 'shape' && method === 'POST') {
         const shape = safeShape(body.shape, E);
         await run('UPDATE accounts SET shape=? WHERE id=?', JSON.stringify(shape), me.id);
+        invalidateAccountCache(cache, me.id);
         return response({ shape });
       }
       if (route[0] === 'friends' && route[1] === 'profiles' && route.length === 2 && method === 'GET')
@@ -1014,11 +1635,15 @@ export function createApi(engine, options = {}) {
           if (!matchId.test(body.id || '')) fail(400, '请选择好友申请。');
           const changed = await run('UPDATE friendships SET accepted=1 WHERE requester=? AND recipient=?', body.id, me.id);
           if (!changed.meta.changes) fail(404, '没有这条好友申请。');
+          cache?.lobbies.delete(me.id);
+          cache?.lobbies.delete(body.id);
         } else {
           await limit('friends:' + me.id, 24, 15 * 60_000);
           const friend = await one('SELECT id FROM accounts WHERE handle=?', inputText(body.username).toLowerCase());
           if (!friend || friend.id === me.id) fail(404, '找不到这个用户名，或对方是你自己。');
           await run('INSERT OR IGNORE INTO friendships VALUES (?,?,0)', me.id, friend.id);
+          cache?.lobbies.delete(me.id);
+          cache?.lobbies.delete(friend.id);
         }
         return response({ ok: true });
       }

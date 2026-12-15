@@ -6,6 +6,19 @@
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
   let roomVersion = '', roomPolling = false;
+  let lobbyEtag = '', lobbyFailures = 0, roomFailures = 0, nextRoomCheck = 0;
+  let friendRoundToken = 0, friendRoundTimer = null, friendRoundFailures = 0, friendRoundPaused = false;
+  let refreshTimer = null;
+  const withJitter = ms => Math.max(50, Math.round(ms * (.75 + .5 * Math.random())));
+  const backoffDelay = (base, failures, cap = 8000) =>
+    withJitter(Math.min(cap, base * 2 ** Math.min(6, Math.max(0, failures))));
+  function stopFriendRoundWatch() {
+    friendRoundToken++;
+    clearTimeout(friendRoundTimer);
+    friendRoundTimer = null;
+    friendRoundFailures = 0;
+    friendRoundPaused = false;
+  }
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
   let pendingAfterLogin = null;
   let nextNoticeCheck = 0, noticeAccount = '';
@@ -80,7 +93,7 @@
     $('online-status').textContent = text;
   }
 
-  async function request(path, body) {
+  async function request(path, body, options = null) {
     if (location.protocol === 'file:') {
       $('online-top-link').hidden = false;
       throw new Error('已打开本机文件，请从在线试玩页进入联机。');
@@ -88,17 +101,25 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), (['login', 'register'].includes(path) || path.startsWith('auth/')) ? 15000 : 7500);
     try {
+      const headers = {};
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (options?.etag) headers['If-None-Match'] = options.etag;
       const res = await fetch('/api/' + path, {
-        ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+        ...(Object.keys(headers).length ? { headers } : {}),
         credentials: 'same-origin', cache: 'no-store', signal: controller.signal
       });
+      if (res.status === 304) {
+        return { notModified: true, _etag: res.headers.get('etag') || options?.etag || '' };
+      }
       if (!(res.headers.get('content-type') || '').includes('application/json')) {
         $('online-top-link').hidden = false;
         throw new Error('暂时连不上联机服务，请重试或打开独立试玩页。');
       }
       const data = await res.json();
       if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status });
+      const etag = res.headers.get('etag');
+      if (etag && data && typeof data === 'object') data._etag = etag;
       return data;
     } catch (error) {
       if (error.name === 'AbortError' || error instanceof TypeError) {
@@ -269,7 +290,11 @@
 
   function requireLogin(message) {
     stopQueueClock();
+    stopFriendRoundWatch();
     me = hall = roomId = null;
+    lobbyEtag = '';
+    lobbyFailures = roomFailures = 0;
+    nextRoomCheck = 0;
     inside = false;
     finding = match = null;
     detached.clear();
@@ -300,7 +325,9 @@
       if (dialog.open) dialog.close();
       OngGame.notify('欢迎回来，' + me.name + '！');
     }
-    void refresh();
+    lobbyEtag = '';
+    lobbyFailures = 0;
+    void refresh(true);
   }
 
   $('guide-button').onclick = () => {
@@ -421,7 +448,7 @@
         OngGame.useAccount(me);
         OngGame.applyGiftFeed(me.giftsReceived);
         syncLevel();
-        void refresh();
+        if (OngGame.hasEnteredLobby?.() || dialog.open || friendsDialog.open) void refresh(true);
       } else if (!me) {
         OngGame.useAccount(null);
       }
@@ -699,21 +726,30 @@
   }
 
   async function enter(id, summary) {
+    stopFriendRoundWatch();
     if (id !== roomId && !summary?.lineup) $('room-details').hidden = true;
     roomId = id;
     roomVersion = '';
+    roomFailures = 0;
+    nextRoomCheck = 0;
     acceptRoom(summary?.lineup ? summary : await request('rooms/' + id));
   }
 
   async function watchRoom() {
-    if (!dialog.open || !roomId || roomPolling || match) return;
+    if (!dialog.open || !roomId || roomPolling || match || document.hidden || performance.now() < nextRoomCheck) return;
     roomPolling = true;
     try {
       const room = await request('rooms/' + roomId + (roomVersion ? '?version=' + roomVersion : ''));
+      roomFailures = 0;
+      nextRoomCheck = 0;
       acceptRoom(room);
     } catch (error) {
       if (error.status === 401) requireLogin('登录已过期，请重新登录。');
-      else status(error.message);
+      else {
+        roomFailures = Math.min(6, roomFailures + 1);
+        nextRoomCheck = performance.now() + backoffDelay(1400, roomFailures, 8000);
+        status(error.message);
+      }
     } finally {
       roomPolling = false;
     }
@@ -790,18 +826,25 @@
     notice.hidden = dialog.open || friendsDialog.open;
   }
 
-  async function refresh() {
-    if (!me || !inside || match || document.hidden) return;
+  async function refresh(manual = false) {
+    if (!me || !inside || match || finding || document.hidden) return;
+    const lobbyOpen = dialog.open || friendsDialog.open;
+    if (!manual && !lobbyOpen && !OngGame.hasEnteredLobby?.()) return;
     if (dialog.open && roomId) void watchRoom();
     if (refreshPending) return;
-    const lobbyOpen = dialog.open || friendsDialog.open;
-    if ((!lobbyOpen || roomId && dialog.open) && performance.now() < nextNoticeCheck) return;
-    nextNoticeCheck = performance.now() + 7500;
+    if (!manual && ((!lobbyOpen || roomId && dialog.open) || lobbyFailures > 0) && performance.now() < nextNoticeCheck) return;
+    nextNoticeCheck = performance.now() + withJitter(7500);
     refreshPending = true;
     const account = me.id;
     try {
-      const data = await request('lobby');
-      if (me?.id !== account || match) return;
+      const data = await request('lobby', undefined, { etag: lobbyEtag });
+      if (me?.id !== account || match || finding) return;
+      lobbyFailures = 0;
+      if (data.notModified) {
+        if (data._etag) lobbyEtag = data._etag;
+        return;
+      }
+      if (data._etag) lobbyEtag = data._etag;
       announceLobby(data);
       hall = data;
       OngGame.applyGiftFeed(data.me.giftsReceived);
@@ -813,7 +856,11 @@
     } catch (error) {
       if (error.status === 401) {
         requireLogin('登录已过期，请重新登录。');
-      } else status(error.message);
+      } else {
+        lobbyFailures = Math.min(6, lobbyFailures + 1);
+        nextNoticeCheck = performance.now() + backoffDelay(2000, lobbyFailures, 8000);
+        status(error.message);
+      }
     } finally {
       refreshPending = false;
     }
@@ -821,53 +868,129 @@
 
   function beginMatch(id, launch) {
     if (match) return;
+    stopFriendRoundWatch();
     const previous = detached.get(id);
-    match = previous || { id, account: me, failures: 0, edges: {}, first: true, launch };
+    const launchTicket = typeof launch === 'object' && launch ? launch.ticket : null;
+    const streamUrl = typeof launch === 'object' && launch ? launch.streamUrl : null;
+    match = previous || {
+      id, account: me, failures: 0, edges: {}, edgeSeq: { fart: 0, boost: 0 },
+      first: true, launch, ticket: launchTicket || null, streamUrl: streamUrl || null,
+      inputSeq: 0, lastServerTick: 0, lastEcho: 0, lastLatency: 60, hasLatency: false,
+      fighterMeta: new Map()
+    };
     detached.delete(id);
     if (dialog.open) dialog.close();
     OngGame.onlineConnecting();
-    if (!previous) pollMatch(match);
+    if (!previous) {
+      if ((match.ticket || match.streamUrl) && typeof WebSocket === 'function') startStream(match);
+      else pollMatch(match);
+    }
   }
 
   function playing(active) {
     return active === match || detached.get(active.id) === active;
   }
 
-  async function awaitFriendRound(id) {
-    if (!inside || match || roomId !== id) return;
+  function startFriendRoundWatch(id) {
+    stopFriendRoundWatch();
+    const token = friendRoundToken;
+    friendRoundTimer = setTimeout(() => void awaitFriendRound(id, token), withJitter(1600));
+  }
+
+  async function awaitFriendRound(id, token) {
+    if (token !== friendRoundToken || !inside || match || roomId !== id) return;
+    if (document.hidden) {
+      friendRoundPaused = true;
+      friendRoundTimer = null;
+      return;
+    }
+    friendRoundPaused = false;
+    if (dialog.open) {
+      // watchRoom() already polls this room while the dialog is open.
+      friendRoundTimer = setTimeout(() => void awaitFriendRound(id, token), withJitter(2000));
+      return;
+    }
     try {
-      const room = await request('rooms/' + id);
-      if (match || roomId !== id) return;
+      const room = await request('rooms/' + id + (roomVersion ? '?version=' + roomVersion : ''));
+      if (token !== friendRoundToken || match || roomId !== id) return;
+      friendRoundFailures = 0;
+      if (room.version) roomVersion = room.version;
       if (room.status === 'rematch') {
         roomId = room.nextId;
         roomVersion = '';
         id = room.nextId;
       } else if (room.status === 'active') {
+        stopFriendRoundWatch();
         beginMatch(id, room.launch);
         return;
       }
-    } catch { /* Retry while this room remains selected. */ }
-    setTimeout(() => awaitFriendRound(id), 1600);
+      friendRoundTimer = setTimeout(() => void awaitFriendRound(id, token), withJitter(1600));
+    } catch (error) {
+      if (token !== friendRoundToken || match || roomId !== id) return;
+      if (error.status === 401) { requireLogin('登录已过期，请重新登录。'); return; }
+      friendRoundFailures = Math.min(6, friendRoundFailures + 1);
+      friendRoundTimer = setTimeout(() => void awaitFriendRound(id, token), backoffDelay(1600, friendRoundFailures, 8000));
+    }
   }
 
-  function applySnapshot(active, data, latency) {
+  function applySnapshot(active, data, fallbackLatency) {
     if (!playing(active)) return true;
+    if (Number.isFinite(data.serverTick) && data.serverTick > 0) {
+      if (active.lastServerTick && data.serverTick < active.lastServerTick) return false;
+      active.lastServerTick = data.serverTick;
+    }
     active.failures = 0;
-    active.edges = {};
     active.first = false;
-    active.kind = data.kind;
+    active.launch = null;
+    active.kind = data.kind || active.kind;
     if (data.ticket) active.ticket = data.ticket;
+    if (data.streamUrl) active.streamUrl = data.streamUrl;
+    const ackSeq = Number.isFinite(data.ackSeq) ? data.ackSeq : 0;
+    if (ackSeq > 0) {
+      if (active.edges?.fart && ackSeq >= (active.edgeSeq?.fart || 0)) active.edges.fart = false;
+      if (active.edges?.boost && ackSeq >= (active.edgeSeq?.boost || 0)) active.edges.boost = false;
+    } else if (Number.isFinite(fallbackLatency)) {
+      active.edges = {};
+    }
+    const rawPong = Number.isFinite(data.pongAt) && data.pongAt > 0
+      ? data.pongAt
+      : (Number.isFinite(data.echo) && data.echo > 0 && data.echo !== active.lastEcho ? data.echo : 0);
+    if (rawPong > 0) {
+      active.lastEcho = rawPong;
+      const measured = Math.max(0, Math.min(1200, performance.now() - rawPong));
+      active.lastLatency = active.hasLatency ? active.lastLatency * .75 + measured * .25 : measured;
+      active.hasLatency = true;
+    } else if (!active.hasLatency && Number.isFinite(fallbackLatency)) {
+      active.lastLatency = Math.max(0, Math.min(1200, fallbackLatency));
+    }
+    const latency = active.lastLatency ?? 60;
     if (data.game.arena) active.arena = data.game.arena;
-    else data.game.arena = active.arena;
+    else if (active.arena) data.game.arena = active.arena;
+    if (data.game.modeKey) active.modeKey = data.game.modeKey;
+    else if (active.modeKey) data.game.modeKey = active.modeKey;
+    if (data.game.duration !== undefined) active.duration = data.game.duration;
+    else if (active.duration !== undefined) data.game.duration = active.duration;
+    if (data.game.keepCoat !== undefined) active.keepCoat = data.game.keepCoat;
+    else if (active.keepCoat !== undefined) data.game.keepCoat = active.keepCoat;
+    active.fighterMeta ||= new Map();
     active.shapes ||= new Map();
     for (const fighter of data.game.fighters) {
-      if (!active.shapes.has(fighter.id) && fighter.shape) active.shapes.set(fighter.id, fighter.shape);
-      fighter.shape = active.shapes.get(fighter.id);
+      let meta = active.fighterMeta.get(fighter.id);
+      if (!meta) {
+        meta = {};
+        active.fighterMeta.set(fighter.id, meta);
+      }
+      for (const field of ['name', 'shape', 'team', 'color', 'coat', 'mark', 'bot', 'maxStamina', 'mass', 'rearRadius']) {
+        if (fighter[field] !== undefined) meta[field] = fighter[field];
+        else if (meta[field] !== undefined) fighter[field] = meta[field];
+      }
+      if (fighter.shape) active.shapes.set(fighter.id, fighter.shape);
+      else if (active.shapes.has(fighter.id)) fighter.shape = active.shapes.get(fighter.id);
     }
-    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, data.kind, latency, active.id);
+    if (active === match) OngGame.onlineUpdate(data.game, active.account, data.reward, active.kind, latency, active.id, ackSeq);
     if (!data.game.result) return false;
-    if (active === match) { match = null; if (data.kind !== 'friends') roomId = null; }
-    if (data.kind === 'friends' && roomId === active.id) setTimeout(() => awaitFriendRound(active.id), 1600);
+    if (active === match) { match = null; if (active.kind !== 'friends') roomId = null; }
+    if (active.kind === 'friends' && roomId === active.id) startFriendRoundWatch(active.id);
     detached.delete(active.id);
     return true;
   }
@@ -877,45 +1000,66 @@
     active.retryStreamAt = Infinity;
     const retry = () => {
       active.streamFailures = Math.min(4, (active.streamFailures || 0) + 1);
-      active.retryStreamAt = performance.now() + 1200 * 2 ** (active.streamFailures - 1);
+      active.retryStreamAt = performance.now() + withJitter(Math.min(9600, 1200 * 2 ** (active.streamFailures - 1)));
       active.ticket = null;
+      active.streamUrl = null;
       pollMatch(active);
     };
-    const url = new URL('/api/rooms/' + active.id + '/stream', location.href);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('ticket', active.ticket);
+    const url = new URL(active.streamUrl || ('/api/rooms/' + active.id + '/stream'), location.href);
+    url.protocol = url.protocol === 'https:' || (url.protocol !== 'ws:' && url.protocol !== 'wss:' && location.protocol === 'https:') ? 'wss:' : 'ws:';
+    if (active.ticket && !url.searchParams.has('ticket')) url.searchParams.set('ticket', active.ticket);
     url.searchParams.set('format', 'motion');
     let socket;
     try { socket = new WebSocket(url); }
     catch { retry(); return; }
     const timeout = setTimeout(() => socket.close(), 3500);
-    let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0, previousInput;
-    function send() {
+    let interval, lastMove = 0, lastPacket = performance.now(), openedAt = 0, previousInput = null, carriedSent = false;
+    function send(force = false) {
       if (!playing(active) || performance.now() - lastPacket > 5000) { socket.close(); return; }
       const now = performance.now();
-      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192 || now - lastMove < 24) return;
-      const input = active === match ? OngGame.readInput() : { x: 0, y: 0 };
-      const sameDirection = previousInput && Math.abs(previousInput.x - input.x) < .025 &&
-        Math.abs(previousInput.y - input.y) < .025 &&
-        (Math.hypot(previousInput.x, previousInput.y) > .04) === (Math.hypot(input.x, input.y) > .04);
-      if (sameDirection && !input.fart && !input.boost && now - lastMove < 112) return;
+      if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 8192) return;
+      const peek = active === match ? OngGame.peekInput() : { x: 0, y: 0, spin: false, fart: false, boost: false };
+      const carriedFart = !carriedSent && Boolean(active.edges?.fart);
+      const carriedBoost = !carriedSent && Boolean(active.edges?.boost);
+      const hasEdge = Boolean(peek.fart || peek.boost || carriedFart || carriedBoost);
+      const prevMag = previousInput ? Math.hypot(previousInput.x, previousInput.y) : 0;
+      const currMag = Math.hypot(peek.x, peek.y);
+      const keyRelease = prevMag > .04 && currMag <= .04;
+      const keyPress = prevMag <= .04 && currMag > .04;
+      const dirDelta = previousInput ? Math.hypot(peek.x - previousInput.x, peek.y - previousInput.y) : 99;
+      const urgent = force || hasEdge || keyRelease || keyPress || dirDelta > .35;
+      if (!urgent) {
+        const sameDirection = previousInput && Math.abs(previousInput.x - peek.x) < .025 &&
+          Math.abs(previousInput.y - peek.y) < .025 && (prevMag > .04) === (currMag > .04);
+        if (sameDirection && now - lastMove < 90) return;
+        if (now - lastMove < 33) return;
+      }
+      const seq = ++active.inputSeq;
+      const input = active === match ? OngGame.consumeInput(seq, now) : { x: 0, y: 0, spin: false, fart: false, boost: false };
+      const freshFart = Boolean(input.fart);
+      const freshBoost = Boolean(input.boost);
+      if (carriedFart) input.fart = true;
+      if (carriedBoost) input.boost = true;
+      carriedSent = true;
+      active.edgeSeq ||= { fart: 0, boost: 0 };
+      if (freshFart || carriedFart) { active.edges.fart = true; active.edgeSeq.fart = seq; }
+      if (freshBoost || carriedBoost) { active.edges.boost = true; active.edgeSeq.boost = seq; }
       lastMove = now;
-      previousInput = input;
-      socket.send(JSON.stringify({ ...input, sentAt: now }));
+      previousInput = { x: input.x, y: input.y };
+      socket.send(JSON.stringify({ ...input, seq, sentAt: now }));
     }
-    active.sendMovement = send;
+    active.sendMovement = () => send(false);
     socket.onopen = () => {
       clearTimeout(timeout);
       lastPacket = openedAt = performance.now();
-      send();
-      interval = setInterval(send, 44);
+      send(true);
+      interval = setInterval(() => send(false), 33);
     };
     socket.onmessage = event => {
       lastPacket = performance.now();
       if (openedAt && lastPacket - openedAt > 650) active.streamFailures = 0;
       const data = JSON.parse(event.data);
-      const latency = Number.isFinite(data.echo) ? Math.max(0, performance.now() - data.echo - 30) : 80;
-      if (applySnapshot(active, data, latency)) socket.close();
+      if (applySnapshot(active, data, null)) socket.close();
     };
     socket.onclose = () => {
       clearTimeout(timeout);
@@ -926,25 +1070,47 @@
   }
 
   async function pollMatch(active) {
-    if (!playing(active)) return;
+    if (!playing(active) || active.pollInFlight) return;
+    clearTimeout(active.pollTimer);
+    active.pollTimer = null;
+    active.pollInFlight = true;
     const sentAt = performance.now();
-    const input = active.first || active !== match ? {} : OngGame.readInput();
-    input.compact = !!active.shapes;
+    const isBootstrap = active.first || active !== match;
+    const seq = isBootstrap ? 0 : ++active.inputSeq;
+    const input = isBootstrap ? {} : OngGame.consumeInput(seq, sentAt);
+    input.compact = !!active.shapes?.size;
     input.ticket = active.ticket;
+    if (seq > 0) input.seq = seq;
+    input.sentAt = sentAt;
     if (active.launch) input.launch = active.launch;
-    input.fart ||= active.edges.fart;
-    input.boost ||= active.edges.boost;
+    const freshFart = Boolean(input.fart);
+    const freshBoost = Boolean(input.boost);
+    const carriedFart = Boolean(active.edges?.fart);
+    const carriedBoost = Boolean(active.edges?.boost);
+    if (carriedFart) input.fart = true;
+    if (carriedBoost) input.boost = true;
+    active.edgeSeq ||= { fart: 0, boost: 0 };
+    if ((freshFart || carriedFart) && seq > 0) { active.edges.fart = true; active.edgeSeq.fart = seq; }
+    if ((freshBoost || carriedBoost) && seq > 0) { active.edges.boost = true; active.edgeSeq.boost = seq; }
     try {
       const data = await request('rooms/' + active.id + '/input', input);
       active.launch = null;
-      if (applySnapshot(active, data, performance.now() - sentAt)) return;
-      if (active.ticket && (!active.triedStream || performance.now() >= active.retryStreamAt) && typeof WebSocket === 'function') {
+      if (applySnapshot(active, data, performance.now() - sentAt)) {
+        active.pollInFlight = false;
+        active.sendMovement = null;
+        return;
+      }
+      if ((active.ticket || active.streamUrl) && (!active.triedStream || performance.now() >= active.retryStreamAt) && typeof WebSocket === 'function') {
+        active.pollInFlight = false;
+        active.sendMovement = null;
         startStream(active);
         return;
       }
     } catch (error) {
-      active.edges = { fart: input.fart, boost: input.boost };
+      active.edges = { fart: Boolean(input.fart), boost: Boolean(input.boost) };
       if ([401, 403, 404].includes(error.status) || ++active.failures >= 8) {
+        active.pollInFlight = false;
+        active.sendMovement = null;
         if (active === match) {
           match = null;
           roomId = [401, 403, 404].includes(error.status) ? null : active.id;
@@ -955,8 +1121,21 @@
         return;
       }
     }
-    const cadence = active === match ? 70 : 250;
-    setTimeout(() => pollMatch(active), active.failures ? 200 : Math.max(12, cadence - (performance.now() - sentAt)));
+    active.pollInFlight = false;
+    active.sendMovement = () => {
+      if (!playing(active) || active.pollInFlight) return;
+      const peek = active === match ? OngGame.peekInput() : null;
+      if (peek && (peek.fart || peek.boost)) {
+        clearTimeout(active.pollTimer);
+        active.pollTimer = null;
+        void pollMatch(active);
+      }
+    };
+    const cadence = active === match ? 110 : 350;
+    const wait = active.failures
+      ? backoffDelay(250, active.failures - 1, 8000)
+      : Math.max(16, withJitter(cadence) - (performance.now() - sentAt));
+    active.pollTimer = setTimeout(() => void pollMatch(active), wait);
   }
   window.addEventListener('ong-leave-spectate', () => {
     if (!match) return;
@@ -984,7 +1163,7 @@
     OngGame.endOnline();
     showRooms();
     status(hall ? '' : '正在读取房间…');
-    refresh();
+    refresh(true);
   }
   $('online-button').onclick = () => {
     if (!me) {
@@ -1056,7 +1235,11 @@
       if (error.status !== 401) throw error;
     }
     stopQueueClock();
+    stopFriendRoundWatch();
     me = hall = roomId = null;
+    lobbyEtag = '';
+    lobbyFailures = roomFailures = 0;
+    nextRoomCheck = 0;
     inside = false;
     finding = match = null;
     pendingAfterLogin = null;
@@ -1178,7 +1361,7 @@
     syncFriendsBadge(hall);
     friendsDialog.showModal();
     if (hall) paintFriends();
-    refresh();
+    refresh(true);
     loadFriends();
   }
   function openFriendsDialog() {
@@ -1214,6 +1397,11 @@
     OngAudio.unlock();
     async function poll() {
       if (finding !== ticket || ticket.stopping) return;
+      if (document.hidden) {
+        ticket.pausedHidden = true;
+        return;
+      }
+      ticket.pausedHidden = false;
       ticket.sending = true;
       try {
         const result = await request('matchmaking', { mode, kind, poll: ticket.started });
@@ -1228,7 +1416,7 @@
           else OngGame.notify("大赛需要连接服务器，请重新匹配。");
         } else if (!ticket.stopping) {
           queueNote.textContent = modes[mode].label + ' · 已找到 ' + (result.found || 1) + ' / ' + modes[mode].slots + ' 位玩家';
-          ticket.timer = setTimeout(poll, kind === 'practice' ? 550 : 1050);
+          ticket.timer = setTimeout(poll, withJitter(kind === 'practice' ? 550 : 1050));
         }
       } catch (error) {
         if (!closeQueue(ticket)) return;
@@ -1345,5 +1533,28 @@
       return result.shape;
     }
   };
-  setInterval(refresh, 1400);
+  window.addEventListener('ong-lobby-enter', () => {
+    if (me && inside && !match && !finding) void refresh(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (finding && !finding.stopping && !finding.sending && finding.pausedHidden) {
+      clearTimeout(finding.timer);
+      void finding.poll();
+    }
+    if (friendRoundPaused && !match && roomId) {
+      friendRoundPaused = false;
+      const token = friendRoundToken;
+      void awaitFriendRound(roomId, token);
+    }
+    if (me && inside && !match && !finding) void refresh(false);
+  });
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    const base = lobbyFailures ? Math.min(8000, 1400 * 2 ** Math.min(6, lobbyFailures)) : 1400;
+    refreshTimer = setTimeout(() => {
+      void refresh(false).finally(() => scheduleRefresh());
+    }, withJitter(base));
+  }
+  scheduleRefresh();
 })();

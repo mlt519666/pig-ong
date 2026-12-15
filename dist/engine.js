@@ -283,10 +283,17 @@
     return { ...base, clay: contourSamples.map(angle => Math.round(contour(angle) * 10) / 10) };
   }
 
+  function nextEffectId(game) {
+    if (!game) return 0;
+    const id = game.nextEffectId || 1;
+    game.nextEffectId = id + 1;
+    return id;
+  }
+
   function create(profile, bracket = 0, arena = arenas[0], random = Math.random) {
     const { stamina } = stats(profile);
     const game = {
-      time: 0, duration: null, result: null, effects: [], arena,
+      time: 0, duration: null, result: null, effects: [], nextEffectId: 1, arena,
       player: pig(-87, Math.PI, { ...profile.shape },
         stamina, Math.max(1, weight(profile))),
       bot: pig(87, 0, botShape({ length: 1.04, width: 1.03, curl: 1.5, color: '#f4cd79' }, random),
@@ -336,7 +343,7 @@
     });
     keepApart(fighters, 12);
     const game = {
-      fighters, time: 0, duration: null, result: null, effects: [], modeKey,
+      fighters, time: 0, duration: null, result: null, effects: [], nextEffectId: 1, modeKey,
       arena: { ...arena, widthScale, size: count === 2 ? 1.15 : count <= 6 ? 1.43 : 1.64 }
     };
     applyMatchCoats(game, preserveAppearance ? 'friends' : undefined);
@@ -392,24 +399,74 @@
     p.gait = (p.gait || 0) + Math.hypot(p.vx, p.vy) * dt / 15;
   }
 
-  function predictMotion(p, input, elapsed) {
-    const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
-    while (elapsed > 1e-7) {
-      const dt = Math.min(STEP, elapsed);
-      p.boost = Math.max(0, p.boost - dt);
-      p.a += turnRate(p, input, x, y, magnitude, dt) * dt;
-      if (!p.stun && magnitude > .04 && p.stamina > 0 && !p.exhausted) drive(p, x, y, magnitude, dt);
-      glide(p, dt);
-      elapsed -= dt;
+  function stepPredictedPig(p, input, dt, simTime) {
+    if (input.boost && !p.stun && p.stamina > 0 && !p.exhausted && !p.boostWait) {
+      p.boost = SPIN_SECONDS;
+      p.boostWait = SPIN_SECONDS + SPIN_COOLDOWN;
     }
+    if (input.fart && p.fart && !p.stun && !p.exhausted && p.stamina > 0) {
+      p.fart = false;
+    }
+    const protectedTime = Number.isFinite(simTime)
+      ? clamp((p.frenzyUntil || 0) - simTime, 0, dt)
+      : 0;
+    const hadTrail = Array.isArray(p.trail);
+    if (!hadTrail) p.trail = [];
+    steer(p, input, dt, dt - protectedTime);
+    if (!hadTrail) delete p.trail;
+    p.stun = p.stun > dt + 1e-9 ? p.stun - dt : 0;
+  }
+
+  function predictPlayerStep(p, input = {}, elapsed = STEP, context = null) {
+    if (!p || !Number.isFinite(elapsed) || elapsed <= 1e-9) return p;
+    const ctrl = input || {};
+    let simTime = Number.isFinite(context?.time)
+      ? context.time
+      : (Number.isFinite(p._simTime) ? p._simTime : null);
+    if (context?.accumulate) {
+      p._predAcc = (p._predAcc || 0) + elapsed;
+      let stepped = false;
+      while (p._predAcc >= STEP - 1e-9) {
+        stepPredictedPig(p, ctrl, STEP, simTime);
+        if (simTime !== null) simTime += STEP;
+        p._predAcc = Math.max(0, p._predAcc - STEP);
+        stepped = true;
+      }
+      if (!stepped && (ctrl.boost || ctrl.fart)) {
+        if (ctrl.boost && !p.stun && p.stamina > 0 && !p.exhausted && !p.boostWait) {
+          p.boost = SPIN_SECONDS;
+          p.boostWait = SPIN_SECONDS + SPIN_COOLDOWN;
+        }
+        if (ctrl.fart && p.fart && !p.stun && !p.exhausted && p.stamina > 0) {
+          p.fart = false;
+        }
+      }
+    } else {
+      let remaining = elapsed;
+      while (remaining > 1e-7) {
+        const dt = remaining >= STEP - 1e-9 ? STEP : remaining;
+        stepPredictedPig(p, ctrl, dt, simTime);
+        if (simTime !== null) simTime += dt;
+        remaining -= dt;
+      }
+    }
+    if (simTime !== null) {
+      p._simTime = simTime;
+      if (context && typeof context === 'object') context.time = simTime;
+    }
+    return p;
+  }
+
+  function predictMotion(p, input, elapsed, context) {
+    return predictPlayerStep(p, input, elapsed, context);
   }
 
   function steer(p, input, dt, staminaCost) {
-    p.hit = Math.max(0, p.hit - dt);
-    p.wobble *= Math.exp(-7 * dt);
+    p.hit = Math.max(0, (p.hit || 0) - dt);
+    p.wobble = (p.wobble || 0) * Math.exp(-7 * dt);
     p.impact = (p.impact || 0) * Math.exp(-6 * dt);
-    p.boost = Math.max(0, p.boost - dt);
-    p.boostWait = Math.max(0, p.boostWait - dt);
+    p.boost = Math.max(0, (p.boost || 0) - dt);
+    p.boostWait = Math.max(0, (p.boostWait || 0) - dt);
     const x = input.x || 0, y = input.y || 0, magnitude = Math.hypot(x, y);
     p.turn = turnRate(p, input, x, y, magnitude, dt);
     const moving = !p.stun && !p.exhausted && p.stamina > 0 && magnitude > .04;
@@ -428,10 +485,11 @@
       p.vx = p.vy = 0;
     }
     if (!moving && !p.stun && (magnitude <= .04 || p.exhausted)) {
-      p.idle += dt;
+      p.idle = (p.idle || 0) + dt;
       if (p.idle >= .7) {
-        p.stamina = Math.min(p.maxStamina, p.stamina + dt * 1.3);
-        if (p.stamina >= Math.min(2.2, p.maxStamina)) p.exhausted = false;
+        const cap = p.maxStamina || p.stamina || 0;
+        p.stamina = Math.min(cap, p.stamina + dt * 1.3);
+        if (p.stamina >= Math.min(2.2, cap)) p.exhausted = false;
       }
     } else p.idle = 0;
     glide(p, dt);
@@ -441,12 +499,12 @@
     } else if (p.trail.length) p.trail.shift();
   }
 
-  function fart(p, opponents, effects) {
+  function fart(p, opponents, effects, game) {
     if (!p.fart || p.stun) return;
     p.fart = false;
     const rear = parts(p)[2];
     const a = p.a + Math.PI;
-    const effect = { kind: 'fart', x: rear.x, y: rear.y, a, life: .68, max: .68 };
+    const effect = { ...(game ? { id: nextEffectId(game) } : {}), kind: 'fart', x: rear.x, y: rear.y, a, life: .68, max: .68 };
     effects.push(effect);
     for (const q of opponents) {
       const hits = parts(q).some((part) => {
@@ -479,7 +537,7 @@
       const headingX = Math.cos(attacker.a), headingY = Math.sin(attacker.a);
       attacker.rearFlex = { at: game.time, side: nx * headingY - ny * headingX,
         along: -nx * headingX - ny * headingY, strength: strength * .76 };
-      game.effects.push({ kind: 'hit', x: attacker.x + point.x, y: attacker.y + point.y,
+      game.effects.push({ id: nextEffectId(game), kind: 'hit', x: attacker.x + point.x, y: attacker.y + point.y,
         life: .49, max: .49 });
     };
     // Pick rear strikes before the constraint solver removes inward velocity at body contacts.
@@ -603,7 +661,7 @@
         p.boost = SPIN_SECONDS;
         p.boostWait = SPIN_SECONDS + SPIN_COOLDOWN;
       }
-      if (input.fart && !p.exhausted && p.stamina > 0) fart(p, foes, game.effects);
+      if (input.fart && !p.exhausted && p.stamina > 0) fart(p, foes, game.effects, game);
     }
     for (const { p, input } of controls) {
       const protectedTime = clamp((p.frenzyUntil || 0) - (game.time - dt), 0, dt);
@@ -651,6 +709,6 @@
   }
 
   globalThis.OngEngine = { R, STEP, STUN_SECONDS, SPIN_SECONDS, SPIN_COOLDOWN, SCULPT_POINTS, DEFAULT_SHAPE, OUTFITS, CROWNS, MODES, COLORS, COATS, MARKS, WEIGHT_FLOOR,
-    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, update, updateMatch, nextArena, outside,
+    clamp, angle, distance, stats, weight, cupWear, parts, create, createMatch, predictMotion, predictPlayerStep, update, updateMatch, nextArena, outside,
     rearContour, rearOffset, validOutline, eligibleForFrenzy, frenzyActive, PIG_SCALE, cheekNotch, tailPosition, footprint, keepApart, tailsToTuck, applyMatchCoats, rumpSpring };
 })();

@@ -11,17 +11,27 @@ const { ONG_LIVE_ORIGIN: origin, ONG_LIVE_CONTROL: control, ONG_ECS_LIVE_KEY: ke
 if (!origin || !control || !key || key.length < 32 || !filename) throw Error('Configure the ECS Live service.');
 
 const roomLife = 90 * 60_000;
+const doneRoomRetention = 15_000;
+const checkpointInterval = 6000;
 const tokenPattern = /^[a-f0-9]{64}$/;
 const route = /^\/api\/rooms\/([a-f0-9]{24})\/(input|stream|leave|pause)$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const fault = (status, message) => Object.assign(new Error(message), { status });
 const db = new DatabaseSync(filename);
 db.exec(`PRAGMA journal_mode=WAL;
+  PRAGMA synchronous=NORMAL;
+  PRAGMA busy_timeout=2000;
   CREATE TABLE IF NOT EXISTS live_checkpoint (id TEXT PRIMARY KEY, at INTEGER NOT NULL, room TEXT NOT NULL, pending INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS live_checkpoint_gc ON live_checkpoint(pending, at);
   CREATE TABLE IF NOT EXISTS live_leave (room_id TEXT NOT NULL, account_id TEXT NOT NULL, PRIMARY KEY(room_id,account_id));`);
 const readCheckpoint = db.prepare('SELECT room FROM live_checkpoint WHERE id=?');
 const writeCheckpoint = db.prepare(`INSERT INTO live_checkpoint VALUES (?,?,?,?) ON CONFLICT(id)
   DO UPDATE SET at=excluded.at,room=excluded.room,pending=excluded.pending`);
+const readPendingCheckpoints = db.prepare('SELECT room FROM live_checkpoint WHERE pending=1');
+const pruneCheckpoints = db.prepare('DELETE FROM live_checkpoint WHERE pending=0 AND at<?');
+const insertLeave = db.prepare('INSERT OR IGNORE INTO live_leave VALUES (?,?)');
+const selectLeaves = db.prepare('SELECT * FROM live_leave LIMIT 16');
+const deleteLeave = db.prepare('DELETE FROM live_leave WHERE room_id=? AND account_id=?');
 
 async function callControl(action, id, value, token = '') {
   const at = String(Date.now());
@@ -47,6 +57,7 @@ class GuangzhouRoom extends LiveRoom {
     if (!room.done) this.room.state.inputs = {};
     globalThis.OngEngine.applyMatchCoats(room.state.game, room.kind);
     this.checkpointAt = Date.now();
+    this.checkpointInterval = checkpointInterval;
   }
 
   save() {
@@ -57,6 +68,7 @@ class GuangzhouRoom extends LiveRoom {
   async sync(room, now) {
     if (room.done) return;
     if (room.state.game.result) {
+      if (!this.resultAt) this.resultAt = now;
       if (!this.settling && now >= (this.retryAt || 0)) {
         this.save();
         this.settling = callControl('settle', room.id, room.state).then(({ rewards }) => {
@@ -69,7 +81,7 @@ class GuangzhouRoom extends LiveRoom {
           console.warn('Settlement pending', room.id, error.status || error.name);
         }).finally(() => { this.settling = null; });
       }
-    } else if (now - this.checkpointAt >= 2000) {
+    } else if (now - this.checkpointAt >= checkpointInterval) {
       this.checkpointAt = now;
       this.save();
     }
@@ -89,33 +101,39 @@ setInterval(() => {
 }, 30_000).unref();
 const storeRoom = room => {
   const previous = rooms.get(room.id);
-  if (previous && previous.room.createdAt !== room.createdAt && previous.room.done) {
-    for (const socket of previous.sockets.keys()) socket.close(1000, 'next round');
-    clearInterval(previous.timer);
+  if (previous && previous.room.createdAt !== room.createdAt && (previous.room.done || !previous.sockets.size)) {
+    previous.stop();
     rooms.delete(room.id);
   }
   if (!rooms.has(room.id)) rooms.set(room.id, new GuangzhouRoom(room));
   return rooms.get(room.id);
 };
-for (const entry of db.prepare('SELECT room FROM live_checkpoint WHERE pending=1').iterate()) storeRoom(JSON.parse(entry.room));
+for (const entry of readPendingCheckpoints.iterate()) storeRoom(JSON.parse(entry.room));
 
 let retryLeaves = false;
 setInterval(async () => {
   const now = Date.now();
   for (const [id, room] of rooms) {
     if (room.room.state.game.result && !room.room.done) await room.sync(room.room, now);
-    if (!room.sockets.size && !room.settling && now - room.room.createdAt > roomLife) rooms.delete(id);
+    const doneExpired = room.room.done && now - (room.finishedAt || room.resultAt || room.room.createdAt) > doneRoomRetention;
+    if (!room.sockets.size && !room.settling && (doneExpired || now - room.room.createdAt > roomLife)) {
+      room.stop();
+      rooms.delete(id);
+    }
   }
-  for (const [id, grant] of grants) if (grant.until <= now) grants.delete(id);
-  db.prepare('DELETE FROM live_checkpoint WHERE pending=0 AND at<?').run(now - roomLife * 2);
+  for (const [id, grant] of grants) if (grant.until <= now || !rooms.has(grant.room.room.id)) grants.delete(id);
+  pruneCheckpoints.run(now - roomLife * 2);
   if (retryLeaves) return;
   retryLeaves = true;
   try {
-    for (const item of db.prepare('SELECT * FROM live_leave LIMIT 16').all()) {
-      try {
-        await callControl('leave', item.room_id, { accountId: item.account_id });
-        db.prepare('DELETE FROM live_leave WHERE room_id=? AND account_id=?').run(item.room_id, item.account_id);
-      } catch { /* Keep the request until the account service acknowledges it. */ }
+    const batch = selectLeaves.all();
+    for (let i = 0; i < batch.length; i += 4) {
+      await Promise.allSettled(batch.slice(i, i + 4).map(async item => {
+        try {
+          await callControl('leave', item.room_id, { accountId: item.account_id });
+          deleteLeave.run(item.room_id, item.account_id);
+        } catch { /* Keep the request until the account service acknowledges it. */ }
+      }));
     }
   } finally { retryLeaves = false; }
 }, 1500).unref();
@@ -150,7 +168,7 @@ async function authorize(req, id, launch) {
       id, kind: data.kind, createdAt: data.createdAt, done: data.done, state: data.state
     } : saved);
     const grant = { room, grantKey, accountId: data.accountId,
-      until: Math.min(data.expiresAt, data.createdAt + roomLife, Date.now() + 120_000) };
+      until: Math.min(data.expiresAt, data.createdAt + roomLife) };
     grants.set(grantKey, grant);
     return grant;
   })().finally(() => initial.delete(grantKey)));
@@ -158,20 +176,30 @@ async function authorize(req, id, launch) {
 }
 
 function issueTicket(grant) {
-  const payload = grant.accountId + '.' + Math.min(grant.until, Date.now() + 20_000);
+  const payload = grant.accountId + '.' + Math.min(grant.until, Date.now() + 60_000);
   const signature = createHmac('sha256', key).update('socket:' + grant.grantKey + ':' + payload).digest('hex');
   return payload + '.' + signature;
 }
 
-function verifyTicket(req, id, ticket) {
+async function verifyTicket(req, id, ticket) {
   const { grantKey } = credentials(req, id);
-  const grant = grants.get(grantKey);
-  const fields = /^([a-f0-9]{24}\.\d{13})\.([a-f0-9]{64})$/.exec(ticket || '');
-  if (!grant || !fields || !fields[1].startsWith(grant.accountId + '.') ||
-      Math.min(grant.until, Number(fields[1].split('.')[1])) <= Date.now()) throw fault(401, '对战连接凭据已过期。');
-  const signature = createHmac('sha256', key).update('socket:' + grantKey + ':' + fields[1]).digest();
-  if (!timingSafeEqual(signature, Buffer.from(fields[2], 'hex'))) throw fault(401, '对战连接凭据无效。');
-  return grant;
+  const fields = /^([a-f0-9]{24})\.(\d{13})\.([a-f0-9]{64})$/.exec(ticket || '');
+  if (!fields) throw fault(401, '对战连接凭据无效。');
+  const accountId = fields[1], expires = Number(fields[2]), payload = accountId + '.' + fields[2];
+  if (expires <= Date.now()) throw fault(401, '对战连接凭据已过期。');
+  const signature = createHmac('sha256', key).update('socket:' + grantKey + ':' + payload).digest();
+  if (!timingSafeEqual(signature, Buffer.from(fields[3], 'hex'))) throw fault(401, '对战连接凭据无效。');
+  const cached = grants.get(grantKey);
+  if (cached && cached.accountId === accountId && cached.until > Date.now() && !cached.room.room.done) return cached;
+  const loaded = rooms.get(id);
+  if (loaded && !loaded.room.done && loaded.room.state.game.fighters.some(pig => pig.id === accountId && !pig.bot)) {
+    const grant = { room: loaded, grantKey, accountId, until: Math.min(loaded.room.createdAt + roomLife, Math.max(expires, Date.now() + 60_000)) };
+    grants.set(grantKey, grant);
+    return grant;
+  }
+  const authorized = await authorize(req, id);
+  if (authorized.accountId !== accountId) throw fault(401, '对战连接凭据无效。');
+  return authorized;
 }
 
 function location(req) {
@@ -214,7 +242,7 @@ const server = createServer(async (req, res) => {
     live.update(room, accountId, body, action, now);
     await live.sync(room, now);
     if (action === 'leave') {
-      db.prepare('INSERT OR IGNORE INTO live_leave VALUES (?,?)').run(id, accountId);
+      insertLeave.run(id, accountId);
       live.save();
       return json(res, 200, { ok: true });
     }
@@ -226,12 +254,14 @@ const server = createServer(async (req, res) => {
   }
 });
 
+server.on('connection', socket => socket.setNoDelay?.(true));
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
-server.on('upgrade', (req, socket, head) => {
+server.on('upgrade', async (req, socket, head) => {
+  socket.setNoDelay?.(true);
   try {
     const { id, action, url } = location(req);
     if (action !== 'stream') throw fault(404, '找不到房间操作。');
-    const { room: live, accountId } = verifyTicket(req, id, url.searchParams.get('ticket'));
+    const { room: live, accountId } = await verifyTicket(req, id, url.searchParams.get('ticket'));
     const room = live.room;
     if (room.done) throw fault(409, '比赛已结束。');
     const motion = url.searchParams.get('format') === 'motion';

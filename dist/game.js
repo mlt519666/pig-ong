@@ -107,7 +107,10 @@
     graphics ||= import('./arena3d.js').catch(() => null);
     return graphics;
   }
-  let prediction = null, correctionX = 0, correctionY = 0, correctionA = 0;
+  let prediction = null, renderOffsetX = 0, renderOffsetY = 0, renderOffsetA = 0;
+  const pendingInputs = [];
+  const MAX_PENDING_INPUTS = 90;
+  let lastAckSeq = 0, prevSnapshotTime = 0;
   let cupActive = false, resultAt = 0, nextCheer = 0;
   const heardEffects = new Map();
   const onlineEffects = new Map();
@@ -888,37 +891,139 @@
       y: clamp((stickPointer ? stickY : swipe?.y || 0) + y, -1, 1) };
   }
 
+  function peekInput() {
+    return { ...heldInput(), spin: false, fart: wantFart, boost: wantBoost };
+  }
+
   function readInput() {
     const input = { ...heldInput(), fart: wantFart, boost: wantBoost };
     wantFart = wantBoost = false;
     return input;
   }
 
-  function correctPrediction(pig, joining, latency) {
-    const target = { ...pig }, input = heldInput();
-    const contact = game.time - Math.max(pig.rearKick?.at ?? -1, pig.contactAt ?? -1) < .13;
-    OngEngine.predictMotion(target, input, contact ? 0 : Math.min(.13, .024 + latency / 2000));
-    if (joining || !prediction) {
-      prediction = target;
-      correctionX = correctionY = correctionA = 0;
-      return;
+  function consumeInput(seq, now = performance.now()) {
+    const input = { ...readInput(), spin: false };
+    if (seq > 0) {
+      pendingInputs.push({ seq, x: input.x, y: input.y, spin: false,
+        fart: input.fart, boost: input.boost, sentAt: now, dt: 0 });
+      if (pendingInputs.length > MAX_PENDING_INPUTS) pendingInputs.shift();
     }
-    correctionX = target.x - prediction.x;
-    correctionY = target.y - prediction.y;
-    correctionA = OngEngine.angle(target.a - prediction.a);
-    if (pig.rearKick?.at !== prediction.rearKick?.at || (!!pig.stun && !prediction.stun)) {
-      prediction.vx = pig.vx;
-      prediction.vy = pig.vy;
+    if (phase === 'active' && mode === 'online' && prediction && !game.player.out && !game.paused) {
+      if (input.boost && !prediction.stun && prediction.stamina > 0 && !prediction.exhausted && !prediction.boostWait) {
+        prediction.boost = OngEngine.SPIN_SECONDS;
+        prediction.boostWait = OngEngine.SPIN_SECONDS + OngEngine.SPIN_COOLDOWN;
+      }
+      if (input.fart && prediction.fart && !prediction.stun && !prediction.exhausted && prediction.stamina > 0) {
+        prediction.fart = false;
+      }
     }
-    prediction.rearKick = pig.rearKick;
-    prediction.stamina = pig.stamina;
-    prediction.exhausted = pig.exhausted;
-    prediction.stun = pig.stun;
-    prediction.boost = pig.boost;
-
+    return input;
   }
 
-  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '') {
+  function clonePredictionPig(pig, simTime) {
+    return {
+      ...pig,
+      trail: Array.isArray(pig.trail) ? pig.trail.map(pt => ({ x: pt.x, y: pt.y })) : [],
+      _predAcc: 0,
+      _simTime: simTime
+    };
+  }
+
+  function reconcilePrediction(pig, joining, latency, ackSeq = 0, snapshotTime = game.time) {
+    if (joining || !prediction) {
+      pendingInputs.length = 0;
+      lastAckSeq = ackSeq || 0;
+      prevSnapshotTime = snapshotTime;
+      prediction = clonePredictionPig(pig, snapshotTime);
+      renderOffsetX = renderOffsetY = renderOffsetA = 0;
+      return;
+    }
+    const prevX = prediction.x + renderOffsetX;
+    const prevY = prediction.y + renderOffsetY;
+    const prevA = prediction.a + renderOffsetA;
+    const srvDt = prevSnapshotTime > 0 ? clamp(snapshotTime - prevSnapshotTime, 0, .35) : 0;
+    prevSnapshotTime = snapshotTime;
+    let rem = srvDt;
+    if (ackSeq > 0) {
+      if (ackSeq > lastAckSeq) {
+        let droppedRem = 0;
+        while (pendingInputs.length && pendingInputs[0].seq < ackSeq) {
+          droppedRem += pendingInputs[0].dt;
+          pendingInputs.shift();
+        }
+        lastAckSeq = ackSeq;
+        rem = Math.max(0, srvDt - droppedRem);
+      }
+      for (const entry of pendingInputs) {
+        if (entry.seq <= lastAckSeq) {
+          entry.boost = false;
+          entry.fart = false;
+        } else break;
+      }
+    }
+    while (rem > 1e-6 && pendingInputs.length) {
+      const head = pendingInputs[0];
+      if (head.dt > rem) {
+        head.dt -= rem;
+        rem = 0;
+        break;
+      }
+      rem -= head.dt;
+      head.dt = 0;
+      const hasUnackedEdge = head.seq > lastAckSeq && (head.boost || head.fart);
+      if (pendingInputs.length > 1 && !hasUnackedEdge) {
+        pendingInputs.shift();
+      } else {
+        if (!hasUnackedEdge) break;
+        for (let i = 1; i < pendingInputs.length && rem > 1e-6; i++) {
+          const nextEntry = pendingInputs[i];
+          if (nextEntry.dt > rem) {
+            nextEntry.dt -= rem;
+            rem = 0;
+            break;
+          }
+          rem -= nextEntry.dt;
+          nextEntry.dt = 0;
+        }
+        break;
+      }
+    }
+    const maxReplay = clamp((Number.isFinite(latency) ? latency : 80) / 1000 + .14, .06, .32);
+    let totalDt = 0;
+    for (const entry of pendingInputs) totalDt += entry.dt;
+    while (totalDt > maxReplay && pendingInputs.length) {
+      const excess = totalDt - maxReplay;
+      if (pendingInputs[0].dt > excess) {
+        pendingInputs[0].dt -= excess;
+        totalDt = maxReplay;
+        break;
+      }
+      totalDt -= pendingInputs[0].dt;
+      if (pendingInputs.length > 1) pendingInputs.shift();
+      else { pendingInputs[0].dt = 0; break; }
+    }
+    const next = clonePredictionPig(pig, snapshotTime);
+    const ctx = { time: snapshotTime, accumulate: true };
+    for (const entry of pendingInputs) {
+      const stepInput = entry.seq > lastAckSeq
+        ? entry
+        : { x: entry.x, y: entry.y, spin: entry.spin, fart: false, boost: false };
+      if (entry.dt > 1e-7 || stepInput.boost || stepInput.fart) {
+        OngEngine.predictPlayerStep(next, stepInput, entry.dt, ctx);
+      }
+    }
+    prediction = next;
+    const dx = prevX - prediction.x, dy = prevY - prediction.y;
+    if (Math.hypot(dx, dy) > 140) {
+      renderOffsetX = renderOffsetY = renderOffsetA = 0;
+    } else {
+      renderOffsetX = dx;
+      renderOffsetY = dy;
+      renderOffsetA = OngEngine.angle(prevA - prediction.a);
+    }
+  }
+
+  function onlineUpdate(snapshot, account, reward = 0, kind = 'friends', latency = 100, roomId = '', ackSeq = 0) {
     const joining = mode !== 'online' || phase !== 'active';
     const now = performance.now();
     if (!joining && snapshot.time < game.time) return;
@@ -942,9 +1047,11 @@
       packetJitter = 0;
       visualAt = now;
     }
-    for (const effect of [...snapshot.effects, ...(snapshot.cues || [])]) {
+    for (const effect of [...(snapshot.effects || []), ...(snapshot.cues || [])]) {
       const at = effect.at ?? Math.round((snapshot.time - effect.max + effect.life) / OngEngine.STEP) * OngEngine.STEP;
-      const key = [effect.kind, at, effect.x, effect.y].join(':');
+      const key = effect.id != null
+        ? 'id:' + effect.id
+        : [effect.kind, Math.round(at / OngEngine.STEP), Math.round(effect.x * 10), Math.round(effect.y * 10)].join(':');
       if (!onlineEffects.has(key)) onlineEffects.set(key, { ...effect, at });
     }
     for (const [key, effect] of onlineEffects) {
@@ -965,7 +1072,7 @@
     const wasPaused = game.paused;
     game = attachMatch(snapshot, account.id);
     if (game.paused && !wasPaused) resetInput();
-    correctPrediction(game.player, joining, latency);
+    reconcilePrediction(game.player, joining, latency, ackSeq, snapshot.time);
     if (joining) {
       hasEnteredLobby = true;
       setSkillEditing(false);
@@ -1088,12 +1195,16 @@
     const elapsed = Math.min(.06, Math.max(0, (now - visualAt) / 1000));
     visualAt = now;
     const sincePacket = Math.max(0, (now - lastPacketAt) / 1000);
-    const delay = clamp(.075 + packetJitter * .00125, .075, .24);
+    const delay = clamp(.045 + packetJitter * .0012, .045, .15);
     const target = newest.time + Math.min(sincePacket, delay + freeGlideLead) - delay;
-    const correction = clamp((target - visualClock) * 4, -.45, 1.05);
-    // Recover gradually after a slow render or late packet instead of skipping across a collision.
-    const advance = Math.min(.045, elapsed * (1 + correction));
-    visualClock = Math.min(newest.time + freeGlideLead, visualClock + advance);
+    if (Math.abs(target - visualClock) > .35) {
+      visualClock = target;
+    } else {
+      const correction = clamp((target - visualClock) * 4, -.45, 1.05);
+      // Recover gradually after a slow render or late packet instead of skipping across a collision.
+      const advance = Math.min(.045, elapsed * (1 + correction));
+      visualClock = Math.min(newest.time + freeGlideLead, visualClock + advance);
+    }
     while (snapshots.length > 2 && snapshots[1].time <= visualClock) snapshots.shift();
     const before = snapshots[0], after = snapshots[1] || before;
     const duration = after.time - before.time;
@@ -1101,8 +1212,16 @@
     const extra = clamp(visualClock - after.time, 0, freeGlideLead);
     const fighters = game.fighters.map(p => {
       if (p.id === game.self && prediction && !p.out) {
-        return { ...p, x: prediction.x, y: prediction.y, a: prediction.a,
-          vx: prediction.vx, vy: prediction.vy, gait: prediction.gait };
+        return { ...p,
+          x: prediction.x + renderOffsetX,
+          y: prediction.y + renderOffsetY,
+          a: prediction.a + renderOffsetA,
+          vx: prediction.vx, vy: prediction.vy,
+          boost: prediction.boost, boostWait: prediction.boostWait,
+          stamina: prediction.stamina, exhausted: prediction.exhausted,
+          stun: prediction.stun, fart: prediction.fart,
+          gait: prediction.gait, turn: prediction.turn,
+          trail: prediction.trail?.length ? prediction.trail : p.trail };
       }
       const from = before.fighters.get(p.id) || p, to = after.fighters.get(p.id) || p;
       const collision = to.rearKick?.at !== from.rearKick?.at || to.contactAt !== from.contactAt;
@@ -1116,21 +1235,6 @@
         impact: from.impact + (to.impact - from.impact) * blend,
         gait: from.gait + (to.gait - from.gait) * blend };
     });
-    // Keep remote poses on their recorded paths. Correct the locally predicted pig at contact.
-    OngEngine.keepApart(fighters.filter(p => !p.out), 10, undefined, game.self);
-    const self = fighters.find(p => p.id === game.self);
-    if (prediction && self && !self.out && !game.paused) {
-      const dx = self.x - prediction.x, dy = self.y - prediction.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance > .015) {
-        const nx = dx / distance, ny = dy / distance;
-        const inwardSpeed = Math.min(0, prediction.vx * nx + prediction.vy * ny);
-        const inwardCorrection = Math.min(0, correctionX * nx + correctionY * ny);
-        prediction.x = self.x; prediction.y = self.y;
-        prediction.vx -= inwardSpeed * nx; prediction.vy -= inwardSpeed * ny;
-        correctionX -= inwardCorrection * nx; correctionY -= inwardCorrection * ny;
-      }
-    }
     const effects = effectsAt(visualClock);
     return { ...game, visualTime: visualClock, fighters, effects };
   }
@@ -1139,17 +1243,20 @@
     const delta = last ? Math.min(.06, (now - last) / 1000) : 0;
     last = now;
     if (phase === 'active' && mode === 'online' && prediction && !game.player.out && !game.paused) {
-      OngEngine.predictMotion(prediction, heldInput(), delta);
-      const ease = 1 - Math.exp(-9 * delta);
-      const shiftX = clamp(correctionX * ease, -175 * delta, 175 * delta);
-      const shiftY = clamp(correctionY * ease, -175 * delta, 175 * delta);
-      const turn = clamp(correctionA * ease, -5 * delta, 5 * delta);
-      prediction.x += shiftX;
-      prediction.y += shiftY;
-      prediction.a += turn;
-      correctionX -= shiftX;
-      correctionY -= shiftY;
-      correctionA -= turn;
+      const liveInput = heldInput();
+      OngEngine.predictPlayerStep(prediction, liveInput, delta, {
+        time: prediction._simTime ?? game.time,
+        accumulate: true
+      });
+      const tail = pendingInputs.at(-1);
+      if (tail) tail.dt = Math.min(.25, tail.dt + delta);
+      const decay = Math.exp(-16 * delta);
+      renderOffsetX *= decay;
+      renderOffsetY *= decay;
+      renderOffsetA *= decay;
+      if (Math.abs(renderOffsetX) < .05) renderOffsetX = 0;
+      if (Math.abs(renderOffsetY) < .05) renderOffsetY = 0;
+      if (Math.abs(renderOffsetA) < .002) renderOffsetA = 0;
     }
     if (phase === 'active') {
       accumulator += mode === 'online' ? 0 : delta;
@@ -1183,19 +1290,20 @@
     if (phase === 'active' && (now >= nextHud || !lastHud)) {
       nextHud = now + 50;
       const p = game.player, q = game.bot;
+      const pState = (mode === 'online' && prediction && !p.out) ? prediction : p;
       stagePanel.classList.toggle('is-playing', !p.out);
       if (p.out && !editingSkills) releaseStick();
       const t = Math.floor(game.time);
-      const pBar = Math.round(100 * p.stamina / (p.maxStamina || 1));
+      const pBar = Math.round(100 * pState.stamina / (p.maxStamina || 1));
       const qBar = Math.round(100 * q.stamina / q.maxStamina);
-      const label = p.stun ? '眩晕' : !p.fart ? '已用' : p.exhausted ? '恢复中' : 'F';
+      const label = pState.stun ? '眩晕' : !pState.fart ? '已用' : pState.exhausted ? '恢复中' : 'F';
       const opponents = game.fighters.filter(other => other.team !== p.team && !other.out).length;
-      const isSpinning = !editingSkills && p.boost > .001;
-      const cooldown = !isSpinning && p.boostWait > .001 ? p.boostWait : 0;
+      const isSpinning = !editingSkills && pState.boost > .001;
+      const cooldown = !isSpinning && pState.boostWait > .001 ? pState.boostWait : 0;
       const spin = $('spin');
       const clock = spin.querySelector('.spin-clock');
       if (isSpinning) {
-        const activeDeg = Math.round(clamp(p.boost / OngEngine.SPIN_SECONDS, 0, 1) * 360) + 'deg';
+        const activeDeg = Math.round(clamp(pState.boost / OngEngine.SPIN_SECONDS, 0, 1) * 360) + 'deg';
         spin.style.setProperty('--active-sweep', activeDeg);
       } else {
         spin.style.removeProperty('--active-sweep');
@@ -1213,19 +1321,19 @@
         spin.style.removeProperty('--cooldown-sweep');
       }
       spin.classList.toggle('is-cooling', !clock.hidden);
-      if (!editingSkills && !p.out && prevBoostWait > .001 && p.boostWait <= .001) {
+      if (!editingSkills && !p.out && prevBoostWait > .001 && pState.boostWait <= .001) {
         clearTimeout(readyPopTimer);
         spin.classList.remove('is-ready-pop');
         void spin.offsetWidth;
         spin.classList.add('is-ready-pop');
         readyPopTimer = setTimeout(() => spin.classList.remove('is-ready-pop'), 450);
       }
-      prevBoostWait = p.boostWait || 0;
-      spin.disabled = !editingSkills && (p.out || p.boostWait > .001 || !!p.stun || p.exhausted);
+      prevBoostWait = pState.boostWait || 0;
+      spin.disabled = !editingSkills && (p.out || pState.boostWait > .001 || !!pState.stun || pState.exhausted);
       const fartBtn = $('fart');
       if (fartBtn) {
-        fartBtn.classList.toggle('is-used', !editingSkills && !p.fart);
-        fartBtn.classList.toggle('is-stunned', !editingSkills && Boolean(p.stun));
+        fartBtn.classList.toggle('is-used', !editingSkills && !pState.fart);
+        fartBtn.classList.toggle('is-stunned', !editingSkills && Boolean(pState.stun));
       }
       $('timer')?.classList.toggle('is-hurry', game.duration !== null && game.duration - game.time <= 10);
       const hud = [t, pBar, qBar, label, opponents, p.out].join('|');
@@ -1235,7 +1343,7 @@
         $('player-bar').style.width = pBar + '%';
         $('bot-bar').style.width = qBar + '%';
         $('fart-label').textContent = label;
-        $('fart').disabled = !editingSkills && (phase !== 'active' || p.out || !p.fart || !!p.stun || p.exhausted);
+        $('fart').disabled = !editingSkills && (phase !== 'active' || p.out || !pState.fart || !!pState.stun || pState.exhausted);
         if (game.modeKey) $('bot-name').textContent = '对方在场 ' + opponents;
         $('leave-spectate').hidden = phase !== 'active' || !p.out || game.modeKey !== 'solo';
       }
@@ -1268,7 +1376,9 @@
         const effectTime = frame.effectTime ?? frame.visualTime ?? frame.time;
         for (const effect of frame.effects) {
           const stamp = Math.round((effectTime - effect.max + effect.life) / OngEngine.STEP);
-          const key = [effect.kind, stamp, effect.x, effect.y].join(':');
+          const key = effect.id != null
+            ? 'id:' + effect.id
+            : [effect.kind, stamp, Math.round(effect.x * 10), Math.round(effect.y * 10)].join(':');
           if (heardEffects.has(key)) continue;
           heardEffects.set(key, effectTime);
           OngAudio.play(effect.kind);
@@ -1302,8 +1412,15 @@
     e.preventDefault();
     pressed.add(e.code);
     if (e.repeat) return;
-    if (e.code === 'Space') wantBoost = true;
-    if (e.code === 'KeyF') wantFart = true;
+    const pState = (mode === 'online' && prediction && !game.player.out) ? prediction : game.player;
+    if (e.code === 'Space') {
+      if (pState.boostWait > .001 || pState.stun > .001 || pState.exhausted || pState.stamina <= 0) return;
+      wantBoost = true;
+    }
+    if (e.code === 'KeyF') {
+      if (!pState.fart || pState.stun > .001 || pState.exhausted || pState.stamina <= 0) return;
+      wantFart = true;
+    }
     window.OngOnline?.sendMovement();
   });
   window.addEventListener('keyup', (e) => {
@@ -1546,6 +1663,11 @@
     prevBoostWait = 0;
     onlineCup = false;
     pendingFinishAudio = '';
+    prediction = null;
+    pendingInputs.length = 0;
+    lastAckSeq = 0;
+    prevSnapshotTime = 0;
+    renderOffsetX = renderOffsetY = renderOffsetA = 0;
     OngAudio.stopCheer();
     cupActive = false;
     phase = 'idle';
@@ -1611,6 +1733,7 @@
       OngAudio.unlock();
       OngAudio.play('start');
     }
+    window.dispatchEvent(new Event('ong-lobby-enter'));
   }
 
   $('splash-play')?.addEventListener('click', () => {
@@ -2098,7 +2221,9 @@
     prepareGraphics,
     applyGiftFeed,
     canTutorial: () => phase !== "active",
+    peekInput,
     readInput,
+    consumeInput,
     useAccount,
     enterLobby,
     syncModeCards: () => renderModePill(),
