@@ -113,7 +113,14 @@
   let stickLayout = { ...defaultStick }, fartLayout, stickPointer = null;
   let stickX = 0, stickY = 0;
   const sculpt = $('sculpt');
-  const skillPositions = { spin: { edge: 'left', along: .86 }, fart: { edge: 'right', along: .86 } };
+  const defaultSkillPositions = {
+    spin: { edge: 'right', along: .71 },
+    fart: { edge: 'bottom', along: .85 }
+  };
+  const skillPositions = {
+    spin: { ...defaultSkillPositions.spin },
+    fart: { ...defaultSkillPositions.fart }
+  };
   let editingSkills = false, skillPointer = null;
   try {
     const stored = JSON.parse(localStorage.getItem('pig-ong-skills'));
@@ -128,7 +135,7 @@
     return { x: edge === 'left' ? 0 : edge === 'right' ? 1 : along,
       y: edge === 'top' ? 0 : edge === 'bottom' ? 1 : along };
   }
-  const defaultFart = { x: 1, y: .86, transparency: 0, size: 100 };
+  const defaultFart = { ...skillPoint(defaultSkillPositions.fart), transparency: 0, size: 100 };
   fartLayout = { ...defaultFart, ...skillPoint(skillPositions.fart) };
   for (const [id, layout] of [['stick', stickLayout], ['fart', fartLayout]]) {
     try {
@@ -138,8 +145,8 @@
       }
     } catch { /* Default layout remains available. */ }
   }
-  const defaultSpin = { ...skillPoint(skillPositions.spin), size: 100, transparency: 0 };
-  let spinLayout = { ...defaultSpin }, useStick = true;
+  const defaultSpin = { ...skillPoint(defaultSkillPositions.spin), size: 100, transparency: 0 };
+  let spinLayout = { ...skillPoint(skillPositions.spin), size: 100, transparency: 0 }, useStick = true;
   try {
     const saved = JSON.parse(localStorage.getItem('pig-ong-spin'));
     for (const [key, min, max] of [['x', 0, 1], ['y', 0, 1], ['size', 65, 150], ['transparency', 0, 100]]) {
@@ -246,13 +253,22 @@
   controlTarget.onchange = paintStick;
   controlSize.onchange = saveStick;
   transparency.onchange = saveStick;
-  $('stick-reset').onclick = () => {
-    if (controlTarget.value === 'fart') fartLayout = { ...defaultFart };
-    else if (controlTarget.value === 'spin') spinLayout = { ...defaultSpin };
-    else stickLayout = { ...defaultStick };
+  const resetSkillControl = () => {
+    if (controlTarget.value === 'fart') {
+      fartLayout = { ...defaultFart };
+      skillPositions.fart = { ...defaultSkillPositions.fart };
+    } else if (controlTarget.value === 'spin') {
+      spinLayout = { ...defaultSpin };
+      skillPositions.spin = { ...defaultSkillPositions.spin };
+    } else {
+      stickLayout = { ...defaultStick };
+    }
+    try { localStorage.setItem('pig-ong-skills', JSON.stringify(skillPositions)); } catch { /* Optional. */ }
     paintStick();
     saveStick();
   };
+  if ($('stick-reset')) $('stick-reset').onclick = resetSkillControl;
+  if ($('skill-reset') && $('skill-reset') !== $('stick-reset')) $('skill-reset').onclick = resetSkillControl;
   paintStick();
 
   function fitArena(arena) {
@@ -393,6 +409,121 @@
   $('landscape-fullscreen').onclick = enterLandscape;
   paintOrientation();
 
+
+  let bannerTimer = 0, readyPopTimer = 0, prevBoostWait = 0, matchKOs = 0;
+  const feedTimers = new Set();
+  const fighterStates = new Map();
+
+  function formatClock(seconds) {
+    const t = Math.max(0, Math.floor(seconds || 0));
+    return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+  }
+
+  function clearCombatCallouts() {
+    clearTimeout(bannerTimer);
+    bannerTimer = 0;
+    const banner = $('ko-banner');
+    if (banner) {
+      banner.hidden = true;
+      banner.classList.remove('tone-ko', 'tone-fart', 'tone-start', 'is-popping');
+    }
+    for (const timer of feedTimers) clearTimeout(timer);
+    feedTimers.clear();
+    $('ko-feed')?.replaceChildren();
+    fighterStates.clear();
+    matchKOs = 0;
+  }
+
+  function showBanner(title, sub = '', tone = 'ko', icon = '💥', ms = 1800) {
+    const banner = $('ko-banner');
+    if (!banner) return;
+    clearTimeout(bannerTimer);
+    banner.classList.remove('tone-ko', 'tone-fart', 'tone-start', 'is-popping');
+    banner.classList.add('tone-' + tone);
+    setText('ko-banner-icon', icon);
+    setText('ko-banner-title', title);
+    setText('ko-banner-sub', sub);
+    setHidden('ko-banner-sub', !sub);
+    banner.hidden = false;
+    void banner.offsetWidth;
+    banner.classList.add('is-popping');
+    bannerTimer = setTimeout(() => {
+      banner.hidden = true;
+      banner.classList.remove('is-popping');
+    }, ms);
+  }
+
+  function pushFeed(text, tone = 'ko') {
+    const feed = $('ko-feed');
+    if (!feed) return;
+    while (feed.children.length >= 3) {
+      feed.firstElementChild?.remove();
+    }
+    const item = document.createElement('li');
+    item.className = 'ko-feed-item tone-' + tone;
+    item.textContent = text;
+    feed.append(item);
+    const fadeTimer = setTimeout(() => {
+      item.classList.add('is-fading');
+      const removeTimer = setTimeout(() => {
+        item.remove();
+        feedTimers.delete(removeTimer);
+      }, 320);
+      feedTimers.add(removeTimer);
+      feedTimers.delete(fadeTimer);
+    }, 4200);
+    feedTimers.add(fadeTimer);
+  }
+
+  function seedFighterStates(currentGame) {
+    fighterStates.clear();
+    matchKOs = 0;
+    if (!currentGame?.fighters) return;
+    for (const f of currentGame.fighters) {
+      fighterStates.set(f.id, { out: Boolean(f.out), stun: f.stun || 0, ko: f.ko || 0 });
+    }
+  }
+
+  function detectCombatHighlights(currentGame) {
+    if (!currentGame?.fighters) return;
+    const selfTeam = currentGame.player?.team;
+    const selfId = currentGame.self || currentGame.player?.id;
+    for (const f of currentGame.fighters) {
+      const prev = fighterStates.get(f.id);
+      const isOut = Boolean(f.out);
+      const stunVal = f.stun || 0;
+      if (prev) {
+        if (!prev.out && isOut) {
+          const isEnemy = f.team !== selfTeam;
+          if (isEnemy) matchKOs++;
+          OngAudio.play('banner');
+          try { navigator.vibrate?.(30); } catch { /* Optional haptics. */ }
+          const title = f.id === selfId
+            ? '哎呀出圈啦！'
+            : (isEnemy && matchKOs >= 2 ? '🔥 连环顶飞 ×' + matchKOs + '！' : '💥 一屁入魂！');
+          showBanner(title, f.name + ' 飞出云朵擂台！', 'ko', f.id === selfId ? '💫' : '💥', 1800);
+          pushFeed('🍑 ' + f.name + ' 被 Ong 出圈！', 'ko');
+        } else if (prev.stun <= 0 && stunVal > 0 && f.team !== selfTeam) {
+          OngAudio.play('banner');
+          try { navigator.vibrate?.(20); } catch { /* Optional haptics. */ }
+          showBanner('💨 臭屁神命中！', f.name + ' 被熏晕 1 秒！', 'fart', '💨', 1500);
+          pushFeed('💨 ' + f.name + ' 惨遭臭屁眩晕！', 'fart');
+        }
+      }
+      fighterStates.set(f.id, { out: isOut, stun: stunVal, ko: f.ko || 0 });
+    }
+  }
+
+  function setResultStats(won, koLabel, rewardLabel) {
+    const overlayEl = $('overlay');
+    if (overlayEl) {
+      overlayEl.classList.toggle('is-win', Boolean(won));
+      overlayEl.classList.toggle('is-lose', !won);
+    }
+    setText('result-stat-time', formatClock(game?.time || 0));
+    setText('result-stat-ko', koLabel);
+    setText('result-stat-reward', rewardLabel);
+  }
 
   function say(message) {
     $('toast').textContent = message;
@@ -545,6 +676,7 @@
       OngAudio.stopCheer();
       save();
       $('spin').disabled = $('fart').disabled = true;
+      $('overlay')?.classList.remove('is-win', 'is-lose');
       overlay('PAUSED', 'Ong 大赛已暂停', '第 ' + (round + 1) + ' 局 · 当前体力和重量已保留。',
         '继续大赛', toggleCupPause, false);
       syncUiState();
@@ -592,17 +724,24 @@
     nextCheer = 3.2;
     OngAudio.stopCheer();
     resetInput();
+    clearCombatCallouts();
+    prevBoostWait = 0;
+    clearTimeout(readyPopTimer);
+    $('spin')?.classList.remove('is-spinning', 'is-cooling', 'is-ready-pop');
     previousArena = OngEngine.nextArena(previousArena);
     const chosen = selectedMode();
     const largeMatch = mode === 'field' || (mode === 'cup' && chosen !== 'duel');
     game = attachMatch(OngEngine.createMatch([{ id: 'player', name: profile.name, profile }],
       chosen, previousArena), 'player');
     if (mode === 'cup') game.duration = null;
+    seedFighterStates(game);
     $('timer')?.setAttribute('aria-label', '已用时间');
+    $('timer')?.classList.remove('is-hurry');
     setText('player-name', profile.name);
     setText('arena-name', game.arena.name);
     OngAudio.unlock();
     OngAudio.play('start');
+    showBanner('派对开撞！', '用屁股把对手 Ong 出圈！', 'start', '🎉', 1300);
     const roundText = mode === 'cup'
       ? 'Ong 大赛 · ' + OngEngine.MODES[chosen].label + ' · 第 ' + (round + 1) + ' 局' :
       mode === 'field' ? OngEngine.MODES[game.modeKey].label : '练习赛';
@@ -610,6 +749,7 @@
     else setText('round', roundText);
     setText('bot-name', largeMatch ? '对方在场' : game.bot.name);
     showFighterColors();
+    $('overlay')?.classList.remove('is-win', 'is-lose');
     setHidden('overlay', true);
     setHidden('leave-spectate', true);
     setAvailability(true);
@@ -676,6 +816,17 @@
     const title = champion ? '三连胜！' : won ? (teams ? '你的队伍赢了！' : '把对手 ONG 出去啦！')
       : teams ? '对方队伍获胜' : '被 ONG 飞啦！';
     const desc = matchResultText(won) + (champion ? ' 连胜奖励 +5 袋饲料。' : won && mode === 'field' ? ' 奖励 +2 袋饲料。' : '');
+    const teamKOs = game.fighters.filter(pig => pig.team === game.player.team).reduce((total, pig) => total + (pig.ko || 0), 0);
+    const koCount = Math.max(game.player.ko || 0, teamKOs, won && (!game.modeKey || game.modeKey === 'duel') ? 1 : 0);
+    const koSummary = cup && won && (profile.cupStreak || 0) > 1
+      ? '顶飞 ' + koCount + ' 只 · ' + profile.cupStreak + '连胜'
+      : '顶飞 ' + koCount + ' 只';
+    const rewardSummary = champion
+      ? '+5 袋饲料 · 👑金冠'
+      : cup
+        ? (won ? '第 ' + (round + 1) + ' 轮晋级' : '止步第 ' + (round + 1) + ' 轮')
+        : (won && mode === 'field' ? '+2 袋饲料' : won ? '练习热身 · 获胜' : '练习热身 · 再战');
+    setResultStats(won, koSummary, rewardSummary);
     overlay(champion ? 'CHAMPION' : 'ROUND OVER', title, desc,
       cup ? '🎉 再挑战一局' : '🎉 再开一局', cup ? queueCup : queuePractice);
     syncUiState();
@@ -776,6 +927,10 @@
     if (joining) {
       hasEnteredLobby = true;
       setSkillEditing(false);
+      clearCombatCallouts();
+      prevBoostWait = 0;
+      clearTimeout(readyPopTimer);
+      $('spin')?.classList.remove('is-spinning', 'is-cooling', 'is-ready-pop');
       mode = 'online';
       if (kind === 'cup' && profile.lastCupRoom !== roomId) {
         profile.lastCupRoom = roomId;
@@ -790,8 +945,10 @@
       nextCheer = game.time + 3.2;
       OngAudio.stopCheer();
       $('timer')?.setAttribute('aria-label', '已用时间');
+      $('timer')?.classList.remove('is-hurry');
       heardEffects.clear();
       resetInput();
+      seedFighterStates(game);
       setText('arena-name', game.arena.name);
       const prefix = { friends: '好友', practice: '在线匹配', cup: 'Ong 大赛' };
       const roundText = (prefix[kind] || prefix.friends) + ' · ' + OngEngine.MODES[game.modeKey].label;
@@ -800,10 +957,14 @@
       setText('player-name', account.name);
       setText('bot-name', '对方在场');
       showFighterColors();
+      $('overlay')?.classList.remove('is-win', 'is-lose');
       setHidden('overlay', true);
       OngAudio.play('start');
+      showBanner('派对开撞！', '用屁股把对手 Ong 出圈！', 'start', '🎉', 1300);
       setAvailability(true);
       stage.focus({ preventScroll: true });
+    } else {
+      detectCombatHighlights(game);
     }
     if (kind === 'cup' && (joining || wasPaused !== game.paused || game.result)) {
       onlineCup = !game.result;
@@ -815,11 +976,13 @@
     resetInput();
     OngAudio.stopCheer();
     const won = game.result.team === game.player.team;
+    let onlineCupChampion = false;
     if (kind === 'cup' && profile.lastSettledCupRoom !== roomId) {
       profile.lastSettledCupRoom = roomId;
       profile.cupRounds = (profile.cupRounds || 0) + 1;
       profile.cupStreak = won && !game.player.withdrew ? (profile.cupStreak || 0) + 1 : 0;
       if (profile.cupStreak && profile.cupStreak % 3 === 0) {
+        onlineCupChampion = true;
         profile.crowns = (profile.crowns || 0) + 1;
         profile.feed += 5;
       }
@@ -829,6 +992,15 @@
     pendingFinishAudio = won ? 'player' : 'bot';
     setAvailability(false);
     setHidden('leave-spectate', true);
+    const onlineTeamKOs = game.fighters.filter(pig => pig.team === game.player.team).reduce((sum, pig) => sum + (pig.ko || 0), 0);
+    const onlineKoCount = Math.max(game.player.ko || 0, onlineTeamKOs, won && game.modeKey === 'duel' ? 1 : 0);
+    const onlineKoLabel = kind === 'cup' && won && (profile.cupStreak || 0) > 1
+      ? '顶飞 ' + onlineKoCount + ' 只 · ' + profile.cupStreak + '连胜'
+      : '顶飞 ' + onlineKoCount + ' 只';
+    const onlineRewardLabel = onlineCupChampion
+      ? '+5 袋饲料 · 👑金冠'
+      : (won && reward ? '+' + reward + ' 袋饲料' : kind === 'cup' ? '大赛出圈 +' + (game.player.ko || 0) : won ? '派对获胜 ✨' : '再接再厉 💪');
+    setResultStats(won, onlineKoLabel, onlineRewardLabel);
     overlay('ROUND OVER', won ? '你方获胜！' : '对方获胜',
       matchResultText(won) + (kind === 'cup' ? ' 大赛出圈 +' + game.player.ko + '，已保存。' : '') +
         (won && reward ? ' 奖励 +' + reward + ' 袋饲料。' : ''),
@@ -940,6 +1112,7 @@
           if (effect.life < effect.max - OngEngine.STEP - 1e-7) continue;
           OngAudio.play(effect.kind);
         }
+        detectCombatHighlights(game);
         if (game.result) finish();
       }
       if (phase === 'active' && game.time >= nextPulse) {
@@ -953,8 +1126,11 @@
       }
     }
     if (phase !== 'active') {
-      $('spin').classList.remove('is-cooling');
+      prevBoostWait = 0;
+      $('spin').classList.remove('is-spinning', 'is-cooling', 'is-ready-pop');
+      $('spin').style.removeProperty('--active-sweep');
       $('spin').querySelector('.spin-clock').hidden = $('spin-time').hidden = true;
+      $('timer')?.classList.remove('is-hurry');
     }
     if (phase === 'active' && (now >= nextHud || !lastHud)) {
       nextHud = now + 50;
@@ -966,18 +1142,44 @@
       const qBar = Math.round(100 * q.stamina / q.maxStamina);
       const label = p.stun ? '眩晕' : !p.fart ? '已用' : p.exhausted ? '恢复中' : 'F';
       const opponents = game.fighters.filter(other => other.team !== p.team && !other.out).length;
-      const cooldown = p.boost <= .001 ? p.boostWait : 0;
+      const isSpinning = !editingSkills && p.boost > .001;
+      const cooldown = !isSpinning && p.boostWait > .001 ? p.boostWait : 0;
       const spin = $('spin');
       const clock = spin.querySelector('.spin-clock');
+      if (isSpinning) {
+        const activeDeg = Math.round(clamp(p.boost / OngEngine.SPIN_SECONDS, 0, 1) * 360) + 'deg';
+        spin.style.setProperty('--active-sweep', activeDeg);
+      } else {
+        spin.style.removeProperty('--active-sweep');
+      }
+      spin.classList.toggle('is-spinning', isSpinning);
       clock.hidden = cooldown <= .001 || editingSkills;
       const count = $('spin-time');
       count.hidden = clock.hidden;
       if (!clock.hidden) {
-        count.textContent = cooldown.toFixed(1);
-        clock.style.setProperty('--cooldown-sweep', clamp(1 - cooldown / OngEngine.SPIN_COOLDOWN, 0, 1) * 360 + 'deg');
+        count.textContent = cooldown >= 1 ? String(Math.ceil(cooldown)) : cooldown.toFixed(1);
+        const sweepDeg = clamp(1 - cooldown / OngEngine.SPIN_COOLDOWN, 0, 1) * 360 + 'deg';
+        clock.style.setProperty('--cooldown-sweep', sweepDeg);
+        spin.style.setProperty('--cooldown-sweep', sweepDeg);
+      } else {
+        spin.style.removeProperty('--cooldown-sweep');
       }
       spin.classList.toggle('is-cooling', !clock.hidden);
+      if (!editingSkills && !p.out && prevBoostWait > .001 && p.boostWait <= .001) {
+        clearTimeout(readyPopTimer);
+        spin.classList.remove('is-ready-pop');
+        void spin.offsetWidth;
+        spin.classList.add('is-ready-pop');
+        readyPopTimer = setTimeout(() => spin.classList.remove('is-ready-pop'), 450);
+      }
+      prevBoostWait = p.boostWait || 0;
       spin.disabled = !editingSkills && (p.out || p.boostWait > .001 || !!p.stun || p.exhausted);
+      const fartBtn = $('fart');
+      if (fartBtn) {
+        fartBtn.classList.toggle('is-used', !editingSkills && !p.fart);
+        fartBtn.classList.toggle('is-stunned', !editingSkills && Boolean(p.stun));
+      }
+      $('timer')?.classList.toggle('is-hurry', game.duration !== null && game.duration - game.time <= 10);
       const hud = [t, pBar, qBar, label, opponents, p.out].join('|');
       if (hud !== lastHud) {
         lastHud = hud;
@@ -1291,6 +1493,9 @@
     renderProfile();
   }
   function showIdle() {
+    clearCombatCallouts();
+    clearTimeout(readyPopTimer);
+    prevBoostWait = 0;
     onlineCup = false;
     pendingFinishAudio = '';
     OngAudio.stopCheer();
@@ -1309,10 +1514,14 @@
     showFighterColors();
     setText('timer', '00:00');
     $('timer')?.setAttribute('aria-label', '已用时间');
+    $('timer')?.classList.remove('is-hurry');
     if ($('player-bar')) $('player-bar').style.width = '100%';
     if ($('bot-bar')) $('bot-bar').style.width = '100%';
     setText('fart-label', 'F');
+    $('fart')?.classList.remove('is-used', 'is-stunned');
+    $('spin')?.classList.remove('is-spinning', 'is-cooling', 'is-ready-pop');
     setHidden('leave-spectate', true);
+    $('overlay')?.classList.remove('is-win', 'is-lose');
     setHidden('overlay', true);
     setButtonLabel($('start'), initialStartLabel);
     if ($('start')) $('start').onclick = queuePractice;

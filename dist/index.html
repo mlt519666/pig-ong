@@ -274,14 +274,56 @@
         <div id="move-stick" class="move-stick" role="img" aria-label="移动摇杆">
           <span class="stick-knob" aria-hidden="true"></span>
         </div>
-        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 2.5 秒"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden></span><small id="spin-time" hidden></small></button>
+        <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 2.5 秒"><span class="spin-active-ring" aria-hidden="true"></span><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden></span><small id="spin-time" hidden></small></button>
         <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
 
+        <div id="ko-banner" class="ko-banner" hidden aria-live="polite">
+          <div class="ko-banner-ribbon">
+            <span id="ko-banner-icon" class="ko-banner-icon">💥</span>
+            <div class="ko-banner-copy">
+              <strong id="ko-banner-title">一屁入魂！</strong>
+              <span id="ko-banner-sub"></span>
+            </div>
+          </div>
+        </div>
+        <ul id="ko-feed" class="ko-feed" aria-live="polite"></ul>
+
         <div id="overlay" class="overlay">
+          <div class="result-confetti" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+          </div>
           <div class="overlay-card">
+            <div class="result-crest" aria-hidden="true">
+              <svg class="crest-svg crest-win" viewBox="0 0 112 76" width="94" height="64">
+                <path d="M22 44 C10 40 8 24 22 24 H32 L35 46 Z" fill="#ffe680" stroke="#ffffff" stroke-width="3"/>
+                <path d="M90 44 C102 40 104 24 90 24 H80 L77 46 Z" fill="#ffe680" stroke="#ffffff" stroke-width="3"/>
+                <path d="M30 20 H82 L76 48 C74 56 66 60 56 60 C46 60 38 56 36 48 Z" fill="#ffc933" stroke="#ffffff" stroke-width="3.5"/>
+                <rect x="46" y="58" width="20" height="7" rx="3.5" fill="#ffb300" stroke="#ffffff" stroke-width="2.5"/>
+                <rect x="38" y="64" width="36" height="8" rx="4" fill="#ff8fb8" stroke="#ffffff" stroke-width="2.5"/>
+                <path d="M40 20 L44 7 L56 15 L68 7 L72 20 Z" fill="#ffe45e" stroke="#ffffff" stroke-width="2.8" stroke-linejoin="round"/>
+                <ellipse cx="56" cy="38" rx="11" ry="8" fill="#ff84b3" stroke="#ffffff" stroke-width="2.2"/>
+                <circle cx="52.5" cy="38" r="1.8" fill="#47234f"/>
+                <circle cx="59.5" cy="38" r="1.8" fill="#47234f"/>
+              </svg>
+              <svg class="crest-svg crest-lose" viewBox="0 0 112 76" width="94" height="64">
+                <path d="M24 54 A 32 30 0 0 1 88 54" fill="none" stroke="#ff94c2" stroke-width="7" stroke-linecap="round"/>
+                <path d="M31 54 A 25 23 0 0 1 81 54" fill="none" stroke="#ffe066" stroke-width="6" stroke-linecap="round"/>
+                <path d="M38 54 A 18 16 0 0 1 74 54" fill="none" stroke="#7fd0ff" stroke-width="6" stroke-linecap="round"/>
+                <path d="M22 56 a13 13 0 0 1 18-11 a17 17 0 0 1 32 0 a13 13 0 0 1 18 11 a10 10 0 0 1-6 14 H28 a10 10 0 0 1-6-14Z" fill="#ffffff" stroke="#e9d8fa" stroke-width="2.5"/>
+                <path d="M56 10 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4Z" fill="#ffd94a"/>
+              </svg>
+            </div>
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
             <h2 id="status-title">屁股准备好了吗？</h2>
             <p id="status-text">拖动猪猪屁股，朝对手顶过去！</p>
+            <div id="result-stats-strip" class="result-stats-strip">
+              <div class="result-stat-pill tone-time"><span>⏱ 本局用时</span><strong id="result-stat-time">00:00</strong></div>
+              <div class="result-stat-pill tone-ko"><span>🍑 战绩表现</span><strong id="result-stat-ko">-</strong></div>
+              <div class="result-stat-pill tone-reward"><span>🌾 派对收获</span><strong id="result-stat-reward">-</strong></div>
+            </div>
             <div class="overlay-actions">
               <button id="result-back-lobby" class="secondary" type="button">🏠 返回云朵大厅</button>
             </div>
