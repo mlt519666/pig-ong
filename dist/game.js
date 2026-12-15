@@ -401,8 +401,19 @@
     toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
   }
 
+  function syncModeCards(chosen = selectedMode()) {
+    const grid = $('mode-card-grid');
+    if (!grid) return;
+    for (const card of grid.querySelectorAll('[data-mode-value]')) {
+      const active = card.dataset.modeValue === chosen;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', String(active));
+    }
+  }
+
   function renderModePill() {
     const chosen = selectedMode();
+    syncModeCards(chosen);
     setText('lobby-mode-label', modeLobbyLabel(chosen));
     if (phase === 'idle') {
       const label = OngEngine.MODES[chosen]?.label || '练习赛';
@@ -1022,15 +1033,16 @@
     requestAnimationFrame(tick);
   }
 
+  const hasModalDialog = () => Boolean(document.querySelector('dialog[open]:not(#matchmaking-dialog)'));
   const moves = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyF']);
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && editingSkills && !document.querySelector('dialog[open]')) {
+    if (e.code === 'Escape' && editingSkills && !hasModalDialog()) {
       e.preventDefault();
       setSkillEditing(false);
       return;
     }
     if (phase !== 'active' || game.player.out || editingSkills || !moves.has(e.code) ||
-      document.querySelector('dialog[open]')) return;
+      hasModalDialog()) return;
     if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
     e.preventDefault();
     pressed.add(e.code);
@@ -1047,10 +1059,10 @@
 
   const isUiChromeTarget = (target) => target instanceof Element &&
     target !== stage && target !== stagePanel &&
-    Boolean(target.closest('button, a, input, select, textarea, label, dialog, #move-stick, #friend-notice, #overlay, #launch-dock, #stick-settings, #skill-editor, .match-options, .hud, .arena-actions, #lobby-profile-card, #game-top, #lobby-left-rail, #lobby-right-rail, #splash-screen'));
+    Boolean(target.closest('button, a, input, select, textarea, label, dialog, #matchmaking-dialog, #move-stick, #friend-notice, #overlay, #launch-dock, #stick-settings, #skill-editor, .match-options, .hud, .arena-actions, #lobby-profile-card, #game-top, #lobby-left-rail, #lobby-right-rail, #splash-screen'));
 
   function pokeLobbyPig() {
-    if (document.body?.dataset.uiState !== 'lobby' || phase !== 'idle' || editingSkills || document.querySelector('dialog[open]')) return;
+    if (document.body?.dataset.uiState !== 'lobby' || phase !== 'idle' || editingSkills || hasModalDialog()) return;
     game.lobbyPokeAt = performance.now();
     nextRender = 0;
     OngAudio.unlock();
@@ -1059,7 +1071,7 @@
 
   stagePanel.addEventListener('pointerdown', (e) => {
     if ((e.pointerType === 'mouse' && e.button !== 0) || isUiChromeTarget(e.target)) return;
-    if (document.body?.dataset.uiState === 'lobby' && phase === 'idle' && !editingSkills && !document.querySelector('dialog[open]')) {
+    if (document.body?.dataset.uiState === 'lobby' && phase === 'idle' && !editingSkills && !hasModalDialog()) {
       const rect = controlRect(stagePanel);
       if (!rect.width || !rect.height) return;
       const { x, y } = pointerPoint(e);
@@ -1318,6 +1330,28 @@
     showIdle();
   });
   $('practice-mode')?.addEventListener('change', renderModePill);
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const card = target.closest('#mode-card-grid [data-mode-value]');
+    if (card) {
+      const nextMode = card.dataset.modeValue;
+      const select = $('practice-mode');
+      if (select && Object.hasOwn(OngEngine.MODES, nextMode)) {
+        select.value = nextMode;
+        renderModePill();
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    const launchBtn = target.closest('#mode-dialog [data-mode-launch]');
+    if (launchBtn) {
+      const kind = launchBtn.dataset.modeLaunch;
+      $('mode-dialog')?.close();
+      if (kind === 'cup') queueCup();
+      else if (kind === 'practice') queuePractice();
+    }
+  });
 
   const fields = ['length', 'width', 'curl', 'color'];
   const copyShape = (shape) => ({ ...shape, ...(shape.clay ? { clay: [...shape.clay] } : {}),
@@ -1543,6 +1577,7 @@
     readInput,
     useAccount,
     enterLobby,
+    syncModeCards: () => renderModePill(),
     isInLobby: () => hasEnteredLobby && document.body?.dataset.uiState === 'lobby',
     hasEnteredLobby: () => hasEnteredLobby,
     resetMatchRules: () => seenMatchRules.clear(),

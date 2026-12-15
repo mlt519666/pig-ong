@@ -370,17 +370,114 @@
     <div class="tutorial-navigation"><button id="tutorial-prev" class="icon-button" type="button">上一步</button><button id="tutorial-next" class="secondary" type="button">下一步</button></div>
   </dialog>
 
-  <dialog id="mode-dialog" aria-labelledby="mode-title">
+  <dialog id="mode-dialog" class="mode-gallery-dialog" aria-labelledby="mode-title">
     <form id="mode-form">
-      <div class="panel-head"><h2 id="mode-title">选择派对规模</h2><span class="pill">模式切换</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-      <p>选好规模后，就能在云朵擂台开派对练习赛或 Ong 大赛。</p>
-      <label class="input-label">对战规模<select id="practice-mode" required>
+      <div class="panel-head">
+        <h2 id="mode-title">🎡 选择派对规模</h2>
+        <span class="pill">6 大欢乐赛制</span>
+        <button type="button" data-close class="icon-button" aria-label="关闭">×</button>
+      </div>
+      <div class="mode-playtype-strip" aria-label="开赛方式标签">
+        <span class="playtype-chip chip-casual">🎉 派对练习 · 零门槛随时开撞</span>
+        <span class="playtype-chip chip-ranked">🏆 Ong 大赛 · 冲击全站排行榜</span>
+      </div>
+      <label class="sr-only" for="practice-mode">对战规模</label>
+      <select id="practice-mode" class="sr-only" required>
         <option value="" disabled>请选择</option>
         <option value="duel" selected>1v1</option><option value="solo">个人混战 · 4–10 只</option>
         <option value="2v2">2v2</option><option value="4v4">4v4</option>
         <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
-      </select></label>
-      <button class="primary full" type="submit">确认模式</button>
+      </select>
+      <div id="mode-card-grid" class="mode-card-grid" role="group" aria-label="对战规模画廊">
+        <button type="button" class="mode-card tone-duel is-selected" data-mode-value="duel" aria-pressed="true">
+          <span class="mode-card-ribbon"><span class="mode-tag">单挑擂台</span><span class="mode-count">2人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <circle cx="27" cy="34" r="17" fill="#ff9ac4" stroke="#ffffff" stroke-width="3"/>
+              <ellipse cx="32" cy="35" rx="6" ry="4.5" fill="#ff6ca3"/>
+              <circle cx="69" cy="34" r="17" fill="#ffd859" stroke="#ffffff" stroke-width="3"/>
+              <ellipse cx="64" cy="35" rx="6" ry="4.5" fill="#ffad33"/>
+              <path d="M48 11 L52 23 L63 20 L54 30 L62 40 L50 37 L46 49 L43 37 L32 40 L40 30 L32 20 L43 23 Z" fill="#ff5c97" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">1v1 经典单挑</strong>
+          <small class="mode-card-desc">狭路相逢，一屁定胜负！</small>
+        </button>
+
+        <button type="button" class="mode-card tone-solo" data-mode-value="solo" aria-pressed="false">
+          <span class="mode-card-ribbon"><span class="mode-tag">自由乱斗</span><span class="mode-count">10人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <circle cx="24" cy="38" r="13" fill="#8ad4ff" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="72" cy="38" r="13" fill="#7be5b8" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="48" cy="34" r="16" fill="#ffa3cb" stroke="#ffffff" stroke-width="3"/>
+              <path d="M35 19 L40 8 L48 15 L56 8 L61 19 Z" fill="#ffd94a" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">10猪 个人混战</strong>
+          <small class="mode-card-desc">各自为战，站到最后就是王！</small>
+        </button>
+
+        <button type="button" class="mode-card tone-2v2" data-mode-value="2v2" aria-pressed="false">
+          <span class="mode-card-ribbon"><span class="mode-tag">默契双排</span><span class="mode-count">4人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <circle cx="24" cy="34" r="14" fill="#ff98c3" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="41" cy="38" r="13" fill="#ffb8d6" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="58" cy="38" r="13" fill="#9cd8ff" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="74" cy="34" r="14" fill="#68beff" stroke="#ffffff" stroke-width="2.8"/>
+              <path d="M48 12 L51 19 L58 22 L51 25 L48 32 L45 25 L38 22 L45 19 Z" fill="#ffe055" stroke="#ffffff" stroke-width="2"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">2v2 欢乐搭档</strong>
+          <small class="mode-card-desc">双猪合璧，前后夹击顶飞全场！</small>
+        </button>
+
+        <button type="button" class="mode-card tone-4v4" data-mode-value="4v4" aria-pressed="false">
+          <span class="mode-card-ribbon"><span class="mode-tag">红蓝团战</span><span class="mode-count">8人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <rect x="14" y="18" width="30" height="28" rx="10" fill="#ff84b5" stroke="#ffffff" stroke-width="3"/>
+              <rect x="52" y="18" width="30" height="28" rx="10" fill="#63b8ff" stroke="#ffffff" stroke-width="3"/>
+              <circle cx="48" cy="32" r="11" fill="#ffe159" stroke="#ffffff" stroke-width="3"/>
+              <path d="M45 27 L52 32 L45 37 Z" fill="#7a3500"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">4v4 阵营狂欢</strong>
+          <small class="mode-card-desc">两军对垒，满屏飞猪超解压！</small>
+        </button>
+
+        <button type="button" class="mode-card tone-2v2v2" data-mode-value="2v2v2" aria-pressed="false">
+          <span class="mode-card-ribbon"><span class="mode-tag">三队博弈</span><span class="mode-count">6人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <circle cx="48" cy="19" r="13" fill="#ff8eba" stroke="#ffffff" stroke-width="3"/>
+              <circle cx="31" cy="41" r="13" fill="#6fc2ff" stroke="#ffffff" stroke-width="3"/>
+              <circle cx="65" cy="41" r="13" fill="#6ce6b2" stroke="#ffffff" stroke-width="3"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">2v2v2 三方混战</strong>
+          <small class="mode-card-desc">三足鼎立，趁乱偷袭最快乐！</small>
+        </button>
+
+        <button type="button" class="mode-card tone-3v3v3" data-mode-value="3v3v3" aria-pressed="false">
+          <span class="mode-card-ribbon"><span class="mode-tag">巅峰派对</span><span class="mode-count">9人</span></span>
+          <span class="mode-card-art" aria-hidden="true">
+            <svg viewBox="0 0 96 60" width="76" height="48">
+              <circle cx="24" cy="37" r="12" fill="#ff84b5" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="48" cy="32" r="15" fill="#ffd94f" stroke="#ffffff" stroke-width="3"/>
+              <circle cx="72" cy="37" r="12" fill="#6ce6b2" stroke="#ffffff" stroke-width="2.8"/>
+              <circle cx="36" cy="20" r="6" fill="#77c6ff" stroke="#ffffff" stroke-width="2"/>
+              <circle cx="60" cy="20" r="6" fill="#c79bff" stroke="#ffffff" stroke-width="2"/>
+            </svg>
+          </span>
+          <strong class="mode-card-title">3v3v3 九猪大乱斗</strong>
+          <small class="mode-card-desc">九猪同台狂飙，连击狂热停不下！</small>
+        </button>
+      </div>
+      <div class="mode-gallery-footer">
+        <button class="primary mode-confirm-cta" type="submit">✨ 选好啦 · 回到云朵舞台</button>
+      </div>
     </form>
   </dialog>
 
@@ -473,27 +570,38 @@
       <p id="online-me" class="online-profile"></p>
       <button id="phone-bind" class="icon-button" type="button" hidden>绑定手机号</button>
       <div class="lobby-grid">
-        <section>
-          <h3>创建或加入房间</h3>
-          <form id="room-form" class="inline-form">
-            <select name="mode" aria-label="在线房间模式"></select>
-            <button class="primary">创建房间</button>
+        <section class="party-hall-section">
+          <h3>🎡 创建或加入派对房间</h3>
+          <form id="room-form" class="room-create-form">
+            <select name="mode" class="sr-only" aria-label="在线房间模式"></select>
+            <div id="room-mode-chips" class="room-mode-chips" role="group" aria-label="选择房间对战规模">
+              <button type="button" class="room-mode-chip is-selected" data-room-mode="duel" aria-pressed="true">🥊 1v1</button>
+              <button type="button" class="room-mode-chip" data-room-mode="solo" aria-pressed="false">👑 个人混战</button>
+              <button type="button" class="room-mode-chip" data-room-mode="2v2" aria-pressed="false">👯 2v2</button>
+              <button type="button" class="room-mode-chip" data-room-mode="4v4" aria-pressed="false">🚩 4v4</button>
+              <button type="button" class="room-mode-chip" data-room-mode="2v2v2" aria-pressed="false">⚡ 2v2v2</button>
+              <button type="button" class="room-mode-chip" data-room-mode="3v3v3" aria-pressed="false">🎡 3v3v3</button>
+            </div>
+            <button class="primary room-create-btn" type="submit">✨ 创建派对房间</button>
           </form>
-          <form id="join-room-form" class="inline-form">
-            <input id="room-code" aria-label="房间号" placeholder="输入房间号" required>
-            <button class="secondary">加入房间</button>
+          <form id="join-room-form" class="inline-form join-room-bar">
+            <input id="room-code" aria-label="房间号" placeholder="输入好友房间号" required>
+            <button class="secondary" type="submit">加入房间</button>
           </form>
-          <ul id="room-join-invites" class="online-list"></ul>
-          <ul id="online-rooms" class="online-list"></ul>
-          <div id="room-details" hidden>
-            <div class="room-heading"><p id="room-members"></p><button id="copy-room" class="icon-button" type="button">复制房间号</button></div>
+          <ul id="room-join-invites" class="online-list party-hall-list"></ul>
+          <ul id="online-rooms" class="online-list party-hall-list"></ul>
+          <div id="room-details" class="party-room-stage" hidden>
+            <div class="room-heading">
+              <p id="room-members" class="room-members-pill"></p>
+              <button id="copy-room" class="icon-button room-code-pill" type="button">📋 复制房间号</button>
+            </div>
             <ul id="room-roster" class="room-roster"></ul>
-            <form id="invite-form" class="inline-form" hidden>
+            <form id="invite-form" class="inline-form room-invite-bar" hidden>
               <select name="friend" aria-label="邀请好友"></select>
               <select name="team" aria-label="分配队伍" hidden></select>
-              <button class="secondary">邀请</button>
+              <button class="secondary" type="submit">💌 邀请好友</button>
             </form>
-            <button id="room-start" type="button" class="primary full" hidden>房主开赛</button>
+            <button id="room-start" type="button" class="primary full room-start-cta" hidden>🎉 房主开赛</button>
           </div>
         </section>
       </div>
@@ -509,18 +617,36 @@
     </form>
   </dialog>
 
-  <dialog id="friends-dialog" aria-labelledby="friends-title">
-    <div class="panel-head"><h2 id="friends-title">好友列表</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-    <form id="friend-form" class="inline-form">
-      <input name="username" maxlength="20" aria-label="好友用户名" placeholder="输入好友用户名" required>
-      <button class="secondary">添加</button>
-    </form>
-    <ul id="online-friends" class="online-list"></ul>
-    <h3>收到的邀请</h3>
-    <ul id="online-invites" class="online-list"></ul>
-    <p id="friends-status" role="status"></p>
-    <ul id="friends-cards" class="friends-cards"></ul>
-    <button id="friends-more" class="icon-button full" type="button" hidden>查看更多好友</button>
+  <dialog id="friends-dialog" class="friends-drawer" aria-labelledby="friends-title">
+    <div class="panel-head">
+      <h2 id="friends-title">👯 猪猪好友圈</h2>
+      <button type="button" data-close class="icon-button" aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-tabs" role="tablist" aria-label="好友与邀请分类">
+      <button id="friends-tab-list" class="drawer-tab is-active" type="button" data-friends-tab="list">👯 我的好友</button>
+      <button id="friends-tab-invites" class="drawer-tab" type="button" data-friends-tab="invites">💌 申请与邀请 <span id="friends-invite-badge" class="tab-badge" hidden>0</span></button>
+    </div>
+    <div class="friends-drawer-body">
+      <div class="friends-pane" data-friends-pane="list">
+        <form id="friend-form" class="inline-form friend-search-bar">
+          <input name="username" maxlength="20" aria-label="好友用户名" placeholder="输入昵称或用户名加好友…" required>
+          <button class="primary friend-add-btn" type="submit">＋添加</button>
+        </form>
+        <p id="friends-status" class="friends-status-note" role="status"></p>
+        <ul id="friends-cards" class="friends-cards"></ul>
+        <button id="friends-more" class="icon-button full" type="button" hidden>查看更多好友</button>
+      </div>
+      <div class="friends-pane" data-friends-pane="invites" hidden>
+        <div class="invite-section-card">
+          <h3>👋 好友申请</h3>
+          <ul id="online-friends" class="online-list"></ul>
+        </div>
+        <div class="invite-section-card">
+          <h3>💌 收到的房间邀请</h3>
+          <ul id="online-invites" class="online-list"></ul>
+        </div>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="wardrobe-dialog" aria-labelledby="wardrobe-title">
@@ -543,10 +669,16 @@
     <form method="dialog" class="side-actions"><button id="stick-on" class="primary">使用摇杆</button><button id="stick-off" class="secondary">关闭摇杆</button></form>
   </dialog>
 
-  <dialog id="matchmaking-dialog" aria-labelledby="matchmaking-title">
-    <div class="panel-head"><h2 id="matchmaking-title">正在寻找派对对手…</h2></div>
-    <p id="matchmaking-status" role="status"></p>
-    <button id="matchmaking-cancel" class="secondary full" type="button">取消匹配</button>
+  <dialog id="matchmaking-dialog" class="queue-pill-dialog" aria-labelledby="matchmaking-title">
+    <span class="queue-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <div class="queue-pill-copy">
+      <div class="queue-pill-top">
+        <h2 id="matchmaking-title">正在寻找派对对手</h2>
+        <span id="matchmaking-timer" class="queue-timer">00:00</span>
+      </div>
+      <p id="matchmaking-status" role="status"></p>
+    </div>
+    <button id="matchmaking-cancel" class="secondary queue-cancel-pill" type="button">取消</button>
   </dialog>
 
   <dialog id="shape-dialog">

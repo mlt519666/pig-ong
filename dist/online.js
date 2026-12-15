@@ -11,10 +11,11 @@
   let nextNoticeCheck = 0, noticeAccount = '';
   const seenNotices = new Set();
   const notice = $('friend-notice');
+  let activeFriendsTab = 'list';
   $('friend-notice-close').onclick = () => { notice.hidden = true; };
   $('friend-notice-open').onclick = () => {
     notice.hidden = true;
-    $('friends-button').click();
+    openFriendsWithTab('invites');
   };
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
@@ -114,6 +115,107 @@
   }
   for (const [id, mode] of Object.entries(modes)) forms.room.elements.mode.add(option(id, mode.label));
 
+  function syncRoomModeChips() {
+    const select = forms.room?.elements?.mode;
+    if (!select) return;
+    if (!Object.hasOwn(modes, select.value)) select.value = 'duel';
+    const current = select.value;
+    const container = $('room-mode-chips');
+    if (!container) return;
+    for (const chip of container.querySelectorAll('[data-room-mode]')) {
+      const active = chip.dataset.roomMode === current;
+      chip.classList.toggle('is-selected', active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
+  }
+  syncRoomModeChips();
+  forms.room?.elements?.mode?.addEventListener('change', syncRoomModeChips);
+  forms.room?.addEventListener('reset', () => setTimeout(syncRoomModeChips, 0));
+  $('practice-mode')?.addEventListener('change', () => {
+    const chosen = $('practice-mode').value;
+    if (forms.room?.elements?.mode && Object.hasOwn(modes, chosen) && !roomId) {
+      forms.room.elements.mode.value = chosen;
+      syncRoomModeChips();
+    }
+  });
+
+  function setFriendsTab(tab = 'list') {
+    activeFriendsTab = tab === 'invites' ? 'invites' : 'list';
+    if (!friendsDialog) return;
+    for (const btn of friendsDialog.querySelectorAll('[data-friends-tab]')) {
+      const active = btn.dataset.friendsTab === activeFriendsTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('aria-selected', String(active));
+    }
+    for (const pane of friendsDialog.querySelectorAll('[data-friends-pane]')) {
+      pane.hidden = pane.dataset.friendsPane !== activeFriendsTab;
+    }
+  }
+  setFriendsTab('list');
+
+  function syncFriendsBadge(data = hall) {
+    const incomingRequests = data?.friends ? data.friends.filter(friend => friend.incoming && !friend.accepted).length : 0;
+    const roomInvites = data?.invites ? data.invites.length : 0;
+    const count = incomingRequests + roomInvites;
+    const badge = $('friends-invite-badge');
+    if (badge) {
+      badge.hidden = count <= 0;
+      badge.textContent = String(count);
+    }
+    const button = $('friends-button');
+    if (button) {
+      button.classList.toggle('has-badge', count > 0);
+      if (count > 0) button.dataset.badge = String(count);
+      else delete button.dataset.badge;
+    }
+  }
+  syncFriendsBadge(null);
+
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const roomChip = target.closest('#room-mode-chips [data-room-mode]');
+    if (roomChip && forms.room?.elements?.mode) {
+      const nextMode = roomChip.dataset.roomMode;
+      if (Object.hasOwn(modes, nextMode)) {
+        forms.room.elements.mode.value = nextMode;
+        syncRoomModeChips();
+        forms.room.elements.mode.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    const friendsTab = target.closest('#friends-dialog [data-friends-tab]');
+    if (friendsTab) {
+      setFriendsTab(friendsTab.dataset.friendsTab);
+    }
+  });
+
+  let queueClockInterval = null;
+  function stopQueueClock() {
+    if (queueClockInterval) {
+      clearInterval(queueClockInterval);
+      queueClockInterval = null;
+    }
+  }
+  function startQueueClock(startedAt) {
+    stopQueueClock();
+    const render = () => {
+      const timerEl = $('matchmaking-timer');
+      if (!timerEl) return;
+      const elapsed = Math.max(0, Math.floor((performance.now() - startedAt) / 1000));
+      timerEl.textContent = String(Math.floor(elapsed / 60)).padStart(2, '0') + ':' + String(elapsed % 60).padStart(2, '0');
+    };
+    render();
+    queueClockInterval = setInterval(() => {
+      if (!finding || !queueDialog?.open) {
+        stopQueueClock();
+        return;
+      }
+      render();
+    }, 1000);
+  }
+
   function showLogin(mode = 'login') {
     authMode = mode;
     $('online-lobby').hidden = true;
@@ -140,6 +242,11 @@
   function chooseMode(clear = false) {
     const select = $('practice-mode');
     if (select && (clear || !Object.hasOwn(modes, select.value))) select.value = 'duel';
+    OngGame.syncModeCards?.();
+    if (select && forms.room?.elements?.mode && !roomId) {
+      forms.room.elements.mode.value = select.value;
+      syncRoomModeChips();
+    }
     modeDialog.showModal();
   }
 
@@ -155,10 +262,12 @@
   }
 
   function requireLogin(message) {
+    stopQueueClock();
     me = hall = roomId = null;
     inside = false;
     finding = match = null;
     detached.clear();
+    syncFriendsBadge(null);
     if (friendsDialog.open) friendsDialog.close();
     if (queueDialog.open) queueDialog.close();
     OngGame.endOnline();
@@ -323,6 +432,8 @@
     const chosen = $('practice-mode').value;
     if (!Object.hasOwn(modes, chosen)) return;
     forms.room.elements.mode.value = chosen;
+    syncRoomModeChips();
+    OngGame.syncModeCards?.();
     OngGame.prepareGraphics();
     if (arena) arena.hidden = arena.inert = false;
     if (top) top.inert = false;
@@ -461,35 +572,92 @@
     const mode = modes[room.mode];
     const squads = mode.teams && room.mode !== 'duel';
     const isHost = room.host === me.id;
+    const waiting = room.status === 'waiting';
     $('room-details').hidden = false;
     $('room-members').textContent = mode.label + ' · ' + room.members.length + '/' + mode.slots + ' 已加入';
     $('copy-room').dataset.room = room.id;
-    const key = JSON.stringify(room.lineup);
+    const key = JSON.stringify([room.status, room.host, me?.id, room.members, room.lineup]);
     if (roomPaint !== key) {
       roomPaint = key;
       cancelAnimationFrame(rosterFrame);
       const previews = [];
-      $('room-roster').replaceChildren(...room.lineup.map(pig => {
-        const card = document.createElement('li'), canvas = document.createElement('canvas');
-        canvas.width = 140;
-        canvas.height = 90;
-        canvas.setAttribute('aria-label', pig.name + ' 的猪猪');
-        previews.push([canvas, { ...pig.shape, color: pig.coat || pig.shape.color }]);
+      const seats = [...room.lineup];
+      if (waiting && seats.length < mode.slots) {
+        const targetSlots = room.mode === 'solo' ? Math.min(mode.slots, Math.max(seats.length, 4)) : mode.slots;
+        while (seats.length < targetSlots) {
+          seats.push({ id: 'open-' + seats.length, name: '', team: seats.length % Math.max(1, mode.teams), bot: true, emptyOnly: true, level: 1 });
+        }
+      }
+      const makeSeatCard = (pig, index, teamIdx) => {
+        const isEmpty = waiting && Boolean(pig.bot);
+        const pigIsHost = !pig.bot && pig.id === room.host;
+        const pigIsSelf = !pig.bot && pig.id === me.id;
+        const card = document.createElement('li');
+        card.className = 'room-seat team-' + teamIdx +
+          (pigIsHost ? ' is-host' : '') +
+          (pigIsSelf ? ' is-self' : '') +
+          (isEmpty ? ' is-empty' : '') +
+          (!waiting && pig.bot ? ' is-bot' : '');
         const label = document.createElement('strong'), detail = document.createElement('small');
-        label.textContent = pig.name;
-        detail.textContent = 'Lv. ' + (pig.id === me.id ? Math.max(OngGame.localLevel(), pig.level) : pig.level) +
-          (pig.bot ? ' · 陪练' : pig.id === room.host ? ' · 房主' : '') +
-          (squads ? ' · ' + teamNames[pig.team] : '');
-        card.append(canvas, label, detail);
+        if (isEmpty) {
+          const placeholder = document.createElement('div');
+          placeholder.className = 'seat-empty-slot';
+          placeholder.setAttribute('aria-hidden', 'true');
+          placeholder.textContent = '＋';
+          label.textContent = '空位待加入';
+          detail.textContent = pig.emptyOnly || !pig.name ? '可邀好友入座' : '陪练「' + pig.name + '」补位';
+          card.append(placeholder, label, detail);
+        } else {
+          const canvas = document.createElement('canvas');
+          canvas.width = 140;
+          canvas.height = 90;
+          canvas.setAttribute('aria-label', pig.name + ' 的猪猪');
+          previews.push([canvas, { ...pig.shape, color: pig.coat || pig.shape.color }]);
+          const level = pigIsSelf ? Math.max(OngGame.localLevel(), pig.level) : pig.level;
+          label.textContent = pig.name + (pigIsSelf ? ' · 你' : '');
+          detail.textContent = 'Lv. ' + level +
+            (pig.bot ? ' · 陪练猪' : pigIsHost ? ' · 房主' : ' · 已就位');
+          card.append(canvas, label, detail);
+        }
         return card;
-      }));
+      };
+      if (mode.teams) {
+        const teamCount = mode.teams;
+        const perTeam = Math.max(1, Math.floor(mode.slots / teamCount));
+        const groups = Array.from({ length: teamCount }, (_, t) => {
+          const teamPigs = seats.filter(p => (p.team % teamCount) === t)
+            .sort((a, b) => Number(Boolean(a.bot)) - Number(Boolean(b.bot)));
+          while (waiting && teamPigs.length < perTeam) {
+            teamPigs.push({ id: 'open-' + t + '-' + teamPigs.length, name: '', team: t, bot: true, emptyOnly: true, level: 1 });
+          }
+          const groupItem = document.createElement('li');
+          groupItem.className = 'team-group team-' + (t % 3);
+          const banner = document.createElement('div');
+          banner.className = 'team-banner';
+          const bannerTitle = document.createElement('span');
+          bannerTitle.textContent = (room.mode === 'duel' ? (t === 0 ? '🍓 粉方擂主' : '💧 蓝方挑战') : (['🍓 ', '💧 ', '🌿 '][t % 3] + teamNames[t % 3]));
+          const bannerCount = document.createElement('span');
+          const humansInTeam = teamPigs.filter(p => !p.bot).length;
+          bannerCount.textContent = humansInTeam + '/' + perTeam;
+          banner.append(bannerTitle, bannerCount);
+          const seatList = document.createElement('ul');
+          seatList.className = 'team-seats';
+          seatList.append(...teamPigs.map((pig, idx) => makeSeatCard(pig, idx, t % 3)));
+          groupItem.append(banner, seatList);
+          return groupItem;
+        });
+        $('room-roster').replaceChildren(...groups);
+      } else {
+        seats.sort((a, b) => Number(Boolean(a.bot)) - Number(Boolean(b.bot)));
+        $('room-roster').replaceChildren(...seats.map((pig, index) => makeSeatCard(pig, index, index % 3)));
+      }
       const paintPreview = () => {
         if (!dialog.open || roomId !== room.id) { roomPaint = ''; return; }
         const next = previews.shift();
         if (next) OngView.portrait(...next);
         if (previews.length) rosterFrame = requestAnimationFrame(paintPreview);
       };
-      rosterFrame = requestAnimationFrame(paintPreview);
+      if (previews.length) rosterFrame = requestAnimationFrame(paintPreview);
     }
     const friends = (hall?.friends || []).filter(f => f.accepted && !room.members.some(p => p.id === f.id));
     forms.invite.hidden = !isHost || !friends.length || room.members.length >= mode.slots;
@@ -550,6 +718,7 @@
     $('online-lobby').hidden = false;
     $('phone-bind').hidden = !phoneAuth || me.phoneBound;
     $('online-me').textContent = me.name + ' · 联机饲料 ' + me.feed + ' 袋 · Ong 出 ' + me.rings + ' 只';
+    syncRoomModeChips();
     paintInvites('room-join-invites');
     paintRows('online-rooms', hall.rooms, room => row(
       room.name + ' · ' + modes[room.mode].label + (room.status === 'active' ? ' · 进行中' : ''),
@@ -567,6 +736,7 @@
       () => joinRoom(invite.id), '加入'), '暂无邀请');
   }
   function paintFriends() {
+    syncFriendsBadge(hall);
     rows('online-friends', hall.friends.filter(friend => !friend.accepted).map(friend => {
       if (!friend.incoming) return row(friend.name + ' · 等待同意');
       return row(friend.name, async () => {
@@ -594,6 +764,7 @@
   };
 
   function announceLobby(data) {
+    syncFriendsBadge(data);
     if (noticeAccount !== data.me.id) {
       noticeAccount = data.me.id;
       seenNotices.clear();
@@ -797,10 +968,12 @@
     if ($('online-close')) $('online-close').hidden = false;
     forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = true;
     $('online-lobby').hidden = false;
+    syncRoomModeChips();
     if (!dialog.open) dialog.showModal();
     if (hall) paintLobby();
   }
   function openOnlineRooms() {
+    if (finding) cancelQueue.click();
     OngAudio.unlock();
     OngGame.endOnline();
     showRooms();
@@ -876,11 +1049,13 @@
     } catch (error) {
       if (error.status !== 401) throw error;
     }
+    stopQueueClock();
     me = hall = roomId = null;
     inside = false;
     finding = match = null;
     pendingAfterLogin = null;
     detached.clear();
+    syncFriendsBadge(null);
     notice.hidden = true;
     if (friendsDialog.open) friendsDialog.close();
     if (queueDialog.open) queueDialog.close();
@@ -985,21 +1160,26 @@
       else status.textContent = error.message;
     } finally { if (version === friendLoad) friendMore.disabled = false; }
   }
-  function openFriendsDialog() {
+  function openFriendsWithTab(tab = 'list') {
+    if (!me) {
+      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', () => openFriendsWithTab(tab));
+      return;
+    }
     $('friends-cards').replaceChildren();
     friendMore.hidden = true;
     friendCursor = '';
+    setFriendsTab(tab);
+    syncFriendsBadge(hall);
     friendsDialog.showModal();
     if (hall) paintFriends();
     refresh();
     loadFriends();
   }
+  function openFriendsDialog() {
+    openFriendsWithTab('list');
+  }
   $('friends-button').onclick = () => {
-    if (!me) {
-      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', openFriendsDialog);
-      return;
-    }
-    openFriendsDialog();
+    openFriendsWithTab('list');
   };
   friendsDialog.addEventListener('close', () => { friendLoad++; });
   friendMore.onclick = () => loadFriends();
@@ -1007,7 +1187,8 @@
   function closeQueue(ticket) {
     if (finding !== ticket) return false;
     finding = null;
-    queueDialog.close();
+    stopQueueClock();
+    if (queueDialog.open) queueDialog.close();
     return true;
   }
 
@@ -1018,11 +1199,12 @@
       else openLoginDialog('登录后即可与好友组队联机和冲榜 ✨');
       return;
     }
-    const ticket = { sending: false, timer: null, stopping: false };
+    const ticket = { sending: false, timer: null, stopping: false, startedAt: performance.now() };
     finding = ticket;
     cancelQueue.disabled = false;
     queueNote.textContent = modes[mode].label + ' · 正在寻找对手…';
-    queueDialog.showModal();
+    startQueueClock(ticket.startedAt);
+    if (!queueDialog.open) queueDialog.show();
     OngAudio.unlock();
     async function poll() {
       if (finding !== ticket || ticket.stopping) return;
@@ -1070,9 +1252,19 @@
       ticket.timer = setTimeout(ticket.poll, 1200);
     }
   };
+  queueDialog.addEventListener('close', () => {
+    stopQueueClock();
+  });
   queueDialog.addEventListener('cancel', event => {
     event.preventDefault();
     cancelQueue.click();
+  });
+  window.addEventListener('keydown', event => {
+    if (event.code === 'Escape' && finding && queueDialog?.open &&
+        !document.querySelector('dialog[open]:not(#matchmaking-dialog)')) {
+      event.preventDefault();
+      cancelQueue.click();
+    }
   });
 
   forms.friend.onsubmit = e => {
