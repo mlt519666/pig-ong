@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="捏一只猪猪，跳进竞技场，用屁股把对手 Ong 出圈。">
+  <meta name="description" content="捏一只猪猪，跳进云朵竞技场，用屁股把对手 Ong 出圈。">
   <title>猪猪 ONG！</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
@@ -13,36 +13,245 @@
   <script defer src="online.js"></script>
   <script defer src="tutorial.js"></script>
 </head>
-<body>
-  <header class="top" id="game-top" inert>
-    <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
+<body data-ui-state="splash">
+  <section id="splash-screen" class="splash-screen" aria-label="猪猪 ONG 云朵乐园封面">
+    <div class="splash-backdrop" aria-hidden="true">
+      <svg class="splash-park-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <linearGradient id="sp-rainbow" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ff9ec7" stop-opacity="0.55"/>
+            <stop offset="33%" stop-color="#ffe680" stop-opacity="0.55"/>
+            <stop offset="66%" stop-color="#8ce9c2" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="#8fd3ff" stop-opacity="0.55"/>
+          </linearGradient>
+          <linearGradient id="sp-cloud" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="100%" stop-color="#f5eaff"/>
+          </linearGradient>
+          <linearGradient id="sp-wheel-rim" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ff8db8"/>
+            <stop offset="50%" stop-color="#ffd95e"/>
+            <stop offset="100%" stop-color="#7cc9ff"/>
+          </linearGradient>
+        </defs>
+        <!-- Pastel Rainbow Arch -->
+        <path d="M 160 760 A 560 520 0 0 1 1280 760" fill="none" stroke="url(#sp-rainbow)" stroke-width="46" stroke-linecap="round"/>
+        <path d="M 205 760 A 515 475 0 0 1 1235 760" fill="none" stroke="#ffffff" stroke-opacity="0.42" stroke-width="14" stroke-linecap="round"/>
+
+        <!-- Distant Drifting Clouds -->
+        <g class="svg-cloud-drift slow">
+          <path d="M110 250 a42 42 0 0 1 48-34 a56 56 0 0 1 104-10 a46 46 0 0 1 64 42 a34 34 0 0 1-14 66 H120 a34 34 0 0 1-10-64Z" fill="#ffffff" fill-opacity="0.72"/>
+          <path d="M1060 190 a36 36 0 0 1 44-28 a50 50 0 0 1 92-8 a40 40 0 0 1 54 36 a30 30 0 0 1-12 56 H1072 a30 30 0 0 1-12-56Z" fill="#ffffff" fill-opacity="0.68"/>
+        </g>
+
+        <!-- Pastel Candy Ferris Wheel (Left Cloud Horizon) -->
+        <g class="svg-ferris-station" transform="translate(245, 540)">
+          <path d="M-92 195 L0 0 L92 195" fill="none" stroke="#fff7fb" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M-92 195 L0 0 L92 195" fill="none" stroke="#f39ac2" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+          <g class="svg-ferris-wheel">
+            <circle cx="0" cy="0" r="142" fill="none" stroke="#ffffff" stroke-width="14"/>
+            <circle cx="0" cy="0" r="142" fill="none" stroke="url(#sp-wheel-rim)" stroke-width="7"/>
+            <circle cx="0" cy="0" r="102" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="4" stroke-dasharray="10 10"/>
+            <g stroke="#ffffff" stroke-width="4.5">
+              <line x1="0" y1="-142" x2="0" y2="142"/>
+              <line x1="-142" y1="0" x2="142" y2="0"/>
+              <line x1="-100" y1="-100" x2="100" y2="100"/>
+              <line x1="100" y1="-100" x2="-100" y2="100"/>
+            </g>
+            <!-- 8 Candy Cabins -->
+            <rect x="-18" y="-162" width="36" height="26" rx="12" fill="#ff84b3" stroke="#ffffff" stroke-width="4"/>
+            <rect x="126" y="-13" width="36" height="26" rx="12" fill="#ffd954" stroke="#ffffff" stroke-width="4"/>
+            <rect x="-18" y="136" width="36" height="26" rx="12" fill="#77c7ff" stroke="#ffffff" stroke-width="4"/>
+            <rect x="-162" y="-13" width="36" height="26" rx="12" fill="#73e6b6" stroke="#ffffff" stroke-width="4"/>
+            <rect x="84" y="-116" width="34" height="24" rx="11" fill="#c39bff" stroke="#ffffff" stroke-width="4"/>
+            <rect x="84" y="92" width="34" height="24" rx="11" fill="#ff9d78" stroke="#ffffff" stroke-width="4"/>
+            <rect x="-118" y="92" width="34" height="24" rx="11" fill="#ffe169" stroke="#ffffff" stroke-width="4"/>
+            <rect x="-118" y="-116" width="34" height="24" rx="11" fill="#8ad8ff" stroke="#ffffff" stroke-width="4"/>
+          </g>
+          <circle cx="0" cy="0" r="24" fill="#ffe05d" stroke="#ffffff" stroke-width="6"/>
+          <circle cx="0" cy="0" r="9" fill="#ff74a8"/>
+        </g>
+
+        <!-- Bobbing Hot-Air Balloons -->
+        <g class="svg-balloon b-right">
+          <g transform="translate(1195, 305)">
+            <ellipse cx="0" cy="0" rx="64" ry="76" fill="#ff8bb9" stroke="#ffffff" stroke-width="6"/>
+            <path d="M0 -76 C28 -50 28 50 0 76 C-28 50 -28 -50 0 -76Z" fill="#ffe26a"/>
+            <line x1="-20" y1="74" x2="-13" y2="98" stroke="#ffffff" stroke-width="3.5"/>
+            <line x1="20" y1="74" x2="13" y2="98" stroke="#ffffff" stroke-width="3.5"/>
+            <rect x="-18" y="96" width="36" height="24" rx="7" fill="#ffb677" stroke="#ffffff" stroke-width="4"/>
+          </g>
+        </g>
+        <g class="svg-balloon b-left">
+          <g transform="translate(370, 215) scale(0.68)">
+            <ellipse cx="0" cy="0" rx="58" ry="68" fill="#7acaff" stroke="#ffffff" stroke-width="6"/>
+            <path d="M0 -68 C25 -44 25 44 0 68 C-25 44 -25 -44 0 -68Z" fill="#9cf0c8"/>
+            <line x1="-18" y1="66" x2="-11" y2="88" stroke="#ffffff" stroke-width="3.5"/>
+            <line x1="18" y1="66" x2="11" y2="88" stroke="#ffffff" stroke-width="3.5"/>
+            <rect x="-16" y="86" width="32" height="22" rx="6" fill="#ffc484" stroke="#ffffff" stroke-width="4"/>
+          </g>
+        </g>
+
+        <!-- Sparkle Stars -->
+        <g class="svg-sparkles" fill="#fff9c7">
+          <path d="M510 150 l7 19 19 7 -19 7 -7 19 -7 -19 -19 -7 19 -7Z"/>
+          <path d="M955 135 l6 15 15 6 -15 6 -6 15 -6 -15 -15 -6 15 -6Z"/>
+          <path d="M1285 470 l8 20 20 8 -20 8 -8 20 -8 -20 -20 -8 20 -8Z"/>
+          <path d="M165 360 l6 14 14 6 -14 6 -6 14 -6 -14 -14 -6 14 -6Z"/>
+        </g>
+
+        <!-- Foreground Puffy Marshmallow Cloud Banks -->
+        <g class="svg-cloud-drift fast">
+          <path d="M-90 900 V735 a88 88 0 0 1 132-62 a110 110 0 0 1 196-14 a95 95 0 0 1 158 34 a85 85 0 0 1 138 22 a115 115 0 0 1 198-12 a96 96 0 0 1 164 16 a108 108 0 0 1 195-22 a92 92 0 0 1 165 24 a88 88 0 0 1 124 34 a96 96 0 0 1 160-18 a92 92 0 0 1 140 36 V900 Z" fill="url(#sp-cloud)"/>
+        </g>
+      </svg>
+    </div>
+
+    <div class="splash-content">
+      <div class="splash-mascot" aria-hidden="true">
+        <svg viewBox="0 0 140 124" width="118" height="104">
+          <!-- Golden Crown -->
+          <path d="M46 28 L53 10 L70 22 L87 10 L94 28 Z" fill="#ffd84a" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+          <!-- Chubby Ears -->
+          <ellipse cx="36" cy="46" rx="16" ry="20" transform="rotate(-24 36 46)" fill="#ff9bc2" stroke="#ffffff" stroke-width="4.5"/>
+          <ellipse cx="104" cy="46" rx="16" ry="20" transform="rotate(24 104 46)" fill="#ff9bc2" stroke="#ffffff" stroke-width="4.5"/>
+          <!-- Mochi Pig Body -->
+          <ellipse cx="70" cy="70" rx="48" ry="42" fill="#ffb3d1" stroke="#ffffff" stroke-width="5"/>
+          <ellipse cx="56" cy="46" rx="18" ry="8" transform="rotate(-14 56 46)" fill="#ffffff" fill-opacity="0.48"/>
+          <!-- Rosy Cheeks -->
+          <ellipse cx="39" cy="76" rx="9" ry="5.5" fill="#ff6ca3" fill-opacity="0.55"/>
+          <ellipse cx="101" cy="76" rx="9" ry="5.5" fill="#ff6ca3" fill-opacity="0.55"/>
+          <!-- Sparkly Eyes -->
+          <circle cx="49" cy="64" r="5.5" fill="#35214d"/>
+          <circle cx="47.2" cy="62.2" r="2" fill="#ffffff"/>
+          <circle cx="91" cy="64" r="5.5" fill="#35214d"/>
+          <circle cx="89.2" cy="62.2" r="2" fill="#ffffff"/>
+          <!-- Snout -->
+          <ellipse cx="70" cy="76" rx="17" ry="12.5" fill="#ff7eb0" stroke="#ffffff" stroke-width="3.5"/>
+          <ellipse cx="64" cy="76" rx="3.2" ry="4.6" fill="#47234f"/>
+          <ellipse cx="76" cy="76" rx="3.2" ry="4.6" fill="#47234f"/>
+        </svg>
+      </div>
+
+      <div class="splash-logo-wrap">
+        <div class="splash-logo" aria-label="猪猪 ONG！">
+          <span class="splash-logo-pig">猪猪</span>
+          <span class="splash-logo-ong">ONG！</span>
+        </div>
+        <div class="splash-subtitle">🎡 云朵屁股撞撞派对</div>
+      </div>
+
+      <div class="splash-actions">
+        <button id="splash-play" class="jelly-btn jelly-yellow splash-play-btn" type="button">
+          <span class="splash-btn-main">点击进入乐园 · 游客开玩</span>
+        </button>
+        <button id="splash-login" class="jelly-btn jelly-candy splash-login-btn" type="button">账号登录 / 云存档</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Zone 1: Top-Left Floating Profile & Tier Capsule -->
+  <aside id="lobby-profile-card" class="lobby-zone lobby-profile-card" aria-label="玩家档案">
+    <div class="profile-avatar" aria-hidden="true">
+      <svg viewBox="0 0 56 56" width="42" height="42">
+        <circle cx="28" cy="28" r="25" fill="#ffb5d3" stroke="#ffffff" stroke-width="3.5"/>
+        <ellipse cx="14" cy="15" rx="6" ry="8" transform="rotate(-22 14 15)" fill="#ff94be"/>
+        <ellipse cx="42" cy="15" rx="6" ry="8" transform="rotate(22 42 15)" fill="#ff94be"/>
+        <circle cx="19" cy="25" r="3.1" fill="#35214d"/>
+        <circle cx="37" cy="25" r="3.1" fill="#35214d"/>
+        <ellipse cx="28" cy="33" rx="10" ry="7.2" fill="#ff78ac" stroke="#ffffff" stroke-width="2"/>
+        <ellipse cx="24.6" cy="33" rx="2" ry="2.8" fill="#35214d"/>
+        <ellipse cx="31.4" cy="33" rx="2" ry="2.8" fill="#35214d"/>
+      </svg>
+    </div>
+    <button id="lobby-account-pill" class="lobby-account-pill" type="button">
+      <span id="lobby-player-name" class="lobby-player-name">糯米猪</span>
+      <span id="lobby-auth-badge" class="lobby-auth-badge">游客 · 点此登录</span>
+    </button>
+    <span id="lobby-stats-pill" class="lobby-stats-pill">Lv.1 · 11.0kg</span>
+  </aside>
+
+  <!-- Zone 2: Top-Right Floating Economy & Utility Bar -->
+  <header class="top lobby-zone" id="game-top">
+    <div class="brand" hidden><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
     <div class="top-actions">
-      <button id="sound" class="icon-button" type="button" aria-pressed="true">音效 开</button>
-      <button id="my-pig" class="icon-button" type="button">我的猪猪</button>
-      <button id="friends-button" class="icon-button" type="button">好友列表</button>
-      <button id="online-button" class="icon-button online-action" type="button">联机 ONG</button>
-      <button id="ranking" class="icon-button" type="button">排行榜</button>
-      <button id="guide-button" class="icon-button" type="button">教程说明</button>
-      <button id="fullscreen-button" class="icon-button" type="button" aria-pressed="false">全屏</button>
+      <button id="lobby-feed-btn" class="jelly-pill feed-currency-pill" type="button" aria-label="猪猪饲料与食堂">
+        <span class="feed-emoji" aria-hidden="true">🌾</span>
+        <span id="lobby-feed-count" class="feed-count">2</span>
+        <span class="feed-unit">袋</span>
+        <span class="plus-badge" aria-hidden="true">+</span>
+      </button>
+      <button id="sound" class="icon-button utility-pill" type="button" aria-pressed="true">音效 开</button>
+      <button id="guide-button" class="icon-button utility-pill" type="button">教程说明</button>
+      <button id="fullscreen-button" class="icon-button utility-pill" type="button" aria-pressed="false">全屏</button>
     </div>
   </header>
-  <main id="arena-screen" hidden inert>
+
+  <!-- Zone 3: Left Social & Online Hall Rail -->
+  <nav id="lobby-left-rail" class="lobby-zone lobby-left-rail" aria-label="社交与联机">
+    <button id="friends-button" class="icon-button social-capsule friends-capsule" type="button">
+      <span class="capsule-icon" aria-hidden="true">👯</span>
+      <span class="capsule-label">好友 / 组队</span>
+    </button>
+    <button id="online-button" class="icon-button online-action social-capsule online-capsule" type="button">
+      <span class="capsule-icon" aria-hidden="true">🌐</span>
+      <span class="capsule-label">联机大厅</span>
+    </button>
+  </nav>
+
+  <!-- Zone 4: Right Feature Entry Rail -->
+  <nav id="lobby-right-rail" class="lobby-zone lobby-right-rail" aria-label="猪猪成长与排行">
+    <button id="my-pig" class="icon-button feature-jelly-card card-wardrobe" type="button">
+      <span class="feature-card-icon" aria-hidden="true">👑</span>
+      <span class="feature-card-label">猪猪衣柜</span>
+    </button>
+    <button id="ranking" class="icon-button feature-jelly-card card-ranking" type="button">
+      <span class="feature-card-icon" aria-hidden="true">🏆</span>
+      <span class="feature-card-label">排行榜</span>
+    </button>
+    <button id="skill-layout" class="icon-button feature-jelly-card card-controls" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
+  </nav>
+
+  <!-- Zone 5a: Bottom-Center Subtle Cloud Stage Hint Pill -->
+  <div id="lobby-stage-hint" class="lobby-zone lobby-stage-hint" aria-live="polite">
+    <span>✨ 戳戳猪猪弹一弹</span>
+    <span class="hint-dot" aria-hidden="true">·</span>
+    <span id="arena-name" class="pill">圆台</span>
+    <span class="hint-dot" aria-hidden="true">·</span>
+    <span id="round" class="round-wrap"><span id="round-state" class="mode">练习场</span></span>
+  </div>
+
+  <!-- Zone 5b: Bottom-Right Party Launch Dock -->
+  <aside id="launch-dock" class="lobby-zone launch-dock" aria-label="派对开赛区">
+    <div id="weight-warning" class="weight-warning" role="status" hidden>重量告急，小心被 Ong 飞啦！</div>
+    <div class="launch-top-row">
+      <button id="change-mode" class="icon-button mode-bubble-card" type="button">
+        <span class="mode-wheel-icon" aria-hidden="true">🎡</span>
+        <span class="mode-bubble-body">
+          <span id="lobby-mode-label" class="mode-bubble-title">1v1 练习擂台</span>
+          <small class="mode-bubble-sub">切换模式 ▾</small>
+        </span>
+      </button>
+      <button id="cup" class="secondary launch-cup-pill" type="button">🏆 Ong 大赛</button>
+    </div>
+    <button id="start" class="primary launch-hero-cta" type="button">🎉 派对开撞！</button>
+  </aside>
+
+  <main id="arena-screen">
     <section class="game" aria-label="猪猪竞技场">
-      <div class="game-head">
+      <div class="game-head" hidden>
         <div><div class="eyebrow">PIG BUTT CLUB</div><h1>屁股竞技场<span>！</span></h1></div>
-        <div class="game-badges">
-          <div id="arena-name" class="pill">圆台</div><div id="round-state" class="mode">练习赛</div>
-          <div id="weight-warning" class="weight-warning" role="status" hidden>重量告急，小心被 Ong 飞啦！</div>
-        </div>
       </div>
+
+      <!-- Floating Top-Center Combat Scoreboard Capsule (visible in playing state) -->
       <div class="hud">
         <div class="fighter"><span id="player-dot" class="dot pink"></span><div><b id="player-name">你的猪猪</b><div class="meter"><i id="player-bar"></i></div></div></div>
         <div id="timer" class="timer" aria-label="已用时间">00:00</div>
         <div class="fighter enemy"><span id="bot-dot" class="dot yellow"></span><div><b id="bot-name">对手</b><div class="meter"><i id="bot-bar"></i></div></div></div>
       </div>
+
+      <!-- Floating Control Layout Editor Toolbar (visible when #stage.is-editing) -->
       <div class="arena-actions" aria-label="擂台设置">
-        <button id="change-mode" class="icon-button" type="button">更换规模</button>
-        <button id="skill-layout" class="icon-button" type="button" aria-pressed="false" aria-controls="stick-settings">调整操控</button>
         <div id="stick-settings" class="stick-settings" hidden>
           <button id="stick-choice" class="icon-button" type="button">摇杆开关</button>
           <select id="control-target" aria-label="要调整的控件"><option value="stick">移动摇杆</option><option value="spin">螺旋冲</option><option value="fart">臭屁键</option></select>
@@ -54,6 +263,7 @@
           <button id="stick-reset" class="icon-button" type="button">重置控件</button>
         </div>
       </div>
+
       <div class="stage" id="stage">
         <canvas id="arena" aria-label="竞技擂台，支持触屏拖动和键盘操作"></canvas>
         <aside id="friend-notice" class="friend-notice" hidden>
@@ -66,52 +276,55 @@
         </div>
         <button id="spin" class="skill stage-skill" type="button" aria-label="螺旋冲" title="点按或按 Space · 持续 2.5 秒"><span class="skill-icon" aria-hidden="true">↻</span><b>螺旋冲</b><span class="spin-clock" aria-hidden="true" hidden></span><small id="spin-time" hidden></small></button>
         <button id="fart" class="skill stage-skill stinky" type="button" aria-label="臭屁" title="F · 每局一次，命中后眩晕 1 秒"><span class="skill-icon" aria-hidden="true">✳</span><b>臭屁</b><small id="fart-label">F</small></button>
+
         <div id="overlay" class="overlay">
           <div class="overlay-card">
             <span id="status-tag" class="eyebrow">READY TO ONG?</span>
             <h2 id="status-title">屁股准备好了吗？</h2>
             <p id="status-text">拖动猪猪屁股，朝对手顶过去！</p>
             <div class="overlay-actions">
-              <button id="start" class="primary" type="button">练习ong!</button>
-              <button id="cup" class="secondary" type="button">Ong 大赛</button>
+              <button id="result-back-lobby" class="secondary" type="button">🏠 返回云朵大厅</button>
             </div>
           </div>
         </div>
-      <div class="match-options">
-        <div class="combat-status" role="status" id="combat-status" hidden>
-          <strong id="kill-count" class="combat-type"></strong>
-          <div id="frenzy-text" hidden>
-            <strong class="combat-type" data-depth="狂热">狂热</strong>
-            <span class="combat-type protection-type" data-depth="体力与重量保护">体力与重量保护</span>
+
+        <div class="match-options">
+          <div class="combat-status" role="status" id="combat-status" hidden>
+            <strong id="kill-count" class="combat-type"></strong>
+            <div id="frenzy-text" hidden>
+              <strong class="combat-type" data-depth="狂热">狂热</strong>
+              <span class="combat-type protection-type" data-depth="体力与重量保护">体力与重量保护</span>
+            </div>
+          </div>
+          <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
+          <div id="cup-controls" class="cup-controls" hidden>
+            <button id="cup-pause" class="icon-button" type="button">暂停</button>
+            <button id="cup-exit" class="icon-button" type="button">退出大赛</button>
           </div>
         </div>
-        <button id="leave-spectate" class="secondary" type="button" hidden>退出观战</button>
-        <div id="cup-controls" class="cup-controls" hidden>
-          <button id="cup-pause" class="icon-button" type="button">暂停</button>
-          <button id="cup-exit" class="icon-button" type="button">退出大赛</button>
-        </div>
-      </div>
       </div>
     </section>
   </main>
+
   <div id="rotate-screen" class="rotate-screen" role="dialog" aria-modal="true" aria-labelledby="rotate-title" hidden>
     <div class="rotate-card">
       <h2 id="rotate-title">横过来，开打！</h2>
-      <p id="rotate-help">横屏能留出更大的擂台和操作空间。</p>
+      <p id="rotate-help">横屏能留出更大的云朵擂台和操作空间。</p>
       <div class="side-actions">
         <button id="landscape-fullscreen" class="primary" type="button">切换横屏</button>
         <button id="keep-portrait" class="secondary" type="button">继续当前方向</button>
       </div>
     </div>
   </div>
+
   <dialog id="guide-dialog" aria-labelledby="guide-title">
     <div class="panel-head"><h2 id="guide-title">猪猪上场指南</h2><span class="pill">玩法说明</span></div>
     <p>用屁股把对手 Ong 出圈，留在擂台上的猪猪或队伍获胜。</p>
     <ul class="quick-guide">
       <li>拨动摇杆、拖动猪猪屁股，或用 WASD、方向键移动。站定可以慢慢回体力。</li>
       <li>点「螺旋冲」或按空格，高速旋转 2.5 秒，随后冷却 6.8 秒。点「臭屁」或按 F，每局一次，命中眩晕 1 秒。</li>
-      <li>登录后选对战规模。想和朋友打，在「联机 ONG」里建房和发邀请。</li>
-      <li>排行榜只计入通过「Ong 大赛」开局的对局。练习和联机 ONG 房间不计分。</li>
+      <li>随时可切换对战规模；想和朋友打，在左侧「联机大厅」里建房和发邀请。</li>
+      <li>排行榜只计入通过「Ong 大赛」开局的对局。练习和好友房不计分。</li>
     </ul>
     <div class="side-actions">
       <a class="icon-button guide-link" href="guide.html" target="_blank" rel="noopener">完整说明书 ↗</a>
@@ -119,22 +332,26 @@
       <button id="guide-continue" class="primary" type="button">继续</button>
     </div>
   </dialog>
+
   <dialog id="scoring-dialog" aria-labelledby="scoring-title">
     <div class="panel-head"><h2 id="scoring-title">Ong 大赛计分规则</h2></div>
     <p>通过「Ong 大赛」开局后，击出真人或陪练都计入当前规模榜，也计入账号总榜。成绩在对局结算后保存。</p>
     <p>练习赛和「联机 ONG」好友房不计入排行榜。</p>
     <form method="dialog" class="side-actions"><button value="back" class="secondary">返回</button><button value="start" class="primary">参加大赛</button></form>
   </dialog>
+
   <dialog id="practice-notice" aria-labelledby="practice-notice-title">
-    <div class="panel-head"><h2 id="practice-notice-title">练习ong!</h2></div>
-    <p>这是一场练习赛，出圈数不计入排行榜。想让成绩上榜，请从「Ong 大赛」开局。</p>
+    <div class="panel-head"><h2 id="practice-notice-title">派对练习赛</h2></div>
+    <p>这是一场轻松练习赛，出圈数不计入排行榜。想让成绩上榜，请点「Ong 大赛」开局。</p>
     <form method="dialog" class="side-actions"><button value="back" class="secondary">返回</button><button value="start" class="primary">开始练习</button></form>
   </dialog>
+
   <dialog id="tutorial-prompt" aria-labelledby="tutorial-prompt-title">
     <div class="panel-head"><h2 id="tutorial-prompt-title">是否需要查看教程？</h2></div>
-    <p>跟着 3D 猪猪练习。想重看时，打开「教程说明 → 教程指引」。</p>
+    <p>跟着 3D 猪猪练习。想重看时，打开右上角「教程说明 → 教程指引」。</p>
     <div class="side-actions"><button id="tutorial-skip" class="secondary" type="button">跳过</button><button id="tutorial-start" class="primary" type="button">查看</button></div>
   </dialog>
+
   <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
     <div class="panel-head"><h2 id="tutorial-title"></h2><span id="tutorial-count" class="pill"></span><button id="tutorial-close" class="icon-button" type="button" aria-label="关闭教程">×</button></div>
     <div class="tutorial-scene">
@@ -142,7 +359,7 @@
       <div id="tutorial-path"></div>
       <div id="tutorial-welcome" hidden>
         <div class="brand"><span class="brand-mark">🐽</span><span>猪猪<span class="brand-ong">ONG!</span></span></div>
-        <strong>欢迎您</strong>
+        <strong>欢迎来到云朵乐园</strong>
       </div>
       <span id="tutorial-stage-note" role="status"></span>
       <div id="tutorial-skill" hidden aria-hidden="true"><span>↻</span></div>
@@ -152,41 +369,46 @@
     <div class="tutorial-tools"><button id="tutorial-demo" class="primary" type="button">演示</button><button id="tutorial-open-feature" class="icon-button" type="button" hidden>打开游戏面板</button></div>
     <div class="tutorial-navigation"><button id="tutorial-prev" class="icon-button" type="button">上一步</button><button id="tutorial-next" class="secondary" type="button">下一步</button></div>
   </dialog>
+
   <dialog id="mode-dialog" aria-labelledby="mode-title">
     <form id="mode-form">
-      <div class="panel-head"><h2 id="mode-title">选择对战规模</h2><span class="pill">赛前准备</span></div>
-      <p>选好规模后，就能在擂台开练习赛或 Ong 大赛。</p>
+      <div class="panel-head"><h2 id="mode-title">选择派对规模</h2><span class="pill">模式切换</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+      <p>选好规模后，就能在云朵擂台开派对练习赛或 Ong 大赛。</p>
       <label class="input-label">对战规模<select id="practice-mode" required>
-        <option value="" disabled selected>请选择</option>
-        <option value="duel">1v1</option><option value="solo">个人混战 · 4–10 只</option>
+        <option value="" disabled>请选择</option>
+        <option value="duel" selected>1v1</option><option value="solo">个人混战 · 4–10 只</option>
         <option value="2v2">2v2</option><option value="4v4">4v4</option>
         <option value="2v2v2">2v2v2</option><option value="3v3v3">3v3v3</option>
       </select></label>
-      <button class="primary full" type="submit">进入擂台</button>
+      <button class="primary full" type="submit">确认模式</button>
     </form>
   </dialog>
+
   <dialog id="pig-dialog">
-        <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-        <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
-        <div class="stat-grid">
-          <div><span>体力</span><strong id="energy-stat">100%</strong><small id="energy-level">上限 Lv. 1</small></div>
-          <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
-          <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
-        </div>
-        <div class="side-actions"><button id="wardrobe" class="secondary" type="button">换装</button><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button><button id="logout-button" class="icon-button" type="button">退出登录</button></div>
+    <div class="panel-head"><h2>我的猪猪</h2><span id="pig-level" class="pill">LV. 1</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <div class="pig-display"><span class="decor decor1">✦</span><canvas id="portrait" width="290" height="158" aria-label="你的猪猪预览"></canvas><span class="decor decor2">✧</span></div>
+    <div class="stat-grid">
+      <div><span>体力</span><strong id="energy-stat">100%</strong><small id="energy-level">上限 Lv. 1</small></div>
+      <div><span>重量</span><strong id="mass-stat">11.0</strong><small id="mass-level">基础 Lv. 1</small></div>
+      <div><span>饲料</span><strong id="feed-stat">0</strong><small>袋</small></div>
+    </div>
+    <div class="side-actions"><button id="wardrobe" class="secondary" type="button">换装</button><button id="customize" class="primary" type="button">捏猪猪</button><button id="feed" class="secondary" type="button">喂食 / 升级</button><button id="logout-button" class="icon-button" type="button">退出登录</button></div>
   </dialog>
+
   <dialog id="rank-dialog">
-        <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-        <div id="rank-filters" class="rank-filters" role="group" aria-label="排行榜对战规模"></div>
-        <p class="dialog-tip">按 Ong 大赛击出数排名，真人和陪练均计分。</p>
-        <p id="rank-status" role="status"></p>
-        <div class="rank-head"><span>猪猪</span><span>大赛出圈</span></div>
-        <ol id="ranks"></ol>
-        <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
+    <div class="panel-head"><h2>Ong 排行榜</h2><span class="pill">全站</span><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
+    <div id="rank-filters" class="rank-filters" role="group" aria-label="排行榜对战规模"></div>
+    <p class="dialog-tip">按 Ong 大赛击出数排名，真人和陪练均计分。</p>
+    <p id="rank-status" role="status"></p>
+    <div class="rank-head"><span>猪猪</span><span>大赛出圈</span></div>
+    <ol id="ranks"></ol>
+    <div class="rank-pages"><button id="rank-prev" class="icon-button" type="button">上一页</button><span id="rank-page"></span><button id="rank-next" class="icon-button" type="button">下一页</button></div>
   </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
+
   <dialog id="online-dialog">
-    <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭" hidden>×</button></div>
+    <div class="panel-head"><h2 id="online-title">登录猪猪俱乐部</h2><button id="online-close" type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <p id="online-status" role="status"></p>
     <a id="online-top-link" href="https://8.134.14.88:8082/" target="_blank" rel="noopener" hidden>在独立页面打开联机版</a>
     <form id="auth-form" hidden>
@@ -213,8 +435,8 @@
           <div class="password-field">
             <input id="signup-code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
             <button type="button" class="peek-secret" aria-controls="signup-code" aria-pressed="false" aria-label="显示验证码">
-            <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
-            <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
+              <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+              <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
             </button>
           </div>
           <button class="icon-button sms-send" type="button">发验证码</button>
@@ -228,18 +450,18 @@
       </div>
     </form>
     <form id="phone-form" hidden>
-        <label class="input-label">手机号<input name="phone" type="tel" required maxlength="20" autocomplete="tel-national" placeholder="中国大陆手机号"></label>
-        <label class="input-label" for="phone-code">短信验证码</label>
-        <div class="sms-code-row">
-          <div class="password-field">
-            <input id="phone-code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
-            <button type="button" class="peek-secret" aria-controls="phone-code" aria-pressed="false" aria-label="显示验证码">
+      <label class="input-label">手机号<input name="phone" type="tel" required maxlength="20" autocomplete="tel-national" placeholder="中国大陆手机号"></label>
+      <label class="input-label" for="phone-code">短信验证码</label>
+      <div class="sms-code-row">
+        <div class="password-field">
+          <input id="phone-code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
+          <button type="button" class="peek-secret" aria-controls="phone-code" aria-pressed="false" aria-label="显示验证码">
             <svg class="eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-5.5 10-5.5S22 12 22 12s-3.6 5.5-10 5.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
             <svg class="eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10c4.5 6 13.5 6 18 0M6 13l-2 3m8-1v4m6-6 2 3"/></svg>
-            </button>
-          </div>
-          <button class="icon-button sms-send" type="button">发验证码</button>
+          </button>
         </div>
+        <button class="icon-button sms-send" type="button">发验证码</button>
+      </div>
       <label id="phone-new-password" class="input-label" hidden>新密码<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password"></label>
       <div class="auth-actions">
         <button id="phone-submit" type="submit" class="primary">确认</button>
@@ -277,6 +499,7 @@
       </div>
     </div>
   </dialog>
+
   <dialog id="unbound-warning" aria-labelledby="unbound-title">
     <div class="panel-head"><h2 id="unbound-title">未绑定手机号</h2></div>
     <p>忘记密码后，你将无法找回账号。</p>
@@ -285,19 +508,21 @@
       <button class="primary" value="proceed">继续注册</button>
     </form>
   </dialog>
+
   <dialog id="friends-dialog" aria-labelledby="friends-title">
     <div class="panel-head"><h2 id="friends-title">好友列表</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
-              <form id="friend-form" class="inline-form">
-            <input name="username" maxlength="20" aria-label="好友用户名" placeholder="好友用户名" required>
-            <button class="secondary">添加</button>
-          </form>
-          <ul id="online-friends" class="online-list"></ul>
-          <h3>收到的邀请</h3>
-          <ul id="online-invites" class="online-list"></ul>
+    <form id="friend-form" class="inline-form">
+      <input name="username" maxlength="20" aria-label="好友用户名" placeholder="输入好友用户名" required>
+      <button class="secondary">添加</button>
+    </form>
+    <ul id="online-friends" class="online-list"></ul>
+    <h3>收到的邀请</h3>
+    <ul id="online-invites" class="online-list"></ul>
     <p id="friends-status" role="status"></p>
     <ul id="friends-cards" class="friends-cards"></ul>
     <button id="friends-more" class="icon-button full" type="button" hidden>查看更多好友</button>
   </dialog>
+
   <dialog id="wardrobe-dialog" aria-labelledby="wardrobe-title">
     <div class="panel-head"><h2 id="wardrobe-title">猪猪衣柜</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <div id="wardrobe-stage" class="wardrobe-preview"><canvas id="wardrobe-preview" width="320" height="160" aria-label="当前衣装预览"></canvas></div>
@@ -311,21 +536,24 @@
       <button id="wardrobe-save" class="primary full" type="submit">保存衣装</button>
     </form>
   </dialog>
+
   <dialog id="stick-dialog" aria-labelledby="stick-title">
     <div class="panel-head"><h2 id="stick-title">移动摇杆</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <p>可以关闭摇杆，直接在擂台上划动来移动猪猪。键盘操作也可继续使用。</p>
     <form method="dialog" class="side-actions"><button id="stick-on" class="primary">使用摇杆</button><button id="stick-off" class="secondary">关闭摇杆</button></form>
   </dialog>
+
   <dialog id="matchmaking-dialog" aria-labelledby="matchmaking-title">
-    <div class="panel-head"><h2 id="matchmaking-title">正在找对手</h2></div>
+    <div class="panel-head"><h2 id="matchmaking-title">正在寻找派对对手…</h2></div>
     <p id="matchmaking-status" role="status"></p>
     <button id="matchmaking-cancel" class="secondary full" type="button">取消匹配</button>
   </dialog>
+
   <dialog id="shape-dialog">
     <div class="panel-head"><h2>捏猪猪</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <p id="sculpt-message" class="form-message" role="status"></p>
     <canvas id="sculpt" width="620" height="320" aria-label="橡皮泥画框，在框内拖拽屁股边缘可改变局部轮廓"></canvas>
-    <p class="dialog-tip">抓住紫色轮廓，往任意方向拉捏。可以从螺旋开始，再拖出自己的形状。</p>
+    <p class="dialog-tip">抓住轮廓往任意方向拉捏。可以从螺旋开始，再捏出专属屁股造型。</p>
     <details class="shape-options">
       <summary>长宽、尾巴与颜色</summary>
       <div class="shape-fields">
@@ -337,6 +565,7 @@
     </details>
     <div class="side-actions"><button id="shape-spiral" class="secondary" type="button">螺旋屁股</button><button id="shape-undo" class="secondary" type="button">撤销一笔</button><button id="shape-reset" class="secondary" type="button">使用原样</button><button id="shape-save" class="primary" type="button">保存造型</button></div>
   </dialog>
+
   <dialog id="feed-dialog">
     <div class="panel-head"><h2>猪猪食堂</h2><button type="button" data-close class="icon-button" aria-label="关闭">×</button></div>
     <p id="feed-note"></p>

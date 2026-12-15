@@ -250,6 +250,310 @@ globalThis.OngWardrobe3D = (container, shape, angle) => {
   return true;
 };
 
+function createSkyTexture() {
+  const sky = document.createElement('canvas');
+  sky.width = 256;
+  sky.height = 512;
+  const c = sky.getContext('2d');
+  const grad = c.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#72c6ff');
+  grad.addColorStop(.27, '#9ee1ff');
+  grad.addColorStop(.54, '#ffd6ef');
+  grad.addColorStop(.79, '#ffe8d4');
+  grad.addColorStop(1, '#fff4ce');
+  c.fillStyle = grad;
+  c.fillRect(0, 0, 256, 512);
+  const sun = c.createRadialGradient(186, 108, 6, 186, 108, 156);
+  sun.addColorStop(0, 'rgba(255, 253, 232, 0.76)');
+  sun.addColorStop(.46, 'rgba(255, 235, 246, 0.30)');
+  sun.addColorStop(1, 'rgba(255, 214, 239, 0)');
+  c.fillStyle = sun;
+  c.fillRect(0, 0, 256, 512);
+  const mist = c.createRadialGradient(56, 206, 10, 56, 206, 134);
+  mist.addColorStop(0, 'rgba(255, 246, 253, 0.44)');
+  mist.addColorStop(1, 'rgba(255, 214, 239, 0)');
+  c.fillStyle = mist;
+  c.fillRect(0, 0, 256, 512);
+  const texture = new T.CanvasTexture(sky);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
+
+function createCloudPark() {
+  const group = new T.Group();
+  const pose = new T.Object3D();
+  const palette = new T.Color();
+
+  // 1. Puffy 3D marshmallow cloud clusters (2 InstancedMesh draw calls).
+  const puffRecipe = [
+    [0, 0, 0, 1.38, .82, 1.14, false],
+    [-.96, -.12, .16, .98, .68, .92, false],
+    [.98, -.10, -.14, 1.02, .70, .94, false],
+    [-.40, .38, -.10, .86, .74, .84, false],
+    [.44, .32, .14, .82, .68, .80, false],
+    [.04, -.30, .20, 1.20, .54, .98, true]
+  ];
+  const cloudAnchors = [
+    // Cozy under-island & back-rim cloud wreath (0..11)
+    { kind: 'ring', angle: -2.62, pad: 34, yLobby: -24, yMatch: -46, size: 23, speed: 1.05, phase: .2 },
+    { kind: 'ring', angle: -2.14, pad: 44, yLobby: -20, yMatch: -42, size: 26, speed: .92, phase: 1.1 },
+    { kind: 'ring', angle: -1.62, pad: 38, yLobby: -18, yMatch: -42, size: 25, speed: 1.12, phase: 2.0 },
+    { kind: 'ring', angle: -1.08, pad: 46, yLobby: -20, yMatch: -42, size: 27, speed: .88, phase: 2.9 },
+    { kind: 'ring', angle: -.54, pad: 36, yLobby: -24, yMatch: -46, size: 23, speed: 1.04, phase: 3.7 },
+    { kind: 'ring', angle: -.04, pad: 42, yLobby: -42, yMatch: -68, size: 22, speed: .96, phase: 4.5 },
+    { kind: 'ring', angle: 3.16, pad: 42, yLobby: -42, yMatch: -68, size: 22, speed: 1.02, phase: 5.2 },
+    { kind: 'under', xRatio: -.62, zRatio: .76, yLobby: -58, yMatch: -88, size: 24, speed: .95, phase: .8 },
+    { kind: 'under', xRatio: -.20, zRatio: .84, yLobby: -60, yMatch: -92, size: 26, speed: 1.08, phase: 1.9 },
+    { kind: 'under', xRatio: .24, zRatio: .83, yLobby: -59, yMatch: -92, size: 25, speed: .90, phase: 3.1 },
+    { kind: 'under', xRatio: .64, zRatio: .75, yLobby: -57, yMatch: -88, size: 23, speed: 1.06, phase: 4.2 },
+    // Scenic sky & Ferris-wheel cushion cloud banks (11..16)
+    { kind: 'ferrisBase', yLobby: 2, yMatch: -24, size: 27, speed: .78, phase: .4 },
+    { kind: 'sky', lx: -268, ly: 44, lz: -146, mx: -.92, my: 8, mz: -1.18, size: 22, speed: .74, phase: 1.5 },
+    { kind: 'sky', lx: -34, ly: 64, lz: -190, mx: -.16, my: 18, mz: -1.36, size: 23, speed: .68, phase: 2.6 },
+    { kind: 'sky', lx: 236, ly: 34, lz: -138, mx: .92, my: 6, mz: -1.16, size: 24, speed: .76, phase: 3.8 },
+    { kind: 'sky', lx: -258, ly: -38, lz: 28, mx: -1.14, my: -64, mz: .18, size: 21, speed: .84, phase: 4.9 },
+    { kind: 'sky', lx: 256, ly: -34, lz: 24, mx: 1.14, my: -62, mz: .16, size: 21, speed: .82, phase: 5.7 }
+  ];
+  const whiteCount = cloudAnchors.length * 5;
+  const blushCount = cloudAnchors.length;
+  const whiteMat = new T.MeshStandardMaterial({
+    color: '#ffffff', emissive: '#ffe3f3', emissiveIntensity: .22, roughness: .90
+  });
+  const blushMat = new T.MeshStandardMaterial({
+    color: '#ffe2f2', emissive: '#e3d0ff', emissiveIntensity: .18, roughness: .94
+  });
+  const whiteClouds = new T.InstancedMesh(sphere, whiteMat, whiteCount);
+  const blushClouds = new T.InstancedMesh(sphere, blushMat, blushCount);
+  whiteClouds.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  blushClouds.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  whiteClouds.frustumCulled = false;
+  blushClouds.frustumCulled = false;
+  group.add(whiteClouds, blushClouds);
+
+  // 2. Pastel Candy Ferris Wheel at back-left horizon (5 draw calls).
+  const ferris = new T.Group();
+  ferris.rotation.set(-.08, .38, 0);
+  const wheelRadius = 45, hubY = 47;
+  const frameMat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .48 });
+  const cylGeo = new T.CylinderGeometry(1, 1, 1, 10);
+  const legs = new T.InstancedMesh(cylGeo, frameMat, 6);
+  const legSpecs = [
+    [-19, 21, 9, 2.1, 56, 2.1, 0, 0, -.36, '#fff6ea'],
+    [19, 21, 9, 2.1, 56, 2.1, 0, 0, .36, '#fff6ea'],
+    [-19, 21, -9, 2.1, 56, 2.1, 0, 0, -.36, '#ffe6f2'],
+    [19, 21, -9, 2.1, 56, 2.1, 0, 0, .36, '#ffe6f2'],
+    [0, hubY, 0, 6.2, 22, 6.2, Math.PI / 2, 0, 0, '#ffd86b'],
+    [0, hubY, 10.5, 4.2, 3, 4.2, Math.PI / 2, 0, 0, '#ff8ebc']
+  ];
+  legSpecs.forEach(([x, y, z, sx, sy, sz, rx, ry, rz, hex], i) => {
+    pose.position.set(x, y, z);
+    pose.rotation.set(rx, ry, rz);
+    pose.scale.set(sx, sy, sz);
+    pose.updateMatrix();
+    legs.setMatrixAt(i, pose.matrix);
+    legs.setColorAt(i, palette.set(hex));
+  });
+  legs.instanceColor.needsUpdate = true;
+  ferris.add(legs);
+
+  const spinner = new T.Group();
+  spinner.position.set(0, hubY, 0);
+  const outerRim = new T.Mesh(new T.TorusGeometry(wheelRadius, 2.4, 10, 40),
+    new T.MeshStandardMaterial({ color: '#ff94c2', roughness: .42 }));
+  const innerRim = new T.Mesh(new T.TorusGeometry(wheelRadius * .62, 1.6, 8, 32),
+    new T.MeshStandardMaterial({ color: '#ffe074', roughness: .44 }));
+  spinner.add(outerRim, innerRim);
+
+  const cabinCount = 10;
+  const spokes = new T.InstancedMesh(cylGeo,
+    new T.MeshStandardMaterial({ color: '#fff9f0', roughness: .52 }), cabinCount);
+  for (let i = 0; i < cabinCount; i++) {
+    const a = i * Math.PI * 2 / cabinCount;
+    pose.position.set(Math.cos(a) * wheelRadius * .5, Math.sin(a) * wheelRadius * .5, 0);
+    pose.rotation.set(0, 0, a - Math.PI / 2);
+    pose.scale.set(1, wheelRadius, 1);
+    pose.updateMatrix();
+    spokes.setMatrixAt(i, pose.matrix);
+  }
+  spinner.add(spokes);
+  ferris.add(spinner);
+
+  const cabinColors = ['#ff8fb8', '#7fd4ff', '#ffe066', '#98efc4', '#c7a6ff'];
+  const cabins = new T.InstancedMesh(sphere,
+    new T.MeshStandardMaterial({ color: '#ffffff', roughness: .38 }), cabinCount);
+  cabins.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  cabins.frustumCulled = false;
+  for (let i = 0; i < cabinCount; i++) {
+    cabins.setColorAt(i, palette.set(cabinColors[i % cabinColors.length]));
+  }
+  cabins.instanceColor.needsUpdate = true;
+  ferris.add(cabins);
+  group.add(ferris);
+
+  // 3. Pastel Hot-Air Balloons with tiny caramel baskets (4 InstancedMesh draw calls).
+  const balloonSpecs = [
+    { lx: 174, ly: 48, lz: -122, mx: .78, my: 10, mz: -92, scale: 1.0, top: '#ff8fb8', band: '#7ed5ff', skirt: '#fff5e6', speed: 1.05, phase: .3 },
+    { lx: 88, ly: 76, lz: -164, mx: .42, my: 30, mz: -132, scale: .72, top: '#ffd863', band: '#92ecc2', skirt: '#fff6ea', speed: .88, phase: 2.1 },
+    { lx: -254, ly: 22, lz: -74, mx: -.88, my: -14, mz: -82, scale: .66, top: '#c3a3ff', band: '#ff9ec8', skirt: '#fff5ea', speed: .94, phase: 4.0 }
+  ];
+  const balloonMat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .42 });
+  const balloonTops = new T.InstancedMesh(sphere, balloonMat, balloonSpecs.length);
+  const balloonSkirts = new T.InstancedMesh(new T.ConeGeometry(15, 11, 18), balloonMat, balloonSpecs.length);
+  const balloonBands = new T.InstancedMesh(new T.TorusGeometry(17.4, 2.2, 8, 28), balloonMat, balloonSpecs.length);
+  const balloonBaskets = new T.InstancedMesh(new T.CylinderGeometry(4.6, 3.7, 5.8, 10),
+    new T.MeshStandardMaterial({ color: '#d8955c', roughness: .72 }), balloonSpecs.length);
+  for (const mesh of [balloonTops, balloonSkirts, balloonBands, balloonBaskets]) {
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+  }
+  balloonSpecs.forEach((b, i) => {
+    balloonTops.setColorAt(i, palette.set(b.top));
+    balloonSkirts.setColorAt(i, palette.set(b.skirt));
+    balloonBands.setColorAt(i, palette.set(b.band));
+  });
+  balloonTops.instanceColor.needsUpdate = true;
+  balloonSkirts.instanceColor.needsUpdate = true;
+  balloonBands.instanceColor.needsUpdate = true;
+  group.add(balloonTops, balloonSkirts, balloonBands, balloonBaskets);
+
+  // 4. Lobby Hero Showcase Star Stage Pad (visible only in pure Main Lobby).
+  const lobbyPad = new T.Group();
+  const padDisc = new T.Mesh(new T.CircleGeometry(66, 48),
+    new T.MeshBasicMaterial({ color: '#fff9f0', transparent: true, opacity: .92 }));
+  padDisc.rotation.x = -Math.PI / 2;
+  padDisc.position.y = 1.62;
+  const padPinkRing = new T.Mesh(new T.RingGeometry(64, 71, 48),
+    new T.MeshBasicMaterial({ color: '#ff96c5', side: T.DoubleSide }));
+  padPinkRing.rotation.x = -Math.PI / 2;
+  padPinkRing.position.y = 1.68;
+  const padGoldRing = new T.Mesh(new T.RingGeometry(74, 77.5, 48),
+    new T.MeshBasicMaterial({ color: '#ffd96a', side: T.DoubleSide }));
+  padGoldRing.rotation.x = -Math.PI / 2;
+  padGoldRing.position.y = 1.68;
+  const pearlCount = 8;
+  const pearls = new T.InstancedMesh(sphere,
+    new T.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff0d6', emissiveIntensity: .25, roughness: .32 }), pearlCount);
+  pearls.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  pearls.frustumCulled = false;
+  const pearlColors = ['#ffd966', '#ff94c2', '#84d8ff', '#a3f0c8'];
+  for (let i = 0; i < pearlCount; i++) pearls.setColorAt(i, palette.set(pearlColors[i % pearlColors.length]));
+  pearls.instanceColor.needsUpdate = true;
+  lobbyPad.add(padDisc, padPinkRing, padGoldRing, pearls);
+  group.add(lobbyPad);
+
+  function update(time, isLobbyHero, edgeRx, edgeRz, pokeBoost) {
+    const rx = isLobbyHero ? 148 : edgeRx;
+    const rz = isLobbyHero ? 148 : edgeRz;
+    const fx = isLobbyHero ? -168 : -rx * .76;
+    const fy = isLobbyHero ? 8 : -16;
+    const fz = isLobbyHero ? -134 : -rz - 112;
+    ferris.position.set(fx, fy, fz);
+    ferris.scale.setScalar(isLobbyHero ? .92 : .84);
+
+    const wheelAngle = time * .32;
+    spinner.rotation.z = wheelAngle;
+    pose.rotation.set(0, 0, 0);
+    pose.scale.set(5.8, 5.2, 5.4);
+    for (let i = 0; i < cabinCount; i++) {
+      const a = wheelAngle + i * Math.PI * 2 / cabinCount;
+      pose.position.set(Math.cos(a) * wheelRadius, hubY + Math.sin(a) * wheelRadius - 4.4, 0);
+      pose.updateMatrix();
+      cabins.setMatrixAt(i, pose.matrix);
+    }
+    cabins.instanceMatrix.needsUpdate = true;
+
+    let whiteIdx = 0, blushIdx = 0;
+    pose.rotation.set(0, 0, 0);
+    for (const c of cloudAnchors) {
+      const bob = Math.sin(time * c.speed + c.phase) * 3.8;
+      let cx, cy, cz;
+      if (c.kind === 'ring') {
+        const pad = c.pad + (isLobbyHero ? 0 : 26);
+        cx = Math.cos(c.angle) * (rx + pad);
+        cz = Math.sin(c.angle) * (rz + pad * .88);
+        cy = (isLobbyHero ? c.yLobby : c.yMatch) + bob;
+      } else if (c.kind === 'under') {
+        cx = rx * c.xRatio;
+        cz = rz * c.zRatio;
+        cy = (isLobbyHero ? c.yLobby : c.yMatch) + bob * .8;
+      } else if (c.kind === 'ferrisBase') {
+        cx = fx - 2;
+        cz = fz + 8;
+        cy = (isLobbyHero ? c.yLobby : c.yMatch) + bob * .6;
+      } else {
+        cx = isLobbyHero ? c.lx : (Math.abs(c.mx) >= 1 ? Math.sign(c.mx) * (rx + 78) : rx * c.mx);
+        cz = isLobbyHero ? c.lz : (c.mz < 0 ? -rz + c.mz * 86 : rz * c.mz);
+        cy = (isLobbyHero ? c.ly : c.my) + bob;
+      }
+      const s = c.size * (isLobbyHero ? 1 : 1.08);
+      for (const [ox, oy, oz, sx, sy, sz, isBlush] of puffRecipe) {
+        pose.position.set(cx + ox * s, cy + oy * s, cz + oz * s);
+        pose.scale.set(sx * s, sy * s, sz * s);
+        pose.updateMatrix();
+        if (isBlush) blushClouds.setMatrixAt(blushIdx++, pose.matrix);
+        else whiteClouds.setMatrixAt(whiteIdx++, pose.matrix);
+      }
+    }
+    whiteClouds.instanceMatrix.needsUpdate = true;
+    blushClouds.instanceMatrix.needsUpdate = true;
+
+    balloonSpecs.forEach((b, i) => {
+      const bx = isLobbyHero ? b.lx : rx * b.mx;
+      const bz = isLobbyHero ? b.lz : -rz + b.mz;
+      const by = (isLobbyHero ? b.ly : b.my) + Math.sin(time * b.speed + b.phase) * 7.5;
+      const sway = Math.sin(time * .72 + b.phase) * .06;
+      const s = b.scale * (isLobbyHero ? 1 : .9);
+
+      pose.position.set(bx + sway * 18 * s, by + 25 * s, bz);
+      pose.rotation.set(0, 0, sway);
+      pose.scale.set(17.5 * s, 20.5 * s, 17.5 * s);
+      pose.updateMatrix();
+      balloonTops.setMatrixAt(i, pose.matrix);
+
+      pose.position.set(bx + sway * 10 * s, by + 11.2 * s, bz);
+      pose.rotation.set(Math.PI, 0, -sway);
+      pose.scale.setScalar(s);
+      pose.updateMatrix();
+      balloonSkirts.setMatrixAt(i, pose.matrix);
+
+      pose.position.set(bx + sway * 18 * s, by + 24.5 * s, bz);
+      pose.rotation.set(Math.PI / 2, sway, 0);
+      pose.scale.setScalar(s);
+      pose.updateMatrix();
+      balloonBands.setMatrixAt(i, pose.matrix);
+
+      pose.position.set(bx, by, bz);
+      pose.rotation.set(0, time * .25 + b.phase, sway * .6);
+      pose.scale.setScalar(s);
+      pose.updateMatrix();
+      balloonBaskets.setMatrixAt(i, pose.matrix);
+    });
+    balloonTops.instanceMatrix.needsUpdate = true;
+    balloonSkirts.instanceMatrix.needsUpdate = true;
+    balloonBands.instanceMatrix.needsUpdate = true;
+    balloonBaskets.instanceMatrix.needsUpdate = true;
+
+    lobbyPad.visible = isLobbyHero;
+    if (isLobbyHero) {
+      const orbit = time * (.75 + pokeBoost * 2.4);
+      pose.rotation.set(0, 0, 0);
+      for (let i = 0; i < pearlCount; i++) {
+        const a = orbit + i * Math.PI * 2 / pearlCount;
+        const radius = 84 + pokeBoost * 10;
+        const bounce = Math.abs(Math.sin(time * 2.8 + i * .8)) * 3.5 + pokeBoost * 9;
+        pose.position.set(Math.cos(a) * radius, 4.2 + bounce, Math.sin(a) * radius);
+        const ps = 3.4 + (i % 2) * .9 + pokeBoost * 1.1;
+        pose.scale.set(ps, ps * .85, ps);
+        pose.updateMatrix();
+        pearls.setMatrixAt(i, pose.matrix);
+      }
+      pearls.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  return { group, update };
+}
+
 function layer(canvas) {
   const element = document.createElement('canvas');
   element.className = 'arena-mesh';
@@ -259,18 +563,23 @@ function layer(canvas) {
   const renderer = new T.WebGLRenderer({ canvas: element, antialias: !touchScreen, powerPreference: 'high-performance' });
   canvas.before(element);
   canvas.classList.add('arena-labels');
-  renderer.setClearColor('#e5d5f1');
+  renderer.setClearColor('#ffd8ef');
   renderer.outputColorSpace = T.SRGBColorSpace;
   const scene = new T.Scene();
-  const light = new T.DirectionalLight('#fff4e0', 2.5);
-  light.position.set(-380, 650, 250);
-  const fill = new T.DirectionalLight('#e4d5ff', .8);
-  fill.position.set(400, 270, -300);
-  scene.add(new T.HemisphereLight('#fff4fb', '#685279', 2), light, fill);
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 3000);
+  scene.background = createSkyTexture();
+  const light = new T.DirectionalLight('#fff6e5', 2.55);
+  light.position.set(-360, 680, 280);
+  const fill = new T.DirectionalLight('#bce6ff', 1.05);
+  fill.position.set(420, 310, -330);
+  const bounce = new T.DirectionalLight('#ffd8ec', .52);
+  bounce.position.set(60, -160, 420);
+  scene.add(new T.HemisphereLight('#fff8fd', '#9575b5', 2.22), light, fill, bounce);
+  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4800);
   camera.position.set(0, 690, 690);
   camera.lookAt(0, 0, 0);
   camera.updateMatrixWorld();
+  const park = canvas.id === 'arena' ? createCloudPark() : null;
+  if (park) scene.add(park.group);
   const pigs = new Map();
   const trailMaterial = new T.MeshBasicMaterial({ color: '#9d61c6', transparent: true, opacity: .38, depthWrite: false });
   const trailGeometry = new T.CircleGeometry(1, 18);
@@ -280,7 +589,7 @@ function layer(canvas) {
   trail.frustumCulled = false;
   scene.add(trail);
   let ring, width, height, ratio, sceneRatio;
-  let arenaName, arenaSize, arenaStretch;
+  let arenaName, arenaSize, arenaStretch, edgeRx = 264, edgeRz = 264, wasLobbyHero = null;
   let viewWidth = 0, viewHeight = 0;
   const measure = () => {
     viewWidth = canvas.clientWidth;
@@ -307,28 +616,28 @@ function layer(canvas) {
     const colors = [];
     const shade = new T.Color();
     for (let i = 0; i < position.count; i++) {
-      const value = E.clamp(.86 + position.getY(i) / 2200 + position.getZ(i) / 320, .72, 1);
+      const value = E.clamp(.88 + position.getY(i) / 2200 + position.getZ(i) / 320, .75, 1);
       shade.setRGB(value, value, value);
       colors.push(shade.r, shade.g, shade.b);
     }
     solid.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     const slab = new T.Mesh(solid, [
-      new T.MeshStandardMaterial({ color: '#edb368', roughness: .82, vertexColors: true }),
-      new T.MeshStandardMaterial({ color: '#b25282', roughness: .42, vertexColors: true })
+      new T.MeshStandardMaterial({ color: '#f7c578', roughness: .78, vertexColors: true }),
+      new T.MeshStandardMaterial({ color: '#d86c9d', roughness: .42, vertexColors: true })
     ]);
     slab.rotation.x = -Math.PI / 2;
     slab.position.y = -46;
     group.add(slab);
     const edge = arena.points.map(p => new T.Vector3(p.x * size * (arena.widthScale || 1), 2, p.y * size));
     const accents = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge),
-      new T.LineBasicMaterial({ color: '#fff0c5' }));
+      new T.LineBasicMaterial({ color: '#fff6d8' }));
     group.add(accents);
     const band = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge.map(p =>
       new T.Vector3(p.x * 1.006, -18, p.z * 1.006))),
-    new T.LineBasicMaterial({ color: '#f1a9c8' }));
+    new T.LineBasicMaterial({ color: '#ffb8d8' }));
     group.add(band);
     const center = new T.Mesh(new T.RingGeometry(73, 75, 64),
-      new T.MeshBasicMaterial({ color: '#9c523d', transparent: true, opacity: .42, side: T.DoubleSide }));
+      new T.MeshBasicMaterial({ color: '#b5674f', transparent: true, opacity: .36, side: T.DoubleSide }));
     center.rotation.x = -Math.PI / 2;
     center.position.y = 1.5;
     group.add(center);
@@ -343,10 +652,10 @@ function layer(canvas) {
 
   function paintLabel(ctx, value, x, z, height, color, fontSize) {
     const [sx, sy] = project(x, height, z);
-    ctx.font = `800 ${fontSize}px system-ui, sans-serif`;
+    ctx.font = `800 ${fontSize}px "YouYuan", "STCaiyun", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = fontSize > 18 ? 4.5 : 3;
     ctx.strokeStyle = '#fff8e8';
     ctx.strokeText(value, sx, sy);
     ctx.fillStyle = color;
@@ -355,6 +664,7 @@ function layer(canvas) {
 
   return function draw(game, time, idle, resultAge, active) {
     if (viewWidth < 2 || viewHeight < 2) return;
+    const isLobbyHero = Boolean(idle && !active && !resultAge && canvas.id === 'arena');
     const elapsed = time - lastDraw;
     lastDraw = active ? time : 0;
     if (active && elapsed > 0 && elapsed < .15) {
@@ -379,6 +689,12 @@ function layer(canvas) {
       ring = arenaMesh(game.arena);
       scene.add(ring);
       ({ name: arenaName, size: arenaSize, widthScale: arenaStretch } = game.arena);
+      edgeRx = 1;
+      edgeRz = 1;
+      for (const point of ring.userData.edge) {
+        edgeRx = Math.max(edgeRx, Math.abs(point.x));
+        edgeRz = Math.max(edgeRz, Math.abs(point.z));
+      }
     }
     const dpr = Math.min(window.devicePixelRatio || 1, touchScreen ? 1.25 : 1.5);
     const gpuRatio = Math.min(dpr, Math.sqrt(1500000 / (viewWidth * viewHeight))) * quality;
@@ -394,40 +710,64 @@ function layer(canvas) {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
     }
-    if (resized || changed) {
-      const edge = ring.userData.edge;
-      let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
-      for (const point of edge) {
-        for (const elevation of [-49, 3]) {
-          marker.set(point.x, elevation, point.z).applyMatrix4(camera.matrixWorldInverse);
-          left = Math.min(left, marker.x);
-          right = Math.max(right, marker.x);
-          bottom = Math.min(bottom, marker.y);
-          top = Math.max(top, marker.y);
+    if (resized || changed || isLobbyHero !== wasLobbyHero) {
+      wasLobbyHero = isLobbyHero;
+      if (isLobbyHero) {
+        const stretch = arenaStretch || 1;
+        ring.scale.set(.56 / stretch, .92, .56);
+        const aspect = width / Math.max(1, height);
+        const halfHeight = Math.max(194, 196 / Math.min(1, aspect * 1.05));
+        const halfWidth = halfHeight * aspect;
+        const centerY = aspect < 1 ? 18 : 30;
+        camera.left = -halfWidth;
+        camera.right = halfWidth;
+        camera.top = centerY + halfHeight;
+        camera.bottom = centerY - halfHeight;
+        camera.updateProjectionMatrix();
+      } else {
+        ring.scale.set(1, 1, 1);
+        const edge = ring.userData.edge;
+        let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+        for (const point of edge) {
+          for (const elevation of [-49, 3]) {
+            marker.set(point.x, elevation, point.z).applyMatrix4(camera.matrixWorldInverse);
+            left = Math.min(left, marker.x);
+            right = Math.max(right, marker.x);
+            bottom = Math.min(bottom, marker.y);
+            top = Math.max(top, marker.y);
+          }
         }
+        const padding = Math.min(18, Math.max(10, height * .035), width / 4, height / 4);
+        const scale = Math.min((width - padding * 2) / (right - left + 8),
+          (height - padding * 2) / (top - bottom + 8));
+        const centerX = (left + right) / 2, centerY = (bottom + top) / 2;
+        const halfWidth = width / (2 * scale);
+        const halfHeight = Math.max((top - bottom + 8) * height / (2 * (height - padding * 2)),
+          height / (2 * scale) * .9);
+        camera.left = centerX - halfWidth;
+        camera.right = centerX + halfWidth;
+        camera.top = centerY + halfHeight;
+        camera.bottom = centerY - halfHeight;
+        camera.updateProjectionMatrix();
       }
-      const padding = Math.min(18, Math.max(10, height * .035), width / 4, height / 4);
-      const scale = Math.min((width - padding * 2) / (right - left + 8),
-        (height - padding * 2) / (top - bottom + 8));
-      const centerX = (left + right) / 2, centerY = (bottom + top) / 2;
-      const halfWidth = width / (2 * scale);
-      const halfHeight = Math.max((top - bottom + 8) * height / (2 * (height - padding * 2)),
-        height / (2 * scale) * .9);
-      camera.left = centerX - halfWidth;
-      camera.right = centerX + halfWidth;
-      camera.top = centerY + halfHeight;
-      camera.bottom = centerY - halfHeight;
-      camera.updateProjectionMatrix();
     }
+    const pokeAge = isLobbyHero && game.lobbyPokeAt ? (performance.now() - game.lobbyPokeAt) / 1000 : -1;
+    const poking = pokeAge >= 0 && pokeAge < .65;
+    const pokeProgress = poking ? pokeAge / .65 : 0;
+    const pokeBoost = poking ? Math.sin(pokeProgress * Math.PI) : 0;
+    if (park) park.update(time, isLobbyHero, edgeRx, edgeRz, pokeBoost);
+
     const ctx = canvas.getContext('2d');
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    light.intensity = 2.45 + Math.sin(time * 1.4) * .16;
+    light.intensity = 2.48 + Math.sin(time * 1.4) * .14;
     visible.clear();
-    const tucked = E.tailsToTuck(game.fighters.filter(p => !p.demoHidden && !p.demoScale));
+    const heroId = game.self || game.player?.id || game.fighters[0]?.id || 'player';
+    const tucked = isLobbyHero ? new Set() : E.tailsToTuck(game.fighters.filter(p => !p.demoHidden && !p.demoScale));
     let trailCount = 0;
     for (const p of game.fighters) {
       if (p.demoHidden) continue;
+      if (isLobbyHero && p.id !== heroId) continue;
       const age = p.out ? game.time - p.outAt + resultAge : 0;
       if (age > .5) continue;
       visible.add(p.id);
@@ -447,6 +787,42 @@ function layer(canvas) {
         model.userData.teamColor = p.color;
       }
       const { body, hip, rump, tailMesh, feet, coat, color } = model.userData;
+      if (isLobbyHero) {
+        const heroScale = pigScale * 1.34;
+        const breathe = Math.sin(time * 2.6);
+        const idleBob = Math.abs(breathe) * 4.2;
+        const spinEase = poking ? 1 - Math.pow(1 - pokeProgress, 2.4) : 0;
+        const pokeJump = poking ? Math.sin(pokeProgress * Math.PI) * 46 * (1 - pokeProgress * .16) : 0;
+        const jelly = poking ? Math.sin(pokeProgress * Math.PI * 3) * Math.exp(-pokeProgress * 2.5) * .18 : 0;
+        const yaw = -.98 + Math.sin(time * 1.35) * .12 - spinEase * Math.PI * 2;
+        model.position.set(0, pokeJump, 0);
+        model.quaternion.setFromAxisAngle(up, yaw);
+        model.scale.set(
+          heroScale * (1 - jelly * .52 - breathe * .014),
+          heroScale * (1 + jelly + breathe * .024),
+          heroScale * (1 - jelly * .52 - breathe * .014)
+        );
+        model.userData.demoScale = 'lobby';
+        body.position.y = idleBob;
+        body.rotation.z = Math.sin(time * 1.35) * .045 + (poking ? Math.sin(pokeProgress * Math.PI * 2) * .14 : 0);
+        body.scale.set(1, 1, 1);
+        rump.scale.set(1, 1, 1);
+        hip.position.y = 30 + breathe * 1.4;
+        hip.scale.y = 1 + breathe * .03;
+        hip.updateMatrix();
+        model.userData.tailTuck = 1;
+        tailMesh.position.x = 0;
+        tailMesh.scale.set(1, 1, 1);
+        poseFeet(feet, Math.sin(time * 2.6) * 2.2 + (poking ? 4.5 : 0), footPose);
+        coat.color.copy(color);
+        if (poking) {
+          ctx.save();
+          ctx.globalAlpha = E.clamp(1 - Math.pow(pokeProgress, 1.85), 0, 1);
+          paintLabel(ctx, 'ONG~ ✨', 0, 0, (74 + pokeJump * .65 + pokeProgress * 26) * heroScale, '#ff529b', 22);
+          ctx.restore();
+        }
+        continue;
+      }
       const speed = Math.min(1, Math.hypot(p.vx || 0, p.vy || 0) / 120);
       const stride = p.gait || 0;
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));

@@ -7,6 +7,7 @@
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
   let roomVersion = '', roomPolling = false;
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
+  let pendingAfterLogin = null;
   let nextNoticeCheck = 0, noticeAccount = '';
   const seenNotices = new Set();
   const notice = $('friend-notice');
@@ -137,9 +138,20 @@
   }
 
   function chooseMode(clear = false) {
-    arena.hidden = arena.inert = top.inert = true;
-    if (clear) $('practice-mode').selectedIndex = 0;
+    const select = $('practice-mode');
+    if (select && (clear || !Object.hasOwn(modes, select.value))) select.value = 'duel';
     modeDialog.showModal();
+  }
+
+  function openLoginDialog(message = '', afterLogin = null, mode = 'login') {
+    pendingAfterLogin = afterLogin;
+    if ($('online-close')) $('online-close').hidden = false;
+    $('online-title').textContent = '登录猪猪俱乐部';
+    $('online-top-link').hidden = true;
+    $('room-details').hidden = true;
+    showLogin(mode);
+    if (message) status(message);
+    if (!dialog.open) dialog.showModal();
   }
 
   function requireLogin(message) {
@@ -150,28 +162,34 @@
     if (friendsDialog.open) friendsDialog.close();
     if (queueDialog.open) queueDialog.close();
     OngGame.endOnline();
+    OngGame.useAccount(null);
     notice.hidden = true;
-    arena.hidden = arena.inert = top.inert = true;
-    $('online-close').hidden = true;
-    $('online-title').textContent = '登录猪猪俱乐部';
-    $('online-top-link').hidden = true;
-    $('room-details').hidden = true;
-    showLogin();
-    if (message) status(message);
-    if (!dialog.open) dialog.showModal();
+    openLoginDialog(message || '登录已过期，请重新登录。');
   }
 
   function enterAccount() {
+    inside = true;
     OngGame.resetMatchRules();
     OngGame.useAccount(me);
     OngGame.applyGiftFeed(me.giftsReceived);
     syncLevel();
-    if (dialog.open) dialog.close();
-    chooseMode(true);
+    const nextAction = pendingAfterLogin;
+    pendingAfterLogin = null;
+    if (!OngGame.hasEnteredLobby?.()) {
+      OngGame.enterLobby?.(true);
+    }
+    if (nextAction) {
+      if (nextAction !== openOnlineRooms && dialog.open) dialog.close();
+      nextAction();
+    } else {
+      if (dialog.open) dialog.close();
+      OngGame.notify('欢迎回来，' + me.name + '！');
+    }
+    void refresh();
   }
 
   $('guide-button').onclick = () => {
-    $('guide-tour').hidden = !inside;
+    if ($('guide-tour')) $('guide-tour').hidden = false;
     guide.showModal();
   };
   $('guide-tour').onclick = () => {
@@ -254,51 +272,80 @@
       }
     });
   };
-  let initialSession = request('me').catch(() => null);
-  $('guide-continue').onclick = async () => {
-    guide.close();
-    if (inside) return;
-    requireLogin();
-    const previousSession = initialSession;
-    initialSession = null;
-    try {
-      const session = previousSession ? await previousSession : await request('me');
-      if (!session || !dialog.open || inside || me) return;
-      phoneAuth = session.auth?.phone === true;
-      if (session.me && authMode === 'login' && !$('auth-submit').disabled &&
-          !forms.auth.elements.password.value) {
-        me = session.me;
-        enterAccount();
-      } else if (!forms.auth.hidden) {
-        if (authMode === 'login') {
-          $('forgot-password').hidden = $('sms-login').hidden = !phoneAuth;
-          $('auth-identifier').textContent = phoneAuth ? '用户名或手机号' : '用户名';
-          $('auth-hint').textContent = phoneAuth ? '请输入用户名或绑定的手机号。' : '请输入用户名和密码。短信功能暂未开放。';
-        } else $('signup-binding-option').hidden = !phoneAuth;
-      }
-    } catch (error) {
-      if (dialog.open && !inside && !$('auth-submit').disabled) status(error.message);
-    }
-  };
-  for (const gate of [guide, dialog, modeDialog]) {
-    gate.addEventListener('cancel', event => {
-      if (!inside || gate === modeDialog) event.preventDefault();
-    });
+  if ($('online-close')) {
+    $('online-close').hidden = false;
+    $('online-close').addEventListener('click', () => { if (dialog.open) dialog.close(); });
   }
+  dialog.addEventListener('close', () => {
+    if (!me) pendingAfterLogin = null;
+  });
+
+  function syncAuthPhoneControls() {
+    if (forms.auth.hidden) return;
+    if (authMode === 'login') {
+      $('forgot-password').hidden = $('sms-login').hidden = !phoneAuth;
+      $('auth-identifier').textContent = phoneAuth ? '用户名或手机号' : '用户名';
+      $('auth-hint').textContent = phoneAuth ? '请输入用户名或绑定的手机号。' : '请输入用户名和密码。短信功能暂未开放。';
+    } else {
+      $('signup-binding-option').hidden = !phoneAuth;
+    }
+  }
+
+  async function hydrateInitialSession() {
+    try {
+      const session = await request('me');
+      if (!session) {
+        if (!me) OngGame.useAccount(null);
+        return;
+      }
+      phoneAuth = session.auth?.phone === true;
+      syncAuthPhoneControls();
+      if (session.me && !me) {
+        me = session.me;
+        inside = true;
+        OngGame.useAccount(me);
+        OngGame.applyGiftFeed(me.giftsReceived);
+        syncLevel();
+        void refresh();
+      } else if (!me) {
+        OngGame.useAccount(null);
+      }
+    } catch {
+      if (!me) OngGame.useAccount(null);
+    }
+  }
+
+  $('guide-continue').onclick = () => {
+    guide.close();
+  };
   $('mode-form').onsubmit = event => {
     event.preventDefault();
-    if (!me || !Object.hasOwn(modes, $('practice-mode').value)) return;
-    forms.room.elements.mode.value = $('practice-mode').value;
-    inside = true;
+    const chosen = $('practice-mode').value;
+    if (!Object.hasOwn(modes, chosen)) return;
+    forms.room.elements.mode.value = chosen;
     OngGame.prepareGraphics();
-    arena.hidden = arena.inert = top.inert = false;
+    if (arena) arena.hidden = arena.inert = false;
+    if (top) top.inert = false;
     modeDialog.close();
     OngGame.endOnline();
-    $('start').focus({ preventScroll: true });
-    maybeOfferTutorial();
+    $('start')?.focus({ preventScroll: true });
   };
   $('change-mode').onclick = () => chooseMode();
-  guide.showModal();
+  $('splash-login')?.addEventListener('click', () => {
+    if (me) {
+      OngGame.enterLobby?.(true);
+      return;
+    }
+    openLoginDialog('登录后可云端同步猪猪造型、好友与全服排行 ✨');
+  });
+  $('lobby-account-pill')?.addEventListener('click', () => {
+    if (!me) {
+      openLoginDialog('登录联机账号，随时保存猪猪衣柜与大赛战绩 ✨');
+    } else {
+      $('my-pig')?.click();
+    }
+  });
+  void hydrateInitialSession();
 
   const rankFilters = $('rank-filters');
   for (const [mode, label] of [['all', '总榜'], ...Object.entries(modes).map(([key, value]) => [key, value.label])]) {
@@ -747,18 +794,25 @@
 
   function showRooms() {
     $('online-title').textContent = '联机 ONG';
-    $('online-close').hidden = false;
+    if ($('online-close')) $('online-close').hidden = false;
     forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = true;
     $('online-lobby').hidden = false;
     if (!dialog.open) dialog.showModal();
     if (hall) paintLobby();
   }
-  $('online-button').onclick = () => {
+  function openOnlineRooms() {
     OngAudio.unlock();
     OngGame.endOnline();
     showRooms();
     status(hall ? '' : '正在读取房间…');
     refresh();
+  }
+  $('online-button').onclick = () => {
+    if (!me) {
+      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', openOnlineRooms);
+      return;
+    }
+    openOnlineRooms();
   };
   forms.auth.onsubmit = e => {
     e.preventDefault();
@@ -817,13 +871,30 @@
         }
       }
     }
-    await request('logout', {});
-    requireLogin('已退出登录。');
+    try {
+      await request('logout', {});
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
+    me = hall = roomId = null;
+    inside = false;
+    finding = match = null;
+    pendingAfterLogin = null;
+    detached.clear();
+    notice.hidden = true;
+    if (friendsDialog.open) friendsDialog.close();
+    if (queueDialog.open) queueDialog.close();
+    if ($('pig-dialog')?.open) $('pig-dialog').close();
+    if (dialog.open) dialog.close();
+    OngGame.endOnline();
+    OngGame.useAccount(null);
+    if (!OngGame.hasEnteredLobby?.()) OngGame.enterLobby?.(false);
+    OngGame.notify('已切换为游客模式');
   }
 
   for (const id of ['logout-button']) {
     $(id).onclick = () => actionWith($(id), async () => {
-      try { await logout(); $('pig-dialog').close(); }
+      try { await logout(); }
       catch (error) { if (dialog.open) throw error; OngGame.notify(error.message); }
     });
   }
@@ -914,7 +985,7 @@
       else status.textContent = error.message;
     } finally { if (version === friendLoad) friendMore.disabled = false; }
   }
-  $('friends-button').onclick = () => {
+  function openFriendsDialog() {
     $('friends-cards').replaceChildren();
     friendMore.hidden = true;
     friendCursor = '';
@@ -922,6 +993,13 @@
     if (hall) paintFriends();
     refresh();
     loadFriends();
+  }
+  $('friends-button').onclick = () => {
+    if (!me) {
+      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', openFriendsDialog);
+      return;
+    }
+    openFriendsDialog();
   };
   friendsDialog.addEventListener('close', () => { friendLoad++; });
   friendMore.onclick = () => loadFriends();
@@ -934,7 +1012,12 @@
   }
 
   async function findMatch(mode, kind, fallback) {
-    if (finding || match || !me) return;
+    if (finding || match) return;
+    if (!me) {
+      if (fallback) fallback();
+      else openLoginDialog('登录后即可与好友组队联机和冲榜 ✨');
+      return;
+    }
     const ticket = { sending: false, timer: null, stopping: false };
     finding = ticket;
     cancelQueue.disabled = false;
@@ -1044,6 +1127,8 @@
     }).catch(error => OngGame.notify(error.message));
   }
   globalThis.OngOnline = {
+    isLoggedIn: () => Boolean(me),
+    promptLogin: (message, afterLogin) => openLoginDialog(message, afterLogin, 'login'),
     syncLevel,
     async pauseCup(paused) {
       if (!match || match.kind !== 'cup') return;
@@ -1056,6 +1141,7 @@
     findMatch,
     sendMovement: () => match?.sendMovement?.(),
     async saveShape(shape) {
+      if (!me) return shape;
       const result = await request('shape', { shape });
       if (me) me.shape = result.shape;
       return result.shape;
