@@ -37,7 +37,7 @@
   let finding = null;
   const rankDialog = $('rank-dialog');
   const phoneForm = $('phone-form'), signupPhone = $('signup-phone');
-  const binding = $('signup-binding'), unboundWarning = $('unbound-warning');
+  const binding = $('signup-binding');
   let phoneAuth = false, phoneMode = 'login';
   const legacyName = 'pig-ong-remembered-name';
   const rememberedLogin = 'pig-ong-remembered-login';
@@ -1178,11 +1178,6 @@
     actionWith($('auth-submit'), async () => {
       const fields = Object.fromEntries(new FormData(forms.auth));
       if (mode === 'register' && !fields.phone) {
-        unboundWarning.returnValue = '';
-        const accepted = new Promise(resolve => unboundWarning.addEventListener('close',
-          () => resolve(unboundWarning.returnValue === 'proceed'), { once: true }));
-        unboundWarning.showModal();
-        if (!await accepted) return;
         fields.acceptUnbound = true;
       }
       $('auth-toggle').disabled = true;

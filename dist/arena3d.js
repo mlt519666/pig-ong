@@ -405,24 +405,24 @@ function createArenaFloorTexture() {
       const light = (row + col) % 2 === 0;
       const grad = c.createLinearGradient(x, y, x + cell, y + cell);
       if (light) {
-        grad.addColorStop(0, '#ffec99');
-        grad.addColorStop(.5, '#ffe37b');
-        grad.addColorStop(1, '#f9d362');
+        grad.addColorStop(0, '#fcf9f3');
+        grad.addColorStop(.5, '#f9f4ec');
+        grad.addColorStop(1, '#f3ece0');
       } else {
-        grad.addColorStop(0, '#fbd369');
-        grad.addColorStop(.5, '#f5c44f');
-        grad.addColorStop(1, '#eab23d');
+        grad.addColorStop(0, '#f2eae0');
+        grad.addColorStop(.5, '#ece2d4');
+        grad.addColorStop(1, '#e4d8c7');
       }
       c.fillStyle = grad;
       c.fillRect(x, y, cell, cell);
 
-      // Soft warm golden bevel highlight & inner groove seam
-      c.strokeStyle = light ? 'rgba(255, 251, 214, 0.72)' : 'rgba(255, 238, 168, 0.52)';
-      c.lineWidth = 4;
+      // Delicate low-glare inner highlight & soft almond seam
+      c.strokeStyle = light ? 'rgba(255, 255, 252, 0.55)' : 'rgba(250, 245, 237, 0.42)';
+      c.lineWidth = 3.5;
       c.strokeRect(x + 3.5, y + 3.5, cell - 7, cell - 7);
 
-      c.strokeStyle = 'rgba(214, 146, 42, 0.42)';
-      c.lineWidth = 2.5;
+      c.strokeStyle = 'rgba(196, 180, 160, 0.38)';
+      c.lineWidth = 2;
       c.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
     }
   }
@@ -449,60 +449,60 @@ function createLobbyCarouselTexture() {
     c.fill();
   };
 
-  // 1. Outer butter-gold & cream rim (0.965..1.00)
+  // 1. Outer champagne-cream rim (0.965..1.00)
   const outerRim = c.createRadialGradient(half, half, R * .95, half, half, R);
-  outerRim.addColorStop(0, '#e39a3b');
-  outerRim.addColorStop(.35, '#ffe47a');
-  outerRim.addColorStop(.75, '#fff7d6');
-  outerRim.addColorStop(1, '#f2b857');
+  outerRim.addColorStop(0, '#cbb79c');
+  outerRim.addColorStop(.35, '#efe4d0');
+  outerRim.addColorStop(.75, '#fbf7ee');
+  outerRim.addColorStop(1, '#dfd0b8');
   ringFill(R, outerRim);
 
-  // 2. Outer rose-pink candy pearl track (0.878..0.966)
+  // 2. Outer soft pastel blossom-pink pearl track (0.878..0.966)
   const outerRose = c.createRadialGradient(half, half, R * .875, half, half, R * .966);
-  outerRose.addColorStop(0, '#d86296');
-  outerRose.addColorStop(.18, '#f58ab8');
-  outerRose.addColorStop(.55, '#f27eae');
-  outerRose.addColorStop(.90, '#e06599');
-  outerRose.addColorStop(1, '#c95586');
+  outerRose.addColorStop(0, '#c985a7');
+  outerRose.addColorStop(.18, '#ebB3cf');
+  outerRose.addColorStop(.55, '#e5a7c5');
+  outerRose.addColorStop(.90, '#d28eb0');
+  outerRose.addColorStop(1, '#bc7a9b');
   ringFill(R * .966, outerRose);
 
-  // 3. Outer-inner golden trim moulding (0.850..0.878)
+  // 3. Outer-inner champagne trim moulding (0.850..0.878)
   const trim3 = c.createRadialGradient(half, half, R * .848, half, half, R * .878);
-  trim3.addColorStop(0, '#d69034');
-  trim3.addColorStop(.45, '#ffe885');
-  trim3.addColorStop(.8, '#fff7d4');
-  trim3.addColorStop(1, '#d98c38');
+  trim3.addColorStop(0, '#c8b397');
+  trim3.addColorStop(.45, '#efe4cf');
+  trim3.addColorStop(.8, '#faf6ed');
+  trim3.addColorStop(1, '#ccb79b');
   ringFill(R * .878, trim3);
 
-  // 4. Warm butter-gold carousel main deck (0.672..0.850)
+  // 4. Soft pastel cream-vanilla carousel main deck (0.672..0.850)
   const goldDeck = c.createRadialGradient(half, half, R * .67, half, half, R * .85);
-  goldDeck.addColorStop(0, '#f4bc48');
-  goldDeck.addColorStop(.18, '#ffd662');
-  goldDeck.addColorStop(.58, '#ffe177');
-  goldDeck.addColorStop(.92, '#f9ca52');
-  goldDeck.addColorStop(1, '#e3a53a');
+  goldDeck.addColorStop(0, '#e8dcc4');
+  goldDeck.addColorStop(.18, '#f5ecda');
+  goldDeck.addColorStop(.58, '#f9f3e5');
+  goldDeck.addColorStop(.92, '#f1e6d1');
+  goldDeck.addColorStop(1, '#dacab0');
   ringFill(R * .850, goldDeck);
 
-  // 5. Mid golden-cream bevel moulding (0.638..0.672)
+  // 5. Mid champagne-cream bevel moulding (0.638..0.672)
   const trim2 = c.createRadialGradient(half, half, R * .636, half, half, R * .672);
-  trim2.addColorStop(0, '#d48735');
-  trim2.addColorStop(.4, '#ffe680');
-  trim2.addColorStop(.75, '#fff8da');
-  trim2.addColorStop(1, '#dc9339');
+  trim2.addColorStop(0, '#c7b195');
+  trim2.addColorStop(.4, '#efe4cf');
+  trim2.addColorStop(.75, '#fbf7ef');
+  trim2.addColorStop(1, '#cdb89c');
   ringFill(R * .672, trim2);
 
-  // 6. Rose-pink & lilac scalloped star-patterned ring (0.456..0.638)
+  // 6. Soft rose-blush & pastel lilac scalloped star-patterned ring (0.456..0.638)
   const innerRose = c.createRadialGradient(half, half, R * .454, half, half, R * .638);
-  innerRose.addColorStop(0, '#d6669c');
-  innerRose.addColorStop(.2, '#f592c0');
-  innerRose.addColorStop(.52, '#ea95d4');
-  innerRose.addColorStop(.85, '#f48ab8');
-  innerRose.addColorStop(1, '#d46397');
+  innerRose.addColorStop(0, '#c988ab');
+  innerRose.addColorStop(.2, '#ecb4d0');
+  innerRose.addColorStop(.52, '#e2b3de');
+  innerRose.addColorStop(.85, '#e9aecb');
+  innerRose.addColorStop(1, '#c685a7');
   ringFill(R * .638, innerRose);
 
   // Scalloped pastel garland arches inside the rose-lilac band
   c.save();
-  c.strokeStyle = 'rgba(255, 245, 252, 0.55)';
+  c.strokeStyle = 'rgba(255, 250, 253, 0.56)';
   c.lineWidth = 3.2;
   c.beginPath();
   const scallops = 24;
@@ -528,21 +528,21 @@ function createLobbyCarouselTexture() {
     c.fill();
   };
 
-  // 12 golden 4-point stars interleaved between the 12 inner 3D pearls + pearl sockets
+  // 12 soft cream-champagne 4-point stars interleaved between the 12 inner 3D pearls + pearl sockets
   for (let i = 0; i < 12; i++) {
     const pearlAngle = (i / 12) * Math.PI * 2;
     const sx = half + Math.cos(pearlAngle) * R * .548;
     const sy = half + Math.sin(pearlAngle) * R * .548;
     c.beginPath();
     c.arc(sx, sy, 15, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(176, 62, 118, 0.30)';
+    c.fillStyle = 'rgba(158, 86, 124, 0.24)';
     c.fill();
     c.lineWidth = 2.4;
-    c.strokeStyle = 'rgba(255, 240, 214, 0.72)';
+    c.strokeStyle = 'rgba(255, 248, 236, 0.72)';
     c.stroke();
 
     const starAngle = ((i + .5) / 12) * Math.PI * 2;
-    drawStar(half + Math.cos(starAngle) * R * .548, half + Math.sin(starAngle) * R * .548, 12.5, '#ffe985');
+    drawStar(half + Math.cos(starAngle) * R * .548, half + Math.sin(starAngle) * R * .548, 12.5, '#fbf0d4');
   }
 
   // 18 pearl sockets + dainty star dots along the outer rose-pink pearl track
@@ -552,31 +552,31 @@ function createLobbyCarouselTexture() {
     const sy = half + Math.sin(pearlAngle) * R * .922;
     c.beginPath();
     c.arc(sx, sy, 14, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(168, 52, 108, 0.30)';
+    c.fillStyle = 'rgba(154, 80, 118, 0.24)';
     c.fill();
     c.lineWidth = 2.2;
-    c.strokeStyle = 'rgba(255, 240, 210, 0.68)';
+    c.strokeStyle = 'rgba(255, 248, 236, 0.68)';
     c.stroke();
 
     const dotAngle = ((i + .5) / 18) * Math.PI * 2;
-    drawStar(half + Math.cos(dotAngle) * R * .922, half + Math.sin(dotAngle) * R * .922, 7.5, '#ffe98a');
+    drawStar(half + Math.cos(dotAngle) * R * .922, half + Math.sin(dotAngle) * R * .922, 7.5, '#fbf0d4');
   }
   c.restore();
 
-  // 7. Inner rose-gold spotlight trim (0.424..0.456)
+  // 7. Inner champagne-rose spotlight trim (0.424..0.456)
   const trim1 = c.createRadialGradient(half, half, R * .422, half, half, R * .456);
-  trim1.addColorStop(0, '#e3a548');
-  trim1.addColorStop(.35, '#fff6d4');
-  trim1.addColorStop(.72, '#ffe37c');
-  trim1.addColorStop(1, '#d87ca4');
+  trim1.addColorStop(0, '#d2bea2');
+  trim1.addColorStop(.35, '#fbf6eb');
+  trim1.addColorStop(.72, '#efe3cd');
+  trim1.addColorStop(1, '#cf99b4');
   ringFill(R * .456, trim1);
 
-  // 8. Soft glowing cream center spotlight disc (0.00..0.424)
+  // 8. Soft low-glare milk-ivory center spotlight disc (0.00..0.424)
   const centerSpot = c.createRadialGradient(half - 18, half - 18, 10, half, half, R * .424);
-  centerSpot.addColorStop(0, '#fffef7');
-  centerSpot.addColorStop(.58, '#fff7df');
-  centerSpot.addColorStop(.88, '#fdedc3');
-  centerSpot.addColorStop(1, '#f4d99b');
+  centerSpot.addColorStop(0, '#fcfaf5');
+  centerSpot.addColorStop(.58, '#f7f2e7');
+  centerSpot.addColorStop(.88, '#efe7d8');
+  centerSpot.addColorStop(1, '#e3d7c3');
   ringFill(R * .424, centerSpot);
 
   const texture = new T.CanvasTexture(pad);
@@ -787,12 +787,12 @@ function createCloudPark() {
   const lobbyPad = new T.Group();
   const stageRadius = 148.5;
   const carouselDisc = new T.Mesh(new T.CircleGeometry(stageRadius, 72),
-    new T.MeshStandardMaterial({ map: createLobbyCarouselTexture(), roughness: .54 }));
+    new T.MeshStandardMaterial({ color: '#dad4cb', map: createLobbyCarouselTexture(), roughness: .82 }));
   carouselDisc.rotation.x = -Math.PI / 2;
   carouselDisc.position.y = 1.70;
 
   const goldMoulding = new T.Mesh(new T.TorusGeometry(stageRadius * .656, 1.45, 8, 64),
-    new T.MeshStandardMaterial({ color: '#ffe580', emissive: '#ffd25a', emissiveIntensity: .16, roughness: .32 }));
+    new T.MeshStandardMaterial({ color: '#dfd3c0', roughness: .62 }));
   goldMoulding.rotation.x = Math.PI / 2;
   goldMoulding.position.y = 2.05;
 
@@ -1025,14 +1025,14 @@ function layer(canvas) {
     }
     solid.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     const slab = new T.Mesh(solid, [
-      new T.MeshStandardMaterial({ color: '#ffffff', map: floorTexture, roughness: .72, vertexColors: true }),
-      new T.MeshStandardMaterial({ color: '#de5e98', roughness: .38, vertexColors: true })
+      new T.MeshStandardMaterial({ color: '#dad4cb', map: floorTexture, roughness: .86, vertexColors: true }),
+      new T.MeshStandardMaterial({ color: '#bf82a7', roughness: .48, vertexColors: true })
     ]);
     slab.rotation.x = -Math.PI / 2;
     slab.position.y = -46;
     group.add(slab);
 
-    // Golden-butter stadium border rail + soft inner border glow around the luminous checkerboard
+    // Calm champagne-sand stadium border rail + soft inner bevel around the milk-ivory checkerboard
     const combatTrim = new T.Group();
     const frameShape = new T.Shape();
     for (const [i, p] of scaled.entries()) frameShape[i ? 'lineTo' : 'moveTo'](p.x, p.y);
@@ -1047,7 +1047,7 @@ function layer(canvas) {
     frameShape.holes.push(innerHole);
     const borderFrame = new T.Mesh(new T.ShapeGeometry(frameShape),
       new T.MeshStandardMaterial({
-        color: '#ffe378', emissive: '#ffd25a', emissiveIntensity: .14, roughness: .56,
+        color: '#cfc1ad', roughness: .82,
         polygonOffset: true, polygonOffsetFactor: -1
       }));
     borderFrame.rotation.x = -Math.PI / 2;
@@ -1066,7 +1066,7 @@ function layer(canvas) {
     glowHole.closePath();
     glowShape.holes.push(glowHole);
     const innerGlow = new T.Mesh(new T.ShapeGeometry(glowShape),
-      new T.MeshBasicMaterial({ color: '#fff8cf', transparent: true, opacity: .34, depthWrite: false }));
+      new T.MeshBasicMaterial({ color: '#f7f1e6', transparent: true, opacity: .28, depthWrite: false }));
     innerGlow.rotation.x = -Math.PI / 2;
     innerGlow.position.y = 1.14;
     combatTrim.add(innerGlow);
@@ -1074,20 +1074,20 @@ function layer(canvas) {
     const edge = arena.points.map(p => new T.Vector3(p.x * size * stretch, 2, p.y * size));
     const innerEdge = arena.points.map(p => new T.Vector3(p.x * size * stretch * innerRatio, 1.30, p.y * size * innerRatio));
     combatTrim.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(innerEdge),
-      new T.LineBasicMaterial({ color: '#dba03b' })));
+      new T.LineBasicMaterial({ color: '#cbb9a1' })));
     const center = new T.Mesh(new T.RingGeometry(72, 74.5, 64),
-      new T.MeshBasicMaterial({ color: '#c48336', transparent: true, opacity: .38, side: T.DoubleSide }));
+      new T.MeshBasicMaterial({ color: '#b7a38c', transparent: true, opacity: .34, side: T.DoubleSide }));
     center.rotation.x = -Math.PI / 2;
     center.position.y = 1.28;
     combatTrim.add(center);
     group.add(combatTrim);
 
     const accents = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge),
-      new T.LineBasicMaterial({ color: '#fff8dc' }));
+      new T.LineBasicMaterial({ color: '#f6efe4' }));
     group.add(accents);
     const band = new T.LineLoop(new T.BufferGeometry().setFromPoints(edge.map(p =>
       new T.Vector3(p.x * 1.006, -18, p.z * 1.006))),
-    new T.LineBasicMaterial({ color: '#ffb3d6' }));
+    new T.LineBasicMaterial({ color: '#e5bdd5' }));
     group.add(band);
     group.userData.edge = edge;
     group.userData.combatTrim = combatTrim;
