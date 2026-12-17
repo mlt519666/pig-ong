@@ -1,6 +1,6 @@
 # TapTap H5 接入
 
-截至 2026-12-12，已有正式版本在线；本次新封面与排行榜说明修订已提交审核，状态为 `reviewing`，设置审核通过立即发布。当前在线版继续可用。[TapTap 公开游戏页](https://www.taptap.cn/app/1146014) 手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。无需客户端的网页试玩继续使用 [8082 主站](https://8.134.14.88:8082/)。
+截至 2026-12-17，线上已有正式版本可用；最新融合蛋仔风界面与正斜杠规范打包的 H5 版本（`h5VersionId: 864487`，`packageSize: 329141` 字节，横屏 `screen_orientation: 0`）已绑定至草稿 `V-20261213`（审核单 `1478483`），官方预检零阻塞零提醒通过（`preaudit_status: passed`），已提交审核（状态 `reviewing`）并设置审核通过立即上线（`release_schedule: immediate`）。当前在线版继续可用。[TapTap 公开游戏页](https://www.taptap.cn/app/1146014) 手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。无需客户端的网页试玩继续使用 [8082 主站](https://8.134.14.88:8082/)。
 
 ![新封面：标题与图标在上，3D 猪猪在下](assets/banner-redesign-20261212.jpg)
 
