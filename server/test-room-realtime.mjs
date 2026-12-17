@@ -63,8 +63,8 @@ try {
   assert.equal(afterKick.members.length, 2);
   assert.ok(!afterKick.members.some(m => m.id === users[2].data.me.id));
 
-  // Host leaves waiting room -> host transfers to user[1]
-  const left = (await api('rooms/' + roomId + '/leave', {}, users[0].cookie, 200)).data;
+  // Host leaves waiting room via /exit (avoids Nginx ecs-live /leave route) -> host transfers to user[1]
+  const left = (await api('rooms/' + roomId + '/exit', {}, users[0].cookie, 200)).data;
   assert.equal(left.dissolved, false);
   assert.equal(left.newHost, users[1].data.me.id);
 
@@ -88,9 +88,9 @@ try {
   assert.ok(echoed?.game?.fighters?.some(p => p.id === users[1].data.me.id));
   ws.close();
 
-  // Dissolving empty waiting room when sole host leaves
+  // Dissolving empty waiting room when sole host exits via /exit
   const soloRoom = (await api('rooms', { mode: 'duel' }, users[2].cookie, 201)).data.id;
-  const dissolved = (await api('rooms/' + soloRoom + '/leave', {}, users[2].cookie, 200)).data;
+  const dissolved = (await api('rooms/' + soloRoom + '/exit', {}, users[2].cookie, 200)).data;
   assert.equal(dissolved.dissolved, true);
 
   console.log('PASS room management (team switch/full guard/kick/host transfer/dissolve) + local dev WebSocket realtime stream & echo');

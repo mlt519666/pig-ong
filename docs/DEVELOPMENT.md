@@ -45,7 +45,7 @@
 
 Sites 部署先运行 `node server/build.mjs`，Worker 使用 `DB`、密码秘密值及可选 `ONG_PUBLIC_ORIGIN`。TapTap H5 构建运行 `node taptap/build.mjs`（支持 `ONG_TAPTAP_API_BASE`），通过生成 `config.js` 注入 `globalThis.ONG_CONFIG` 启用内存 Bearer 会话与隐私勾选，无需字符串替换源码。数据库和秘密值不在源码中。
 
-好友房等候阶段支持房主调整成员队伍（`POST /api/rooms/:id/team`）、移出成员（`POST /api/rooms/:id/kick`）以及成员/房主离开房间（`POST /api/rooms/:id/leave`，房主离开时自动移交房主或解散空房）。历史迁移 `0008_room_rematch.sql` 的 `room_rematches` 表为向后兼容保留，当前同房号再来一把采用归档重用方案。
+好友房等候阶段支持房主调整成员队伍（`POST /api/rooms/:id/team`）、移出成员（`POST /api/rooms/:id/kick`）以及成员/房主离开房间（`POST /api/rooms/:id/exit`，避开生产 Nginx 实时路由，房主离开时自动移交房主或解散空房）。历史迁移 `0008_room_rematch.sql` 的 `room_rematches` 表为向后兼容保留，当前同房号再来一把采用归档重用方案。
 
 `GET /api/leaderboard?page=N&mode=...` 只对登录用户开放，每页返回 20 条名次、显示名、联机出圈数及本人标记，同时返回 `self` 字段展示当前登录玩家在所选模式下的精确排名与累计出圈数。出圈数来自大赛与好友房结算，通过 `payouts` 主键和触发器防止重复发放。
 

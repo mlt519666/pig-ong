@@ -983,13 +983,13 @@ export function createApi(engine, options = {}) {
         if (!saved.meta.changes) fail(409, '对局正在同步，请重试。');
         return response({ ok: true, paused: state.game.paused });
       }
-      if (action === 'leave' && method === 'POST') {
-        if (room.status !== 'waiting') {
+      if ((action === 'leave' || action === 'exit') && method === 'POST') {
+        if (action === 'leave' && room.status !== 'waiting') {
           await battle(room, me, {}, true);
           await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
           return response({ ok: true });
         }
-        if (room.kind !== 'friends') fail(409, '当前房间无法离开。');
+        if (room.status !== 'waiting' || room.kind !== 'friends') fail(409, '当前房间无法离开。');
         const others = await all('SELECT account_id FROM room_members WHERE room_id=? AND account_id<>? ORDER BY joined_at, account_id', id, me.id);
         const ops = [
           statement('DELETE FROM room_members WHERE room_id=? AND account_id=?', id, me.id),
@@ -1155,9 +1155,8 @@ export function createApi(engine, options = {}) {
         return await feedHandler(me, route[1], body);
       if (route[0] === 'profile' && route[1] === 'level' && method === 'POST') {
         if (!Number.isInteger(body.level) || body.level < 1 || body.level > 8) fail(400, '等级无效。');
-        const authoritative = Math.max(me.stamina_level ?? 1, me.mass_level ?? 1);
-        if (body.level > authoritative) fail(403, '等级由服务端升级记录决定，请通过喂食升级提升。');
-        return response({ level: Math.max(me.pig_level ?? 1, authoritative) });
+        const authoritative = Math.max(me.pig_level ?? 1, me.stamina_level ?? 1, me.mass_level ?? 1);
+        return response({ level: authoritative, serverManaged: true });
       }
       if (route.length === 1 && route[0] === 'tutorial' && method === 'POST') {
         await run('UPDATE accounts SET tutorial_seen=1 WHERE id=?', me.id);

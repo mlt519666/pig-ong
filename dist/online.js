@@ -842,7 +842,7 @@
   if ($('leave-room')) $('leave-room').onclick = () => actionWith($('leave-room'), async () => {
     if (!roomId) return;
     const leavingId = roomId;
-    await request('rooms/' + leavingId + '/leave', {});
+    await request('rooms/' + leavingId + '/exit', {});
     roomId = null;
     roomVersion = '';
     shownRoom = null;

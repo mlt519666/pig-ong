@@ -1,4 +1,6 @@
-import { readdir, mkdir } from 'node:fs/promises';
+import { readdir, mkdir, readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { inflateRawSync } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolve, relative } from 'node:path';
@@ -64,5 +66,33 @@ if (!testOnly) {
   await runNode(['taptap/build.mjs'], 'build:taptap');
   await execFileAsync(process.execPath, ['--check', resolve(root, 'dist/server/index.js')], { cwd: root });
   await execFileAsync(process.execPath, ['--check', resolve(root, '.ong-data/taptap-build/game/config.js')], { cwd: root });
-  console.log('[PASS] Built artifacts syntax check');
+  const zipBuf = await readFile(resolve(root, '.ong-data/taptap-build/pig-ong-taptap-h5.zip'));
+  const eocd = zipBuf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(eocd > 0, 'TapTap ZIP missing EOCD');
+  const count = zipBuf.readUInt16LE(eocd + 10);
+  let offset = zipBuf.readUInt32LE(eocd + 16);
+  const zipNames = [];
+  for (let i = 0; i < count; i++) {
+    const method = zipBuf.readUInt16LE(offset + 10);
+    const compSize = zipBuf.readUInt32LE(offset + 20);
+    const uncompSize = zipBuf.readUInt32LE(offset + 24);
+    const nameLen = zipBuf.readUInt16LE(offset + 28);
+    const extraLen = zipBuf.readUInt16LE(offset + 30);
+    const commentLen = zipBuf.readUInt16LE(offset + 32);
+    const localOff = zipBuf.readUInt32LE(offset + 42);
+    const name = zipBuf.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
+    assert.ok(name.startsWith('game/'), 'ZIP entry must sit under game/: ' + name);
+    assert.ok(!name.includes('\\'), 'ZIP entry must not contain backslash: ' + name);
+    const localNameLen = zipBuf.readUInt16LE(localOff + 26);
+    const localExtraLen = zipBuf.readUInt16LE(localOff + 28);
+    const payload = zipBuf.subarray(localOff + 30 + localNameLen + localExtraLen, localOff + 30 + localNameLen + localExtraLen + compSize);
+    const raw = method === 8 ? inflateRawSync(payload) : payload;
+    assert.equal(raw.length, uncompSize, 'ZIP entry size mismatch: ' + name);
+    zipNames.push(name);
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  for (const required of ['game/index.html', 'game/config.js', 'game/privacy.html', 'game/vendor/three.module.min.js', 'game/sounds/fight.mp3']) {
+    assert.ok(zipNames.includes(required), 'TapTap ZIP missing required file: ' + required);
+  }
+  console.log(`[PASS] Built artifacts & POSIX TapTap ZIP verified (${zipNames.length} entries, top-level=game/, 0 backslashes)`);
 }

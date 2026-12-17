@@ -40,9 +40,11 @@ try {
   assert.equal(reg.data.me.level, 1);
   assert.equal(reg.data.me.dailyClaimed, false);
 
-  // Forging level directly must fail
-  await api('profile/level', { level: 8 }, cookie, 403);
-  await api('profile/level', { level: 1 }, cookie, 200);
+  // Forging level directly must NOT escalate DB level (returns authoritative level for old-client compatibility)
+  const forgeAttempt = await api('profile/level', { level: 8 }, cookie, 200);
+  assert.equal(forgeAttempt.data.level, 1);
+  assert.equal(forgeAttempt.data.serverManaged, true);
+  assert.equal((await api('me', null, cookie, 200)).data.me.level, 1);
 
   // Concurrent daily claims must succeed exactly once
   const claims = await Promise.all([
