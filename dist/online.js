@@ -1,20 +1,28 @@
 (() => {
+  const cfg = globalThis.ONG_CONFIG || {};
+  const apiBase = typeof cfg.apiBase === 'string' && cfg.apiBase ? cfg.apiBase.replace(/\/+$/, '') : '';
+  const bearerAuth = cfg.authMode === 'bearer';
+  const authClient = typeof cfg.authClient === 'string' ? cfg.authClient : '';
+  const allowFileProtocol = cfg.allowFileProtocol === true || !!apiBase;
+  let bearerToken = '';
   const $ = id => document.getElementById(id);
   const modes = OngEngine.MODES;
   const teamNames = ['第一队', '第二队', '第三队'];
   const dialog = $('online-dialog');
   const forms = Object.fromEntries(['auth', 'friend', 'room', 'invite'].map(name => [name, $(name + '-form')]));
   let me = null, hall = null, roomId = null, match = null, refreshPending = false;
-  let safeRoomRetries = false;
+  let safeRoomRetries = false, cloudEconomy = false, roomAdmin = false;
   let roomVersion = '', roomPolling = false;
   let authMode = 'login', inside = false, rankPage = 1, rankLoad = 0, rankMode = 'all';
+  let pendingAfterLogin = null;
   let nextNoticeCheck = 0, noticeAccount = '';
   const seenNotices = new Set();
   const notice = $('friend-notice');
+  let activeFriendsTab = 'list';
   $('friend-notice-close').onclick = () => { notice.hidden = true; };
   $('friend-notice-open').onclick = () => {
     notice.hidden = true;
-    $('friends-button').click();
+    openFriendsWithTab('invites');
   };
   const detached = new Map();
   const guide = $('guide-dialog'), modeDialog = $('mode-dialog'), arena = $('arena-screen'), top = $('game-top');
@@ -23,13 +31,21 @@
   let finding = null;
   const rankDialog = $('rank-dialog');
   const phoneForm = $('phone-form'), signupPhone = $('signup-phone');
-  const binding = $('signup-binding'), unboundWarning = $('unbound-warning');
+  const binding = $('signup-binding');
   let phoneAuth = false, phoneMode = 'login';
   const legacyName = 'pig-ong-remembered-name';
   const rememberedLogin = 'pig-ong-remembered-login';
   const rememberLogin = $('remember-login');
   const standalone = $('online-top-link');
   if (location.protocol !== 'file:') standalone.href = new URL('/', location.href).href;
+  const privacyConsentRow = $('privacy-consent-row');
+  if (privacyConsentRow && typeof cfg.privacyPolicyUrl === 'string' && cfg.privacyPolicyUrl) {
+    const link = $('privacy-policy-link');
+    if (link) link.href = cfg.privacyPolicyUrl;
+    const checkbox = privacyConsentRow.querySelector('input[type="checkbox"]');
+    if (checkbox) checkbox.required = true;
+    privacyConsentRow.hidden = false;
+  }
   try {
     const savedLogin = localStorage.getItem(rememberedLogin);
     const savedName = savedLogin || localStorage.getItem(legacyName);
@@ -80,30 +96,44 @@
   }
 
   async function request(path, body) {
-    if (location.protocol === 'file:') {
+    if (location.protocol === 'file:' && !allowFileProtocol) {
       $('online-top-link').hidden = false;
       throw new Error('已打开本机文件，请从在线试玩页进入联机。');
     }
+    if (body && authClient && /^(?:auth\/)?(?:login|register)$/.test(path)) body = { ...body, client: authClient };
     if (path === 'rooms' && body) body = { ...body, clientRequestId: body.clientRequestId ||
       Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('') };
     const canRetry = body === undefined || path === 'login' || path === 'shape' || path === 'rooms' && safeRoomRetries ||
       /^rooms\/[a-f0-9]{24}\/(join|input|rematch)$/.test(path) ||
       safeRoomRetries && /^rooms\/[a-f0-9]{24}\/start$/.test(path);
+    const endpoint = apiBase ? apiBase + '/' + path : '/api/' + path;
     for (let attempt = 0; ; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), /\/input$/.test(path) ? 4500 : 15000);
       try {
-        const res = await fetch('/api/' + path, {
-          ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body) }),
-          credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+        const headers = {
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(bearerAuth && bearerToken ? { Authorization: 'Bearer ' + bearerToken } : {})
+        };
+        const res = await fetch(endpoint, {
+          ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+          ...(Object.keys(headers).length ? { headers } : {}),
+          credentials: bearerAuth ? 'omit' : 'same-origin', cache: 'no-store', signal: controller.signal
         });
         if (!(res.headers.get('content-type') || '').includes('application/json')) {
           $('online-top-link').hidden = false;
           throw Object.assign(new Error('联机服务正在恢复连接，请稍后重试。'), { retryable: res.status >= 500 });
         }
         const data = await res.json();
-        if (path === 'me' && res.ok) safeRoomRetries = data.auth?.roomRetries === true;
+        if (bearerAuth) {
+          if (res.ok && data.token) bearerToken = data.token;
+          if ((res.ok && path === 'logout') || res.status === 401) bearerToken = '';
+        }
+        if (path === 'me' && res.ok) {
+          safeRoomRetries = data.auth?.roomRetries === true;
+          cloudEconomy = data.auth?.cloudEconomy === true;
+          roomAdmin = data.auth?.roomAdmin === true;
+        }
         if (!res.ok) throw Object.assign(new Error(data.error || '联机请求失败。'), { status: res.status, retryable: res.status >= 500 });
         return data;
       } catch (error) {
@@ -121,10 +151,117 @@
     }
   }
 
+  function setBtnText(el, text) {
+    if (!el) return;
+    const label = el.querySelector('.btn-label');
+    if (label) label.textContent = text;
+    else el.textContent = text;
+  }
   function option(value, name) {
     return new Option(name, value);
   }
   for (const [id, mode] of Object.entries(modes)) forms.room.elements.mode.add(option(id, mode.label));
+
+  function syncRoomModeChips() {
+    const select = forms.room?.elements?.mode;
+    if (!select) return;
+    if (!Object.hasOwn(modes, select.value)) select.value = 'duel';
+    const current = select.value;
+    const container = $('room-mode-chips');
+    if (!container) return;
+    for (const chip of container.querySelectorAll('[data-room-mode]')) {
+      const active = chip.dataset.roomMode === current;
+      chip.classList.toggle('is-selected', active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
+  }
+  syncRoomModeChips();
+  forms.room?.elements?.mode?.addEventListener('change', syncRoomModeChips);
+  forms.room?.addEventListener('reset', () => setTimeout(syncRoomModeChips, 0));
+  $('practice-mode')?.addEventListener('change', () => {
+    const chosen = $('practice-mode').value;
+    if (forms.room?.elements?.mode && Object.hasOwn(modes, chosen) && !roomId) {
+      forms.room.elements.mode.value = chosen;
+      syncRoomModeChips();
+    }
+  });
+
+  function setFriendsTab(tab = 'list') {
+    activeFriendsTab = tab === 'invites' ? 'invites' : 'list';
+    if (!friendsDialog) return;
+    for (const btn of friendsDialog.querySelectorAll('[data-friends-tab]')) {
+      const active = btn.dataset.friendsTab === activeFriendsTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('aria-selected', String(active));
+    }
+    for (const pane of friendsDialog.querySelectorAll('[data-friends-pane]')) {
+      pane.hidden = pane.dataset.friendsPane !== activeFriendsTab;
+    }
+  }
+  setFriendsTab('list');
+
+  function syncFriendsBadge(data = hall) {
+    const incomingRequests = data?.friends ? data.friends.filter(friend => friend.incoming && !friend.accepted).length : 0;
+    const roomInvites = data?.invites ? data.invites.length : 0;
+    const count = incomingRequests + roomInvites;
+    const badge = $('friends-invite-badge');
+    if (badge) {
+      badge.hidden = count <= 0;
+      badge.textContent = String(count);
+    }
+    const button = $('friends-button');
+    if (button) {
+      button.classList.toggle('has-badge', count > 0);
+      if (count > 0) button.dataset.badge = String(count);
+      else delete button.dataset.badge;
+    }
+  }
+  syncFriendsBadge(null);
+
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const roomChip = target.closest('#room-mode-chips [data-room-mode]');
+    if (roomChip && forms.room?.elements?.mode) {
+      const nextMode = roomChip.dataset.roomMode;
+      if (Object.hasOwn(modes, nextMode)) {
+        forms.room.elements.mode.value = nextMode;
+        syncRoomModeChips();
+        forms.room.elements.mode.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    const friendsTab = target.closest('#friends-dialog [data-friends-tab]');
+    if (friendsTab) {
+      setFriendsTab(friendsTab.dataset.friendsTab);
+    }
+  });
+
+  let queueClockInterval = null;
+  function stopQueueClock() {
+    if (queueClockInterval) {
+      clearInterval(queueClockInterval);
+      queueClockInterval = null;
+    }
+  }
+  function startQueueClock(startedAt) {
+    stopQueueClock();
+    const render = () => {
+      const timerEl = $('matchmaking-timer');
+      if (!timerEl) return;
+      const elapsed = Math.max(0, Math.floor((performance.now() - startedAt) / 1000));
+      timerEl.textContent = String(Math.floor(elapsed / 60)).padStart(2, '0') + ':' + String(elapsed % 60).padStart(2, '0');
+    };
+    render();
+    queueClockInterval = setInterval(() => {
+      if (!finding || !queueDialog?.open) {
+        stopQueueClock();
+        return;
+      }
+      render();
+    }, 1000);
+  }
 
   function showLogin(mode = 'login') {
     authMode = mode;
@@ -150,41 +287,67 @@
   }
 
   function chooseMode(clear = false) {
-    arena.hidden = arena.inert = top.inert = true;
-    if (clear) $('practice-mode').selectedIndex = 0;
+    const select = $('practice-mode');
+    if (select && (clear || !Object.hasOwn(modes, select.value))) select.value = 'duel';
+    OngGame.syncModeCards?.();
+    if (select && forms.room?.elements?.mode && !roomId) {
+      forms.room.elements.mode.value = select.value;
+      syncRoomModeChips();
+    }
     modeDialog.showModal();
   }
 
-  function requireLogin(message) {
-    me = hall = roomId = null;
-    inside = false;
-    finding = match = null;
-    detached.clear();
-    if (friendsDialog.open) friendsDialog.close();
-    if (queueDialog.open) queueDialog.close();
-    OngGame.endOnline();
-    notice.hidden = true;
-    arena.hidden = arena.inert = top.inert = true;
-    $('online-close').hidden = true;
+  function openLoginDialog(message = '', afterLogin = null, mode = 'login') {
+    pendingAfterLogin = afterLogin;
+    if ($('online-close')) $('online-close').hidden = false;
     $('online-title').textContent = '登录猪猪俱乐部';
     $('online-top-link').hidden = true;
     $('room-details').hidden = true;
-    showLogin();
+    showLogin(mode);
     if (message) status(message);
     if (!dialog.open) dialog.showModal();
   }
 
+  function requireLogin(message) {
+    stopQueueClock();
+    me = hall = roomId = null;
+    inside = false;
+    finding = match = null;
+    detached.clear();
+    syncFriendsBadge(null);
+    if (friendsDialog.open) friendsDialog.close();
+    if (queueDialog.open) queueDialog.close();
+    OngGame.endOnline();
+    OngGame.useAccount(null);
+    notice.hidden = true;
+    openLoginDialog(message || '登录已过期，请重新登录。');
+  }
+
   function enterAccount() {
+    inside = true;
     OngGame.resetMatchRules();
-    OngGame.useAccount(me);
-    OngGame.applyGiftFeed(me.giftsReceived);
-    syncLevel();
-    if (dialog.open) dialog.close();
-    chooseMode(true);
+    OngGame.useAccount(me, cloudEconomy);
+    if (!cloudEconomy) {
+      OngGame.applyGiftFeed(me.giftsReceived);
+      syncLevel();
+    }
+    const nextAction = pendingAfterLogin;
+    pendingAfterLogin = null;
+    if (!OngGame.hasEnteredLobby?.()) {
+      OngGame.enterLobby?.(true);
+    }
+    if (nextAction) {
+      if (nextAction !== openOnlineRooms && dialog.open) dialog.close();
+      nextAction();
+    } else {
+      if (dialog.open) dialog.close();
+      OngGame.notify('欢迎回来，' + me.name + '！');
+    }
+    void refresh();
   }
 
   $('guide-button').onclick = () => {
-    $('guide-tour').hidden = !inside;
+    if ($('guide-tour')) $('guide-tour').hidden = false;
     guide.showModal();
   };
   $('guide-tour').onclick = () => {
@@ -267,51 +430,84 @@
       }
     });
   };
-  let initialSession = request('me').catch(() => null);
-  $('guide-continue').onclick = async () => {
-    guide.close();
-    if (inside) return;
-    requireLogin();
-    const previousSession = initialSession;
-    initialSession = null;
-    try {
-      const session = previousSession ? await previousSession : await request('me');
-      if (!session || !dialog.open || inside || me) return;
-      phoneAuth = session.auth?.phone === true;
-      if (session.me && authMode === 'login' && !$('auth-submit').disabled &&
-          !forms.auth.elements.password.value) {
-        me = session.me;
-        enterAccount();
-      } else if (!forms.auth.hidden) {
-        if (authMode === 'login') {
-          $('forgot-password').hidden = $('sms-login').hidden = !phoneAuth;
-          $('auth-identifier').textContent = phoneAuth ? '用户名或手机号' : '用户名';
-          $('auth-hint').textContent = phoneAuth ? '请输入用户名或绑定的手机号。' : '请输入用户名和密码。短信功能暂未开放。';
-        } else $('signup-binding-option').hidden = !phoneAuth;
-      }
-    } catch (error) {
-      if (dialog.open && !inside && !$('auth-submit').disabled) status(error.message);
-    }
-  };
-  for (const gate of [guide, dialog, modeDialog]) {
-    gate.addEventListener('cancel', event => {
-      if (!inside || gate === modeDialog) event.preventDefault();
-    });
+  if ($('online-close')) {
+    $('online-close').hidden = false;
+    $('online-close').addEventListener('click', () => { if (dialog.open) dialog.close(); });
   }
+  dialog.addEventListener('close', () => {
+    if (!me) pendingAfterLogin = null;
+  });
+
+  function syncAuthPhoneControls() {
+    if (forms.auth.hidden) return;
+    if (authMode === 'login') {
+      $('forgot-password').hidden = $('sms-login').hidden = !phoneAuth;
+      $('auth-identifier').textContent = phoneAuth ? '用户名或手机号' : '用户名';
+      $('auth-hint').textContent = phoneAuth ? '请输入用户名或绑定的手机号。' : '请输入用户名和密码。短信功能暂未开放。';
+    } else {
+      $('signup-binding-option').hidden = !phoneAuth;
+    }
+  }
+
+  async function hydrateInitialSession() {
+    try {
+      const session = await request('me');
+      if (!session) {
+        if (!me) OngGame.useAccount(null);
+        return;
+      }
+      phoneAuth = session.auth?.phone === true;
+      syncAuthPhoneControls();
+      if (session.me && !me) {
+        me = session.me;
+        inside = true;
+        OngGame.useAccount(me, cloudEconomy);
+        if (!cloudEconomy) {
+          OngGame.applyGiftFeed(me.giftsReceived);
+          syncLevel();
+        }
+        void refresh();
+      } else if (!me) {
+        OngGame.useAccount(null);
+      }
+    } catch {
+      if (!me) OngGame.useAccount(null);
+    }
+  }
+
+  $('guide-continue').onclick = () => {
+    guide.close();
+  };
   $('mode-form').onsubmit = event => {
     event.preventDefault();
-    if (!me || !Object.hasOwn(modes, $('practice-mode').value)) return;
-    forms.room.elements.mode.value = $('practice-mode').value;
-    inside = true;
+    const chosen = $('practice-mode').value;
+    if (!Object.hasOwn(modes, chosen)) return;
+    forms.room.elements.mode.value = chosen;
+    syncRoomModeChips();
+    OngGame.syncModeCards?.();
     OngGame.prepareGraphics();
-    arena.hidden = arena.inert = top.inert = false;
+    if (arena) arena.hidden = arena.inert = false;
+    if (top) top.inert = false;
     modeDialog.close();
     OngGame.endOnline();
-    $('start').focus({ preventScroll: true });
-    maybeOfferTutorial();
+    $('start')?.focus({ preventScroll: true });
   };
   $('change-mode').onclick = () => chooseMode();
-  guide.showModal();
+  $('splash-login')?.addEventListener('click', () => {
+    if (me) {
+      OngGame.enterLobby?.(true);
+      return;
+    }
+    openLoginDialog('登录后可云端同步猪猪造型、好友与全服排行 ✨');
+  });
+  $('lobby-account-pill')?.addEventListener('click', () => {
+    if (!me) {
+      openLoginDialog('登录联机账号，随时保存猪猪衣柜与大赛战绩 ✨');
+    } else {
+      $('my-pig')?.click();
+    }
+  });
+  void hydrateInitialSession();
 
   const rankFilters = $('rank-filters');
   for (const [mode, label] of [['all', '总榜'], ...Object.entries(modes).map(([key, value]) => [key, value.label])]) {
@@ -343,6 +539,13 @@
       if (current !== rankLoad || !rankDialog.open) return;
       rankPage = result.page;
       $('rank-page').textContent = '第 ' + rankPage + ' 页';
+      const selfBox = $('rank-self');
+      if (selfBox && result.self) {
+        selfBox.hidden = false;
+        selfBox.textContent = result.self.rank
+          ? '你的当前排名：第 ' + result.self.rank + ' 名 · 累计出圈 ' + result.self.rings + ' 只'
+          : '你当前暂未上榜 · 累计出圈 0 只';
+      }
       ranks.replaceChildren(...result.players.map(player => {
         const item = document.createElement('li');
         if (player.self) item.className = 'is-player';
@@ -427,35 +630,121 @@
     const mode = modes[room.mode];
     const squads = mode.teams && room.mode !== 'duel';
     const isHost = room.host === me.id;
+    const waiting = room.status === 'waiting';
     $('room-details').hidden = false;
     $('room-members').textContent = mode.label + ' · ' + room.members.length + '/' + mode.slots + ' 已加入';
     $('copy-room').dataset.room = room.id;
-    const key = JSON.stringify(room.lineup);
+    const key = JSON.stringify([room.status, room.host, me?.id, room.members, room.lineup]);
     if (roomPaint !== key) {
       roomPaint = key;
       cancelAnimationFrame(rosterFrame);
       const previews = [];
-      $('room-roster').replaceChildren(...room.lineup.map(pig => {
-        const card = document.createElement('li'), canvas = document.createElement('canvas');
-        canvas.width = 140;
-        canvas.height = 90;
-        canvas.setAttribute('aria-label', pig.name + ' 的猪猪');
-        previews.push([canvas, { ...pig.shape, color: pig.coat || pig.shape.color }]);
+      const seats = [...room.lineup];
+      if (waiting && seats.length < mode.slots) {
+        const targetSlots = room.mode === 'solo' ? Math.min(mode.slots, Math.max(seats.length, 4)) : mode.slots;
+        while (seats.length < targetSlots) {
+          seats.push({ id: 'open-' + seats.length, name: '', team: seats.length % Math.max(1, mode.teams), bot: true, emptyOnly: true, level: 1 });
+        }
+      }
+      const makeSeatCard = (pig, index, teamIdx) => {
+        const isEmpty = waiting && Boolean(pig.bot);
+        const pigIsHost = !pig.bot && pig.id === room.host;
+        const pigIsSelf = !pig.bot && pig.id === me.id;
+        const card = document.createElement('li');
+        card.className = 'room-seat team-' + teamIdx +
+          (pigIsHost ? ' is-host' : '') +
+          (pigIsSelf ? ' is-self' : '') +
+          (isEmpty ? ' is-empty' : '') +
+          (!waiting && pig.bot ? ' is-bot' : '');
         const label = document.createElement('strong'), detail = document.createElement('small');
-        label.textContent = pig.name;
-        detail.textContent = 'Lv. ' + (pig.id === me.id ? Math.max(OngGame.localLevel(), pig.level) : pig.level) +
-          (pig.bot ? ' · 陪练' : pig.id === room.host ? ' · 房主' : '') +
-          (squads ? ' · ' + teamNames[pig.team] : '');
-        card.append(canvas, label, detail);
+        if (isEmpty) {
+          const placeholder = document.createElement('div');
+          placeholder.className = 'seat-empty-slot';
+          placeholder.setAttribute('aria-hidden', 'true');
+          placeholder.textContent = '＋';
+          label.textContent = '空位待加入';
+          detail.textContent = pig.emptyOnly || !pig.name ? '可邀好友入座' : '陪练「' + pig.name + '」补位';
+          card.append(placeholder, label, detail);
+        } else {
+          const canvas = document.createElement('canvas');
+          canvas.width = 140;
+          canvas.height = 90;
+          canvas.setAttribute('aria-label', pig.name + ' 的猪猪');
+          previews.push([canvas, { ...pig.shape, color: pig.coat || pig.shape.color }]);
+          const level = pigIsSelf ? Math.max(OngGame.localLevel(), pig.level) : pig.level;
+          label.textContent = pig.name + (pigIsSelf ? ' · 你' : '');
+          detail.textContent = 'Lv. ' + level +
+            (pig.bot ? ' · 陪练猪' : pigIsHost ? ' · 房主' : ' · 已就位');
+          card.append(canvas, label, detail);
+          if (roomAdmin && isHost && waiting && !pig.bot) {
+            const actions = document.createElement('div');
+            actions.className = 'room-member-actions';
+            if (squads) {
+              const swap = document.createElement('button');
+              swap.type = 'button';
+              swap.className = 'icon-button';
+              swap.textContent = '换队';
+              swap.onclick = () => actionWith(swap, async () => {
+                const nextTeam = (pig.team + 1) % mode.teams;
+                const updated = await request('rooms/' + room.id + '/team', { accountId: pig.id, team: nextTeam, summary: true });
+                acceptRoom(updated);
+              });
+              actions.append(swap);
+            }
+            if (!pigIsHost) {
+              const kick = document.createElement('button');
+              kick.type = 'button';
+              kick.className = 'icon-button';
+              kick.textContent = '移出';
+              kick.onclick = () => actionWith(kick, async () => {
+                const updated = await request('rooms/' + room.id + '/kick', { accountId: pig.id, summary: true });
+                acceptRoom(updated);
+                status('已将 ' + pig.name + ' 移出房间。');
+              });
+              actions.append(kick);
+            }
+            if (actions.childElementCount) card.append(actions);
+          }
+        }
         return card;
-      }));
+      };
+      if (mode.teams) {
+        const teamCount = mode.teams;
+        const perTeam = Math.max(1, Math.floor(mode.slots / teamCount));
+        const groups = Array.from({ length: teamCount }, (_, t) => {
+          const teamPigs = seats.filter(p => (p.team % teamCount) === t)
+            .sort((a, b) => Number(Boolean(a.bot)) - Number(Boolean(b.bot)));
+          while (waiting && teamPigs.length < perTeam) {
+            teamPigs.push({ id: 'open-' + t + '-' + teamPigs.length, name: '', team: t, bot: true, emptyOnly: true, level: 1 });
+          }
+          const groupItem = document.createElement('li');
+          groupItem.className = 'team-group team-' + (t % 3);
+          const banner = document.createElement('div');
+          banner.className = 'team-banner';
+          const bannerTitle = document.createElement('span');
+          bannerTitle.textContent = (room.mode === 'duel' ? (t === 0 ? '🍓 粉方擂主' : '💧 蓝方挑战') : (['🍓 ', '💧 ', '🌿 '][t % 3] + teamNames[t % 3]));
+          const bannerCount = document.createElement('span');
+          const humansInTeam = teamPigs.filter(p => !p.bot).length;
+          bannerCount.textContent = humansInTeam + '/' + perTeam;
+          banner.append(bannerTitle, bannerCount);
+          const seatList = document.createElement('ul');
+          seatList.className = 'team-seats';
+          seatList.append(...teamPigs.map((pig, idx) => makeSeatCard(pig, idx, t % 3)));
+          groupItem.append(banner, seatList);
+          return groupItem;
+        });
+        $('room-roster').replaceChildren(...groups);
+      } else {
+        seats.sort((a, b) => Number(Boolean(a.bot)) - Number(Boolean(b.bot)));
+        $('room-roster').replaceChildren(...seats.map((pig, index) => makeSeatCard(pig, index, index % 3)));
+      }
       const paintPreview = () => {
         if (!dialog.open || roomId !== room.id) { roomPaint = ''; return; }
         const next = previews.shift();
         if (next) OngView.portrait(...next);
         if (previews.length) rosterFrame = requestAnimationFrame(paintPreview);
       };
-      rosterFrame = requestAnimationFrame(paintPreview);
+      if (previews.length) rosterFrame = requestAnimationFrame(paintPreview);
     }
     const friends = (hall?.friends || []).filter(f => f.accepted && !room.members.some(p => p.id === f.id));
     forms.invite.hidden = !isHost || !friends.length || room.members.length >= mode.slots;
@@ -471,8 +760,9 @@
     const desired = squads ? teamNames.slice(0, mode.teams) : [];
     if (team.options.length !== desired.length) team.replaceChildren(...desired.map((name, i) => option(i, name)));
     $('room-start').hidden = !isHost;
-    $('room-start').textContent = room.status === 'done' ? '再来一把' : '房主开赛';
+    setBtnText($('room-start'), room.status === 'done' ? '再来一把' : '房主开赛');
     $('room-start').disabled = room.members.length < 2;
+    if ($('leave-room')) $('leave-room').hidden = !roomAdmin || room.status !== 'waiting';
     if (!isHost) $('room-members').textContent += ' · 等待房主开赛';
   }
 
@@ -516,6 +806,7 @@
     $('online-lobby').hidden = false;
     $('phone-bind').hidden = !phoneAuth || me.phoneBound;
     $('online-me').textContent = me.name + ' · 联机饲料 ' + me.feed + ' 袋 · Ong 出 ' + me.rings + ' 只';
+    syncRoomModeChips();
     paintInvites('room-join-invites');
     paintRows('online-rooms', hall.rooms, room => row(
       room.name + ' · ' + modes[room.mode].label + (room.status === 'active' ? ' · 进行中' : ''),
@@ -533,6 +824,7 @@
       () => joinRoom(invite.id), '加入'), '暂无邀请');
   }
   function paintFriends() {
+    syncFriendsBadge(hall);
     rows('online-friends', hall.friends.filter(friend => !friend.accepted).map(friend => {
       if (!friend.incoming) return row(friend.name + ' · 等待同意');
       return row(friend.name, async () => {
@@ -547,6 +839,18 @@
     const code = $('room-code').value.trim().toLowerCase();
     actionWith(event.submitter, () => joinRoom(code));
   };
+  if ($('leave-room')) $('leave-room').onclick = () => actionWith($('leave-room'), async () => {
+    if (!roomId) return;
+    const leavingId = roomId;
+    await request('rooms/' + leavingId + '/leave', {});
+    roomId = null;
+    roomVersion = '';
+    shownRoom = null;
+    roomPaint = '';
+    $('room-details').hidden = true;
+    status('已离开房间。');
+    await refresh();
+  });
   $('copy-room').onclick = async () => {
     const code = $('copy-room').dataset.room;
     $('room-code').value = code;
@@ -560,6 +864,7 @@
   };
 
   function announceLobby(data) {
+    syncFriendsBadge(data);
     if (noticeAccount !== data.me.id) {
       noticeAccount = data.me.id;
       seenNotices.clear();
@@ -593,10 +898,11 @@
       if (me?.id !== account || match) return;
       announceLobby(data);
       hall = data;
-      OngGame.applyGiftFeed(data.me.giftsReceived);
+      me = data.me;
+      OngGame.syncAccount(me, cloudEconomy);
+      if (!cloudEconomy) OngGame.applyGiftFeed(me.giftsReceived);
       if (friendsDialog.open) paintFriends();
       if (!dialog.open || match) return;
-      me = hall.me;
       paintLobby();
       if (shownRoom?.id === roomId) buildRoom(shownRoom);
     } catch (error) {
@@ -646,6 +952,7 @@
     active.first = false;
     active.kind = data.kind;
     if (data.ticket) active.ticket = data.ticket;
+    if (data.streamGrant) active.streamGrant = data.streamGrant;
     if (data.game.arena) active.arena = data.game.arena;
     else data.game.arena = active.arena;
     active.shapes ||= new Map();
@@ -659,9 +966,14 @@
     }
     if (!data.game.result) return false;
     active.resultShown = true;
-    // Keep receiving the persistence acknowledgement without replaying the result
-    // animation, resetting its clock or reopening a round that has already ended.
     if (data.settlementPending) return false;
+    if (me) request('me').then(res => {
+      if (res.me && me?.id === res.me.id) {
+        me = res.me;
+        OngGame.syncAccount(me, cloudEconomy);
+        if (!cloudEconomy) OngGame.applyGiftFeed(me.giftsReceived);
+      }
+    }).catch(() => {});
     if (active === match) { match = null; if (data.kind !== 'friends') roomId = null; }
     if (data.kind === 'friends' && roomId === active.id) {
       if (shownRoom?.id === active.id) shownRoom = { ...shownRoom, status: 'done' };
@@ -681,9 +993,12 @@
       active.ticket = null;
       pollMatch(active);
     };
-    const url = new URL('/api/rooms/' + active.id + '/stream', location.href);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = apiBase
+      ? new URL(apiBase + '/rooms/' + active.id + '/stream')
+      : new URL('/api/rooms/' + active.id + '/stream', location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('ticket', active.ticket);
+    if (active.streamGrant) url.searchParams.set('grant', active.streamGrant);
     url.searchParams.set('format', 'motion');
     url.searchParams.set('result', 'async');
     let socket;
@@ -773,18 +1088,27 @@
 
   function showRooms() {
     $('online-title').textContent = '联机 ONG';
-    $('online-close').hidden = false;
+    if ($('online-close')) $('online-close').hidden = false;
     forms.auth.hidden = phoneForm.hidden = $('sms-login').hidden = true;
     $('online-lobby').hidden = false;
+    syncRoomModeChips();
     if (!dialog.open) dialog.showModal();
     if (hall) paintLobby();
   }
-  $('online-button').onclick = () => {
+  function openOnlineRooms() {
+    if (finding) cancelQueue.click();
     OngAudio.unlock();
     OngGame.endOnline();
     showRooms();
     status(hall ? '' : '正在读取房间…');
     refresh();
+  }
+  $('online-button').onclick = () => {
+    if (!me) {
+      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', openOnlineRooms);
+      return;
+    }
+    openOnlineRooms();
   };
   forms.auth.onsubmit = e => {
     e.preventDefault();
@@ -792,11 +1116,6 @@
     actionWith($('auth-submit'), async () => {
       const fields = Object.fromEntries(new FormData(forms.auth));
       if (mode === 'register' && !fields.phone) {
-        unboundWarning.returnValue = '';
-        const accepted = new Promise(resolve => unboundWarning.addEventListener('close',
-          () => resolve(unboundWarning.returnValue === 'proceed'), { once: true }));
-        unboundWarning.showModal();
-        if (!await accepted) return;
         fields.acceptUnbound = true;
       }
       $('auth-toggle').disabled = true;
@@ -843,13 +1162,32 @@
         }
       }
     }
-    await request('logout', {});
-    requireLogin('已退出登录。');
+    try {
+      await request('logout', {});
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
+    stopQueueClock();
+    me = hall = roomId = null;
+    inside = false;
+    finding = match = null;
+    pendingAfterLogin = null;
+    detached.clear();
+    syncFriendsBadge(null);
+    notice.hidden = true;
+    if (friendsDialog.open) friendsDialog.close();
+    if (queueDialog.open) queueDialog.close();
+    if ($('pig-dialog')?.open) $('pig-dialog').close();
+    if (dialog.open) dialog.close();
+    OngGame.endOnline();
+    OngGame.useAccount(null);
+    if (!OngGame.hasEnteredLobby?.()) OngGame.enterLobby?.(false);
+    OngGame.notify('已切换为游客模式');
   }
 
   for (const id of ['logout-button']) {
     $(id).onclick = () => actionWith($(id), async () => {
-      try { await logout(); $('pig-dialog').close(); }
+      try { await logout(); }
       catch (error) { if (dialog.open) throw error; OngGame.notify(error.message); }
     });
   }
@@ -940,14 +1278,26 @@
       else status.textContent = error.message;
     } finally { if (version === friendLoad) friendMore.disabled = false; }
   }
-  $('friends-button').onclick = () => {
+  function openFriendsWithTab(tab = 'list') {
+    if (!me) {
+      openLoginDialog('登录后即可与好友组队联机和冲榜 ✨', () => openFriendsWithTab(tab));
+      return;
+    }
     $('friends-cards').replaceChildren();
     friendMore.hidden = true;
     friendCursor = '';
+    setFriendsTab(tab);
+    syncFriendsBadge(hall);
     friendsDialog.showModal();
     if (hall) paintFriends();
     refresh();
     loadFriends();
+  }
+  function openFriendsDialog() {
+    openFriendsWithTab('list');
+  }
+  $('friends-button').onclick = () => {
+    openFriendsWithTab('list');
   };
   friendsDialog.addEventListener('close', () => { friendLoad++; });
   friendMore.onclick = () => loadFriends();
@@ -955,17 +1305,24 @@
   function closeQueue(ticket) {
     if (finding !== ticket) return false;
     finding = null;
-    queueDialog.close();
+    stopQueueClock();
+    if (queueDialog.open) queueDialog.close();
     return true;
   }
 
   async function findMatch(mode, kind, fallback) {
-    if (finding || match || !me) return;
-    const ticket = { sending: false, timer: null, stopping: false };
+    if (finding || match) return;
+    if (!me) {
+      if (fallback) fallback();
+      else openLoginDialog('登录后即可与好友组队联机和冲榜 ✨');
+      return;
+    }
+    const ticket = { sending: false, timer: null, stopping: false, startedAt: performance.now() };
     finding = ticket;
     cancelQueue.disabled = false;
     queueNote.textContent = modes[mode].label + ' · 正在寻找对手…';
-    queueDialog.showModal();
+    startQueueClock(ticket.startedAt);
+    if (!queueDialog.open) queueDialog.show();
     OngAudio.unlock();
     async function poll() {
       if (finding !== ticket || ticket.stopping) return;
@@ -1013,9 +1370,19 @@
       ticket.timer = setTimeout(ticket.poll, 1200);
     }
   };
+  queueDialog.addEventListener('close', () => {
+    stopQueueClock();
+  });
   queueDialog.addEventListener('cancel', event => {
     event.preventDefault();
     cancelQueue.click();
+  });
+  window.addEventListener('keydown', event => {
+    if (event.code === 'Escape' && finding && queueDialog?.open &&
+        !document.querySelector('dialog[open]:not(#matchmaking-dialog)')) {
+      event.preventDefault();
+      cancelQueue.click();
+    }
   });
 
   forms.friend.onsubmit = e => {
@@ -1073,15 +1440,27 @@
     });
   });
   function syncLevel() {
+    if (cloudEconomy) return;
     const level = OngGame.localLevel();
     if (!me || level <= (me.level || 1)) return;
     const id = me.id;
     request('profile/level', { level }).then(result => {
       if (me?.id === id) me.level = result.level;
-    }).catch(error => OngGame.notify(error.message));
+    }).catch(() => {});
   }
   globalThis.OngOnline = {
+    isLoggedIn: () => Boolean(me),
+    hasCloudEconomy: () => cloudEconomy,
     syncLevel,
+    promptLogin: (message, afterLogin) => openLoginDialog(message, afterLogin, 'login'),
+    async feedAction(action, payload = {}) {
+      const result = await request('feed/' + action, payload);
+      if (result.me && me?.id === result.me.id) {
+        me = result.me;
+        OngGame.syncAccount(me, cloudEconomy);
+      }
+      return result.me;
+    },
     async pauseCup(paused) {
       if (!match || match.kind !== 'cup') return;
       await request('rooms/' + match.id + '/pause', { paused });
@@ -1093,6 +1472,7 @@
     findMatch,
     sendMovement: () => match?.sendMovement?.(),
     async saveShape(shape) {
+      if (!me) return shape;
       const result = await request('shape', { shape });
       if (me) me.shape = result.shape;
       return result.shape;

@@ -14,6 +14,8 @@ TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://w
 
 ![新版 TapTap 封面：上方标题与图标，下方猪猪顶撞](taptap/assets/banner-redesign-20261212.jpg)
 
+2026-12-17 已将 `baby` 分支的蛋仔风 3D 视觉与交互设计（云朵乐园开场、可交互 3D 大厅转台、柔和擂台地面、模式画廊、盲盒式衣柜/捏猪工坊/能量食堂、糖果派对房、径向技能冷却环、击飞横幅与五彩纸屑结算，移除注册手机绑定阻断弹窗）无冲突融合至主干；核心物理规则（`dist/engine.js`）与联机协议完全保持不变。同期补齐了云端养成与原子饲料流水（`0009_cloud_progression.sql`）、防客户端伪造等级、高并发数据库索引（`0010_concurrency_indexes.sql`）、`ecs-live.mjs` 房间内存回收、`local.mjs` 本地 WebSocket 与 `ONG_LIVE_UPSTREAM` 线上直连预览、好友房换队/踢人/离房移交房主、排行榜个人精确排名，以及基于 `config.js`（`ONG_CONFIG`）的 TapTap H5 构建方式。已通过连续 3 轮全量回归与 10 房 / 20 路 WebSocket 并发 + 重启持久化压测（`node scripts/verify.mjs`、`node scripts/stress-verify.mjs`）及本地桌面浏览器 120 FPS / 0 报错验证；真机手机与 TapTap 官方客户端联测仍待实机复核。
+
 2026-12-12 已验证 H5 与 8082 原密码互登、保存造型、好友邀请、两局自然对战、同房号再来一把及重登后的累计与分榜成绩；修正了排行榜旧说明。手机与电脑的 TapTap 正式客户端联测待玩家方便时继续。[测试范围、数据和截图](docs/taptap-qa-20261212.md) · [封面设计文件](taptap/cover-design-20261212.md)。
 
   玩家操控一只 Q 弹的猪猪，在 3D 擂台（圆台、方台、六角台、波浪台）上，使用“屁股顶撞”、“螺旋冲”和“臭屁”等技能，把对手全部顶出擂台即可获胜。游戏支持 1v1、个人混战、2v2、4v4、2v2v2、3v3v3 六种模式。
@@ -107,8 +109,13 @@ TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://w
 
 ![旋转式 3D 衣柜与皇冠选择](docs/preview-wardrobe.png)
 
-## 本地运行
+## 本地运行与验证
 
-  需要 Node.js 24。在项目目录运行 **node server/local.mjs**，打开终端打印的地址。默认使用本地 SQLite，设置 ONG_DB 可以指定独立数据库。生产环境由广州 ECS 处理实时对战，Cloudflare Workers 和 D1 处理账号、好友及排行榜。各服务配置见部署文档。
+  需要 Node.js 24。
+  - **本地独立运行**：运行 `node server/local.mjs`，打开 `http://127.0.0.1:8766/`。默认使用本地 SQLite（设置 `ONG_DB` 可指定路径），在 `server/node_modules` 安装 `ws` 后自动启用本地 WebSocket 实时房间。
+  - **前端直连线上 8082 真实数据试玩**：设置 `ONG_LIVE_UPSTREAM=https://8.134.14.88:8082/taptap-api` 后运行 `node server/local.mjs`，即可用最新前端直连原有线上账号、造型、好友、排行榜与广州实时对战。
+  - **回归与压测**：运行 `node scripts/verify.mjs` 执行全量语法检查、6 套回归测试及 Worker / TapTap H5 构建校验；运行 `node scripts/stress-verify.mjs` 执行 20 账号并发注册、原子经济防竞态、10 房 / 20 路 WebSocket 并发断线重连及重启持久化验证。
+
+  生产环境由广州 ECS 处理实时对战，Cloudflare Workers 和 D1 处理账号、好友及排行榜。各服务配置见部署文档。
 
 [开发文档](docs/DEVELOPMENT.md) · [服务器部署](docs/ECS-DEPLOYMENT.md) · [Unity 原型与微信接入](unity/README.md)

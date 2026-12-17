@@ -1,0 +1,17 @@
+{
+  "name": "pig-ong",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node server/local.mjs",
+    "check": "node scripts/verify.mjs --check-only",
+    "test": "node scripts/verify.mjs --test-only",
+    "stress": "node scripts/stress-verify.mjs",
+    "build:worker": "node server/build.mjs",
+    "build:taptap": "node taptap/build.mjs",
+    "verify": "node scripts/verify.mjs"
+  }
+}

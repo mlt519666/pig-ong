@@ -22,9 +22,9 @@
 
 ## 构建和运行
 
-在项目根目录运行 `node taptap/build.mjs`，输出 `.ong-data/taptap-build/game/`。将 `game/` 作为 ZIP 唯一顶层文件夹，通过官方 TapTap CLI 上传。包内包含现有游戏资源和隐私政策，无额外游戏引擎迁移，也不改变碰撞、Q 弹、形状、颜色或其他玩法。
+在项目根目录运行 `node taptap/build.mjs`（可通过环境变量 `ONG_TAPTAP_API_BASE` 覆盖接口地址，默认指向 `https://8.134.14.88:8082/taptap-api`），输出 `.ong-data/taptap-build/game/`。将 `game/` 作为 ZIP 唯一顶层文件夹，通过官方 TapTap CLI 上传。包内包含最新版蛋仔风界面与现有游戏资源、隐私政策及 `config.js`，无额外游戏引擎迁移，也不改变碰撞、Q 弹、形状、颜色或其他玩法。
 
-H5 专用副本将 API 指向 `https://8.134.14.88:8082/taptap-api/`。注册或登录获取仅保存在内存中的 Bearer 会话；退出或关闭运行环境后不保留该令牌。重新登录继续使用原账号数据。8082 普通网页仍使用原有 Cookie 登录方式。
+2026-12-17 起构建脚本不再通过字符串替换修改 `online.js`，而是生成独立 `config.js` 注入 `globalThis.ONG_CONFIG`（启用内存 Bearer 会话、隐藏免 Cookie 跨域凭证并挂载隐私政策勾选），同时前端通过 `/api/me` 自动探测服务端能力（`cloudEconomy` / `roomAdmin`），确保与当前线上 `8082` 后端及后续升级后的云端经济后端双向兼容。注册或登录获取仅保存在内存中的 Bearer 会话；退出或关闭运行环境后不保留该令牌。重新登录继续使用原账号数据。8082 普通网页仍使用原有 Cookie 登录方式。
 
 `deploy/nginx.taptap.inc` 为独立代理入口：丢弃请求 Cookie、隐藏 Set-Cookie，不启用携带凭据的跨域请求；WebSocket 使用房间授权及短期签名票据。账号、好友、结算数据仍由现有 Cloudflare Workers/D1 处理，实时对战在广州 ECS 运行。游戏并未接入 TapTap 账户自动登录或新增付费功能。
 

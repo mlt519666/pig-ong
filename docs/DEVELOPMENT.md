@@ -14,8 +14,8 @@
 | `dist/game.js` | 键盘与 Pointer Events、固定步长驱动、UI、赛事流程、本机存档 |
 | `dist/online.js` | 注册、登录、好友申请、房间和同步输入 |
 | `server/api.mjs` | 会话、好友、邀请、房间和服务端权威模拟 |
-| `server/local.mjs` 与 `drizzle/` | 本机 Node HTTP 和 SQLite 适配，以及 SQLite / D1 共同使用的表定义 |
-| `server/build.mjs` 与 `.openai/hosting.json` | 将浏览器资源及服务端打包为 Sites Worker，绑定 D1 |
+| `server/local.mjs` 与 `drizzle/` | 本机 Node HTTP、WebSocket 实时房间、SQLite 适配，以及 SQLite / D1 共同使用的表定义与迁移（`0000`–`0010`） |
+| `server/build.mjs`、`taptap/build.mjs` 与 `scripts/verify.mjs` | Worker 打包（支持 `ONG_PUBLIC_ORIGIN`）、TapTap H5 配置注入（`ONG_CONFIG` / `ONG_TAPTAP_API_BASE`）与统一校验脚本 |
 
 直接打开 `dist/index.html` 或用静态服务器托管 `dist`。JavaScript 使用延迟加载脚本，依赖顺序为模拟、绘制、音效、UI。脚本可分别用 `node --check` 检查语法。Node 可直接加载模拟文件，通过 `globalThis.OngEngine` 驱动无界面回归验证。
 
@@ -31,19 +31,23 @@
 - 臭屁以屁股圆心向后张开扇形，在释放的模拟步测试目标形状圆。命中禁用控制 1 秒，后续位移仍按惯性和碰撞更新。
 - 音频上下文由「开打」或音效开关解锁。两段原创短旋律使用有衰减的合成拨弦音色。Worker 内嵌二进制音频，静音偏好用 `pig-ong-audio` 存储。
 
-## 本机数据
+## 本机数据与云端养成
 
-`localStorage` 键为 `pig-ong-v1`。根结构含 `active` 和 `profiles`。登录后以账号 ID 选择本机人机存档，首次使用读取服务器造型。存档包含等级、饲料、状态和人机战绩。浏览器清除站点数据会清除这些本机数据。
+`localStorage` 键为 `pig-ong-v1`。登录后账号资料、造型、体力/重量等级、饲料库存、磨损与每日领取状态由服务端权威存储（迁移 `0009_cloud_progression.sql` 及 `feed_ledger` 审计流水），客户端本地缓存仅作离线回退与操控布局持久化。
+
+- `POST /api/feed/claim`：按北京时间每日原子领取 2 袋免费饲料。
+- `POST /api/feed/restore`：原子扣 1 袋饲料恢复状态与大赛重量磨损。
+- `POST /api/feed/upgrade`：原子扣 3 袋饲料提升 `stamina` 或 `mass` 等级（上限 8），并同步权威 `pig_level`（`POST /api/profile/level` 禁止越权伪造等级）。
 
 ## 当前联机架构
 
-本机运行 `node server/local.mjs`。联机存档默认在 `.ong-data/play.sqlite`。Sites 部署先运行 `node server/build.mjs`，Worker 使用 `DB` 和在 Sites 中配置的密码秘密值。数据库和秘密值不在源码中。
+本机运行 `node server/local.mjs`（或在根目录执行 `node scripts/verify.mjs` 进行语法、全量回归测试与 Worker/TapTap 构建验证）。联机存档默认在 `.ong-data/play.sqlite`。当 `server/node_modules/ws` 已安装且未设置 `ONG_ECS_LIVE_KEY` 时，`local.mjs` 自动开启进程内 `LiveRoom` 与 `/api/rooms/:id/stream` WebSocket 实时链路；未安装 `ws` 时优雅降级为 HTTP 同步。生产环境由广州 ECS `server/ecs-live.mjs` 承载 WebSocket 实时房间，并配合 `drizzle/0010_concurrency_indexes.sql` 并发索引与已完成房间的 15 秒内存回收机制保持高并发稳定。
 
-请求使用同源 HTTP。服务端校验邀请、席位、动作、碰撞和奖励，按 60 Hz 固定步长推进。客户端约每 115 ms 上报意图并取快照，在画面上插值。输入超过 480 ms 失效。房间通过数据库版本条件更新，最终结算和带唯一键的饲料奖励在同一批操作提交。房间在没有客户端请求时不主动推进，恢复请求后可继续，长时间中断按时间上限处理。
+Sites 部署先运行 `node server/build.mjs`，Worker 使用 `DB`、密码秘密值及可选 `ONG_PUBLIC_ORIGIN`。TapTap H5 构建运行 `node taptap/build.mjs`（支持 `ONG_TAPTAP_API_BASE`），通过生成 `config.js` 注入 `globalThis.ONG_CONFIG` 启用内存 Bearer 会话与隐私勾选，无需字符串替换源码。数据库和秘密值不在源码中。
 
-账号使用随机盐和派生密码哈希。服务端限制注册和登录尝试次数。HTTPS 会话用 HttpOnly、Secure 的分区 Cookie，兼容既有会话。状态变更校验请求来源，客户端在注册或登录后请求 `/api/me` 确认会话。联机奖励余额和本机养成各自保存。
+好友房等候阶段支持房主调整成员队伍（`POST /api/rooms/:id/team`）、移出成员（`POST /api/rooms/:id/kick`）以及成员/房主离开房间（`POST /api/rooms/:id/leave`，房主离开时自动移交房主或解散空房）。历史迁移 `0008_room_rematch.sql` 的 `room_rematches` 表为向后兼容保留，当前同房号再来一把采用归档重用方案。
 
-`GET /api/leaderboard?page=N` 只对登录用户开放，每页返回 20 条名次、显示名、联机出圈数及本人标记。出圈数来自房间结算，通过现有 `payouts` 主键和触发器防止重复发放。
+`GET /api/leaderboard?page=N&mode=...` 只对登录用户开放，每页返回 20 条名次、显示名、联机出圈数及本人标记，同时返回 `self` 字段展示当前登录玩家在所选模式下的精确排名与累计出圈数。出圈数来自大赛与好友房结算，通过 `payouts` 主键和触发器防止重复发放。
 
 退出在线个人混战的观战后，客户端暂时在后台轮询结算，保留该局击退战绩。退出登录时停止后台轮询。
 

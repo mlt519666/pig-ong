@@ -218,28 +218,28 @@
     c.scale(wide ? scaleX : scale, wide ? scaleY : scale);
     ring(c, points, 1.045 * arenaSize, stretch, '#50316954', null, 0, 23);
     const rim = c.createLinearGradient(0, -edgeY, 0, edgeY);
-    rim.addColorStop(0, '#fff0f6');
-    rim.addColorStop(.52, '#f6a6c8');
-    rim.addColorStop(1, '#9b547d');
-    ring(c, points, 1.035 * arenaSize, stretch, '#884668', ink, 4, 17);
+    rim.addColorStop(0, '#f9f1f6');
+    rim.addColorStop(.52, '#dfb2cb');
+    rim.addColorStop(1, '#9d6e8b');
+    ring(c, points, 1.035 * arenaSize, stretch, '#8c607b', ink, 4, 17);
     ring(c, points, 1.035 * arenaSize, stretch, rim, ink, 4, 10);
     ring(c, points, 1.035 * arenaSize, stretch, rim, ink, 4);
     const floor = c.createLinearGradient(-edgeX * .4, -edgeY, edgeX * .35, edgeY);
-    floor.addColorStop(0, '#fff2c5');
-    floor.addColorStop(.5 + Math.sin(time * 1.25) * .1, '#f7daad');
-    floor.addColorStop(1, '#dfaa76');
-    ring(c, points, arenaSize, stretch, floor, '#fff1cf', 5);
+    floor.addColorStop(0, '#fbf7f0');
+    floor.addColorStop(.5 + Math.sin(time * 1.25) * .1, '#f2eadc');
+    floor.addColorStop(1, '#e4d8c6');
+    ring(c, points, arenaSize, stretch, floor, '#f6efe4', 5);
     c.save();
     c.setLineDash([9, 9]);
-    ring(c, points, .94 * arenaSize, stretch, '#ffffff00', '#a36a5868');
+    ring(c, points, .94 * arenaSize, stretch, '#ffffff00', '#9f8b7558');
     c.restore();
-    oval(c, 0, 0, 174 * arenaSize * stretch, 174 * arenaSize, '#f7d79b', '#ad6c4a39', 2);
-    oval(c, 0, 0, 58, 58, '#f5cd8e', '#ad6c4a39', 2);
-    oval(c, 0, 0, 34, 23, '#eead7a8f');
-    for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#b77d5780');
+    oval(c, 0, 0, 174 * arenaSize * stretch, 174 * arenaSize, '#efe6d7', '#9f8b7533', 2);
+    oval(c, 0, 0, 58, 58, '#e8decb', '#9f8b7533', 2);
+    oval(c, 0, 0, 34, 23, '#dccdb788');
+    for (const x of [-11, 11]) oval(c, x, 0, 4, 7, '#a8947d78');
     points.filter((_, i) => i % Math.max(1, Math.floor(points.length / 12)) === 0)
       .forEach(({ x, y }, i) => label(c, i % 3 === 0 ? '✸' : '·', x * .84 * arenaSize * stretch, y * .84 * arenaSize,
-        i % 3 === 0 ? 25 : 20, '#ae735a77'));
+        i % 3 === 0 ? 25 : 20, '#9d88726e'));
     for (const p of [...game.fighters].sort((a, b) => a.y - b.y)) {
       if (p.demoHidden) continue;
       const outAge = p.out ? p.fallAge ?? game.time - p.outAt + resultAge : 0;

@@ -20,6 +20,17 @@ export async function ecsLiveSignature(key, action, id, at, token, body) {
   return identityHmac(key, JSON.stringify(['ecs-live', action, id, at, token, await digest(body)]));
 }
 
+export async function signLiveRoomTicket(secret, id, accountId, expires, sessionToken = '') {
+  return identityHmac(secret, JSON.stringify(['live-room', id, accountId, expires, sessionToken]));
+}
+
+export async function verifyLiveRoomTicket(secret, id, ticket, sessionToken = '', now = Date.now()) {
+  if (!secret || typeof ticket !== 'string') return null;
+  const match = /^([a-f0-9]{24})[.](\d{13})[.]([a-f0-9]{64})$/.exec(ticket);
+  if (!match || Number(match[2]) <= now) return null;
+  return equalHash(match[3], await signLiveRoomTicket(secret, id, match[1], match[2], sessionToken)) ? match[1] : null;
+}
+
 function response(value, status = 200, headers = {}) {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff', ...headers } });
@@ -35,9 +46,19 @@ function normalizePhone(value) {
   return /^1[3-9]\d{9}$/.test(local) ? '+86' + local : '';
 }
 
-function profile(row) {
-  return { id: row.id, name: row.display_name, shape: JSON.parse(row.shape), feed: row.feed, rings: row.rings, tutorialSeen: !!row.tutorial_seen, giftsReceived: row.gifts_received ?? 0, level: row.pig_level ?? 1,
-    stamina: 1, mass: 1, energy: 100, balance: 100 };
+function profile(row, chinaDay) {
+  const stamina = row.stamina_level ?? 1;
+  const mass = row.mass_level ?? 1;
+  return {
+    id: row.id, name: row.display_name, shape: JSON.parse(row.shape),
+    feed: row.feed, rings: row.rings, tutorialSeen: !!row.tutorial_seen,
+    giftsReceived: row.gifts_received ?? 0,
+    level: Math.max(row.pig_level ?? 1, stamina, mass),
+    stamina, mass, energy: 100,
+    balance: row.balance ?? 100,
+    wearCents: row.wear_cents ?? 0,
+    ...(chinaDay === undefined ? {} : { dailyClaimed: (row.daily_claim_day ?? 0) >= chinaDay })
+  };
 }
 
 function safeShape(input, E) {
@@ -158,12 +179,24 @@ export class LiveRoom {
     this.loading = null;
     this.settling = null;
     this.checkpointAt = 0;
+    this.checkpointInterval = 2000;
     this.finishedAt = 0;
     this.sockets = new Map();
     this.recentCues = new Map();
     this.cueSequence = 0;
     this.ticking = false;
     this.timer = null;
+  }
+
+  stop(reason = '') {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    for (const socket of [...this.sockets.keys()]) {
+      try { socket.close(1000, reason); } catch {}
+    }
+    this.sockets.clear();
   }
 
   async load(id, accountId) {
@@ -256,7 +289,7 @@ export class LiveRoom {
         session.sentCueSequence = this.cueSequence;
         if (room.done && Date.now() - this.finishedAt > 2000) socket.close(1000, 'finished');
       }
-      if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= 2000) {
+      if (!room.done && !room.state.game.result && Date.now() - this.checkpointAt >= (this.checkpointInterval || 2000)) {
         const checkpoint = this.sync(room, Date.now()).catch(() => { this.checkpointAt = 0; });
         this.context.waitUntil?.(checkpoint);
       }
@@ -375,6 +408,7 @@ export function createApi(engine, options = {}) {
     const route = url.pathname.slice(5).split('/');
     const method = request.method;
     const now = Date.now();
+    const chinaDay = Math.floor((now + 8 * 60 * 60_000) / 86_400_000);
     const phoneEnabled = Boolean(identity.sendSms && identity.otpKey);
     const ip = request.headers.get('cf-connecting-ip') || 'local';
     const statement = (sql, ...args) => db.prepare(sql).bind(...args);
@@ -464,7 +498,7 @@ export function createApi(engine, options = {}) {
         ? (await db.batch([store, statement('DELETE FROM auth_limits WHERE bucket=?', clearedBucket)]))[0]
         : await store.run();
       if (!saved.meta.changes) fail(409, '账号设置已变化，请重新登录。');
-      const me = { ...profile(account), phoneBound: !!account.phone };
+      const me = { ...profile(account, chinaDay), phoneBound: !!account.phone };
       if (['wechat', 'h5'].includes(client) && url.protocol === 'https:') return response({ me, token }, status);
       return response({ me }, status, { 'Set-Cookie': sessionCookie(request, token, SESSION_LIFE / 1000) });
     }
@@ -636,17 +670,51 @@ export function createApi(engine, options = {}) {
           WHERE m.account_id=? AND r.status<>'done' AND r.created_at>? ORDER BY r.created_at DESC LIMIT 12`,
         me.id, now - ROOM_LIFE)
       ]);
-      return { me: { ...profile(me), phoneBound: !!me.phone }, friends, invites, rooms };
+      return { me: { ...profile(me, chinaDay), phoneBound: !!me.phone }, friends, invites, rooms };
     }
-    const giftDay = Math.floor((now + 8 * 60 * 60_000) / 86_400_000);
+    async function feedHandler(me, action, body) {
+      if (action === 'claim') {
+        const changed = await run('UPDATE accounts SET feed=feed+2,daily_claim_day=? WHERE id=? AND daily_claim_day<?',
+          chinaDay, me.id, chinaDay);
+        if (!changed.meta.changes) fail(409, '今天的免费饲料已经领过了。');
+        await run('INSERT OR IGNORE INTO feed_ledger(id,account_id,delta,reason,created_at) VALUES (?,?,?,?,?)',
+          'claim:' + me.id + ':' + chinaDay, me.id, 2, 'daily_claim', now);
+        const updated = await one('SELECT * FROM accounts WHERE id=?', me.id);
+        return response({ me: { ...profile(updated, chinaDay), phoneBound: !!updated.phone } });
+      }
+      if (action === 'restore') {
+        const changed = await run(
+          'UPDATE accounts SET feed=feed-1,balance=min(100,balance+30),wear_cents=max(0,wear_cents-(10+mass_level)*30) ' +
+          'WHERE id=? AND feed>=1 AND (balance<100 OR wear_cents>0)', me.id);
+        if (!changed.meta.changes) fail(409, '饲料不足或当前状态已满。');
+        await run('INSERT INTO feed_ledger(id,account_id,delta,reason,created_at) VALUES (?,?,?,?,?)',
+          randomHex(12), me.id, -1, 'restore', now);
+        const updated = await one('SELECT * FROM accounts WHERE id=?', me.id);
+        return response({ me: { ...profile(updated, chinaDay), phoneBound: !!updated.phone } });
+      }
+      if (action === 'upgrade') {
+        const stat = body.stat;
+        if (stat !== 'stamina' && stat !== 'mass') fail(400, '请选择要升级的属性。');
+        const sql = stat === 'stamina'
+          ? 'UPDATE accounts SET feed=feed-3,stamina_level=stamina_level+1,pig_level=max(pig_level,stamina_level+1,mass_level) WHERE id=? AND feed>=3 AND stamina_level<8'
+          : 'UPDATE accounts SET feed=feed-3,mass_level=mass_level+1,pig_level=max(pig_level,stamina_level,mass_level+1) WHERE id=? AND feed>=3 AND mass_level<8';
+        const changed = await run(sql, me.id);
+        if (!changed.meta.changes) fail(409, '饲料不足或该属性已达最高等级。');
+        await run('INSERT INTO feed_ledger(id,account_id,delta,reason,created_at) VALUES (?,?,?,?,?)',
+          randomHex(12), me.id, -3, 'upgrade:' + stat, now);
+        const updated = await one('SELECT * FROM accounts WHERE id=?', me.id);
+        return response({ me: { ...profile(updated, chinaDay), phoneBound: !!updated.phone } });
+      }
+      fail(404, '没有这个饲料操作。');
+    }
     async function giftFeed(me, recipient) {
       if (!matchId.test(recipient || '') || recipient === me.id) fail(400, '请选择好友。');
       const granted = await run("INSERT OR IGNORE INTO daily_feed_gifts(sender,recipient,china_day) " +
         "SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM friendships WHERE accepted=1 " +
         "AND ((requester=? AND recipient=?) OR (requester=? AND recipient=?)))",
-      me.id, recipient, giftDay, me.id, recipient, recipient, me.id);
+      me.id, recipient, chinaDay, me.id, recipient, recipient, me.id);
       if (granted.meta.changes) return response({ ok: true });
-      if (await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay))
+      if (await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, chinaDay))
         fail(409, '今天的免费饲料已经送过了。');
       fail(403, '只能赠送给已互加的好友。');
     }
@@ -660,7 +728,7 @@ export function createApi(engine, options = {}) {
         "WHERE f.accepted=1 AND (f.requester=? OR f.recipient=?) AND a.id>? ORDER BY a.id LIMIT 25",
       me.id, me.id, me.id, after);
       const friends = rows.slice(0, 24).map(friend => ({ ...friend, shape: safeShape(JSON.parse(friend.shape), E) }));
-      const gifted = await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, giftDay);
+      const gifted = await one('SELECT 1 FROM daily_feed_gifts WHERE sender=? AND china_day=?', me.id, chinaDay);
       return response({ friends, giftAvailable: !gifted, next: rows.length > 24 ? friends.at(-1).id : '' });
     }
     async function members(room) {
@@ -757,12 +825,20 @@ export function createApi(engine, options = {}) {
           SELECT ?,?,?,'active',?,?,? WHERE (SELECT count(*) FROM matchmaking
           WHERE room_id IS NULL AND mode=? AND kind=? AND last_seen>=? AND account_id IN (${slots}))=?`,
         id, ids[0], mode, now, state, kind, mode, kind, now - MATCH_LIVE, ...ids, ids.length);
+        const cupWearUpdates = kind === 'cup' ? roster.map(player => {
+          const wearDelta = Math.round(E.cupWear(E.weight(player.profile)) * 100);
+          return wearDelta > 0
+            ? statement('UPDATE accounts SET wear_cents=wear_cents+? WHERE id=? AND EXISTS(SELECT 1 FROM rooms WHERE id=?)',
+              wearDelta, player.id, id)
+            : null;
+        }).filter(Boolean) : [];
         await db.batch([
           created,
           ...roster.map(player => statement(`INSERT INTO room_members(room_id,account_id,joined_at,team)
             SELECT id,?,?,? FROM rooms WHERE id=?`, player.id, now, player.team, id)),
           statement(`UPDATE matchmaking SET room_id=? WHERE account_id IN (${slots})
-            AND EXISTS(SELECT 1 FROM rooms WHERE id=?)`, id, ...ids, id)
+            AND EXISTS(SELECT 1 FROM rooms WHERE id=?)`, id, ...ids, id),
+          ...cupWearUpdates
         ]);
         const status = await one('SELECT room_id AS id FROM matchmaking WHERE account_id=?', me.id);
         if (status?.id) return response(await assignedRoom(status.id, me.id));
@@ -813,14 +889,14 @@ export function createApi(engine, options = {}) {
         method: 'POST', body: JSON.stringify({ accountId, action, body })
       });
     }
+    const ticketSecret = options.ticketSecret || pepper;
     function signRoomTicket(id, accountId, expires) {
-      return identityHmac(pepper, JSON.stringify(['live-room', id, accountId, expires, cookie]));
+      return signLiveRoomTicket(ticketSecret, id, accountId, expires, options.ticketSecret ? '' : (cookie || ''));
     }
     async function ticketAccount(id, ticket) {
-      if (!pepper || !/^[a-f0-9]{64}$/.test(cookie || '') || typeof ticket !== 'string') return null;
-      const match = /^([a-f0-9]{24})[.](\d{13})[.]([a-f0-9]{64})$/.exec(ticket);
-      if (!match || Number(match[2]) <= now) return null;
-      return equalHash(match[3], await signRoomTicket(id, match[1], match[2])) ? match[1] : null;
+      if (!ticketSecret) return null;
+      if (!options.ticketSecret && !/^[a-f0-9]{64}$/.test(cookie || '')) return null;
+      return verifyLiveRoomTicket(ticketSecret, id, ticket, options.ticketSecret ? '' : (cookie || ''), now);
     }
 
     async function roomsHandler(me, body) {
@@ -845,9 +921,9 @@ export function createApi(engine, options = {}) {
           : { id }, 201);
       }
       const [, id, action] = route;
-      if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'leave', 'pause'].includes(action)) {
+      if (liveRooms && matchId.test(id || '') && method === 'POST' && ['input', 'pause'].includes(action)) {
         const result = await forwardRoom(id, me.id, action, body);
-        if (!result.ok || action !== 'input' || !pepper) return result;
+        if (!result.ok || action !== 'input' || !ticketSecret) return result;
         const expires = String(now + 20_000);
         const ticket = me.id + '.' + expires + '.' + await signRoomTicket(id, me.id, expires);
         return response({ ...await result.json(), ticket });
@@ -859,6 +935,9 @@ export function createApi(engine, options = {}) {
       const host = room.host === me.id;
       const mode = E.MODES[room.mode];
       const max = mode.slots, teamSize = mode.teams ? max / mode.teams : max;
+      if (action === 'leave' && method === 'POST' && room.status !== 'waiting' && liveRooms) {
+        return await forwardRoom(id, me.id, action, body);
+      }
       if (action === 'join' && method === 'POST') {
       if (membership) return response(body.summary === true ? await roomView(room, '', me.id) : { id });
         const joined = await run("WITH available(team) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2), " +
@@ -904,16 +983,62 @@ export function createApi(engine, options = {}) {
         if (!saved.meta.changes) fail(409, '对局正在同步，请重试。');
         return response({ ok: true, paused: state.game.paused });
       }
-      if (action === 'leave' && method === 'POST' && room.status !== 'waiting') {
-        await battle(room, me, {}, true);
-        await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
-        return response({ ok: true });
+      if (action === 'leave' && method === 'POST') {
+        if (room.status !== 'waiting') {
+          await battle(room, me, {}, true);
+          await run('DELETE FROM matchmaking WHERE account_id=? AND room_id=?', me.id, id);
+          return response({ ok: true });
+        }
+        if (room.kind !== 'friends') fail(409, '当前房间无法离开。');
+        const others = await all('SELECT account_id FROM room_members WHERE room_id=? AND account_id<>? ORDER BY joined_at, account_id', id, me.id);
+        const ops = [
+          statement('DELETE FROM room_members WHERE room_id=? AND account_id=?', id, me.id),
+          statement('DELETE FROM room_invites WHERE room_id=? AND account_id=?', id, me.id)
+        ];
+        if (host) {
+          if (others.length) {
+            ops.push(statement("UPDATE rooms SET host=?,revision=revision+1 WHERE id=? AND status='waiting'", others[0].account_id, id));
+          } else {
+            ops.push(statement('DELETE FROM room_invites WHERE room_id=?', id));
+            ops.push(statement("UPDATE rooms SET status='done',revision=revision+1 WHERE id=? AND status='waiting'", id));
+          }
+        } else {
+          ops.push(statement("UPDATE rooms SET revision=revision+1 WHERE id=? AND status='waiting'", id));
+        }
+        await db.batch(ops);
+        return response({ ok: true, dissolved: host && !others.length, newHost: host && others.length ? others[0].account_id : null });
       }
       if (action === 'input' && method === 'POST') {
         if (room.status === 'waiting') fail(409, '比赛还未开始。');
         return battle(room, me, body);
       }
       if (room.status !== 'waiting' || !host) fail(403, '只有房主能在等候阶段操作。');
+      if (action === 'team' && method === 'POST') {
+        if (!mode.teams || room.mode === 'duel') fail(400, '当前模式不支持调整队伍。');
+        const targetId = matchId.test(body.accountId || '') ? body.accountId : me.id;
+        const targetTeam = body.team;
+        if (!Number.isInteger(targetTeam) || targetTeam < 0 || targetTeam >= mode.teams) fail(400, '请选择有效的队伍。');
+        const targetMember = await one('SELECT team FROM room_members WHERE room_id=? AND account_id=?', id, targetId);
+        if (!targetMember) fail(404, '该玩家不在房间内。');
+        if (targetMember.team !== targetTeam) {
+          const updated = await run(
+            'UPDATE room_members SET team=? WHERE room_id=? AND account_id=? AND (SELECT count(*) FROM room_members WHERE room_id=? AND team=?)<?',
+            targetTeam, id, targetId, id, targetTeam, teamSize);
+          if (!updated.meta.changes) fail(409, '目标队伍已经满了。');
+          await run("UPDATE rooms SET revision=revision+1 WHERE id=? AND status='waiting'", id);
+        }
+        return response(body.summary === true ? await roomView(room, '', me.id) : { ok: true, team: targetTeam });
+      }
+      if (action === 'kick' && method === 'POST') {
+        if (!matchId.test(body.accountId || '') || body.accountId === me.id) fail(400, '请选择要移出的成员。');
+        const removed = await run('DELETE FROM room_members WHERE room_id=? AND account_id=?', id, body.accountId);
+        if (!removed.meta.changes) fail(404, '该玩家不在房间内。');
+        await db.batch([
+          statement('DELETE FROM room_invites WHERE room_id=? AND account_id=?', id, body.accountId),
+          statement("UPDATE rooms SET revision=revision+1 WHERE id=? AND status='waiting'", id)
+        ]);
+        return response(body.summary === true ? await roomView(room, '', me.id) : { ok: true });
+      }
       if (action === 'invite' && method === 'POST') {
         if (!matchId.test(body.friend || '')) fail(400, '请选择好友。');
         const friend = await one(`SELECT 1 FROM friendships WHERE accepted=1
@@ -973,8 +1098,8 @@ export function createApi(engine, options = {}) {
       }
       const me = await user();
       if (route[0] === 'me' && method === 'GET') return response({ available: true,
-        me: me ? { ...profile(me), phoneBound: !!me.phone } : null,
-        auth: { phone: phoneEnabled, wechat: !!identity.exchangeWechat, roomRetries: true } });
+        me: me ? { ...profile(me, chinaDay), phoneBound: !!me.phone } : null,
+        auth: { phone: phoneEnabled, wechat: !!identity.exchangeWechat, roomRetries: true, cloudEconomy: true, roomAdmin: true } });
       if (method === 'POST' && route.length === 2 && route[0] === 'auth') {
         if (route[1] === 'sms') return await smsIssue(body, me);
         if (route[1] === 'wechat') return await wechatLogin(body, me);
@@ -996,12 +1121,29 @@ export function createApi(engine, options = {}) {
         const offset = (Number(page) - 1) * pageSize;
         const mode = url.searchParams.get('mode') || 'all';
         if (mode !== 'all' && !Object.hasOwn(E.MODES, mode)) fail(400, '对战规模无效。');
-        const entries = await all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
-          "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
-          "WHERE r.kind IN ('cup','friends') AND r.status='done' " + (mode === 'all' ? '' : 'AND r.mode=? ') +
-          "GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
-          ...(mode === 'all' ? [] : [mode]), pageSize + 1, offset);
-        return response({ page: Number(page), hasNext: entries.length > pageSize,
+        const modeClause = mode === 'all' ? '' : 'AND r.mode=? ';
+        const modeParams = mode === 'all' ? [] : [mode];
+        const [entries, mine] = await Promise.all([
+          all("SELECT a.id,a.display_name,sum(p.rings) AS rings FROM rooms r " +
+            "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
+            "WHERE r.kind IN ('cup','friends') AND r.status='done' " + modeClause +
+            "GROUP BY a.id ORDER BY rings DESC,a.handle ASC LIMIT ? OFFSET ?",
+            ...modeParams, pageSize + 1, offset),
+          one("SELECT sum(p.rings) AS rings FROM rooms r JOIN payouts p ON p.room_id=r.id " +
+            "WHERE r.kind IN ('cup','friends') AND r.status='done' " + modeClause +
+            "AND p.account_id=?", ...modeParams, me.id)
+        ]);
+        let selfRank = { rank: null, name: me.display_name, rings: 0 };
+        if (mine && mine.rings !== null) {
+          const ahead = await one("SELECT count(*) AS count FROM (" +
+            "SELECT a.id,a.handle,sum(p.rings) AS rings FROM rooms r " +
+            "JOIN payouts p ON p.room_id=r.id JOIN accounts a ON a.id=p.account_id " +
+            "WHERE r.kind IN ('cup','friends') AND r.status='done' " + modeClause +
+            "GROUP BY a.id HAVING sum(p.rings)>? OR (sum(p.rings)=? AND a.handle<?))",
+            ...modeParams, mine.rings, mine.rings, me.handle);
+          selfRank = { rank: Number(ahead?.count || 0) + 1, name: me.display_name, rings: mine.rings };
+        }
+        return response({ page: Number(page), hasNext: entries.length > pageSize, self: selfRank,
           players: entries.slice(0, pageSize).map((entry, index) => ({
             rank: offset + index + 1, name: entry.display_name, rings: entry.rings, self: entry.id === me.id
           })) });
@@ -1009,10 +1151,13 @@ export function createApi(engine, options = {}) {
       if (route[0] === 'lobby' && method === 'GET') return response(await lobby(me));
       if (route[0] === 'matchmaking' && method === 'POST') return await matchmaking(me, body);
       if (route[0] === 'rooms') return await roomsHandler(me, body);
+      if (route[0] === 'feed' && route.length === 2 && method === 'POST')
+        return await feedHandler(me, route[1], body);
       if (route[0] === 'profile' && route[1] === 'level' && method === 'POST') {
         if (!Number.isInteger(body.level) || body.level < 1 || body.level > 8) fail(400, '等级无效。');
-        const saved = await one('UPDATE accounts SET pig_level=max(pig_level,?) WHERE id=? RETURNING pig_level', body.level, me.id);
-        return response({ level: saved.pig_level });
+        const authoritative = Math.max(me.stamina_level ?? 1, me.mass_level ?? 1);
+        if (body.level > authoritative) fail(403, '等级由服务端升级记录决定，请通过喂食升级提升。');
+        return response({ level: Math.max(me.pig_level ?? 1, authoritative) });
       }
       if (route.length === 1 && route[0] === 'tutorial' && method === 'POST') {
         await run('UPDATE accounts SET tutorial_seen=1 WHERE id=?', me.id);

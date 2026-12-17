@@ -33,8 +33,10 @@ export default {
       ecs: env.ONG_LEGACY_ECS_PEPPER
     }, env.ONG_ECS_PROOF_KEY, createIdentityProviders(env), env.LIVE_ROOMS, env.ONG_ECS_LIVE_KEY,
     env.ONG_ECS_LIVE_ENABLED !== '0');
+    const publicOrigin = (env.ONG_PUBLIC_ORIGIN || 'https://8.134.14.88:8082').replace(/\\/+$/, '');
+    const publicWsOrigin = publicOrigin.replace(/^http/, 'ws');
     if (env.ONG_ECS_LIVE_KEY && ['GET', 'HEAD'].includes(request.method) && ['/', '/index.html', '/guide.html'].includes(path)) {
-      return new Response(null, { status: 302, headers: { Location: 'https://8.134.14.88:8082' + path + url.search, 'Cache-Control': 'no-store' } });
+      return new Response(null, { status: 302, headers: { Location: publicOrigin + path + url.search, 'Cache-Control': 'no-store' } });
     }
     const key = path === '/' ? '/index.html' : path;
     const asset = Object.hasOwn(assets, key) && assets[key];
@@ -46,7 +48,7 @@ export default {
       'Content-Type': asset.type,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; connect-src 'self' wss://8.134.14.88:8082 " + new URL(request.url).origin.replace(/^https:/, 'wss:') + "; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      'Content-Security-Policy': "default-src 'self'; connect-src 'self' " + publicWsOrigin + ' ' + new URL(request.url).origin.replace(/^https:/, 'wss:') + "; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     } });
   }
 };
