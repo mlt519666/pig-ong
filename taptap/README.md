@@ -1,12 +1,12 @@
 # TapTap H5 接入
 
-截至 2026-12-17，线上已有正式版本可用；最新融合蛋仔风界面与正斜杠规范打包的 H5 版本（`h5VersionId: 864487`，`packageSize: 329141` 字节，横屏 `screen_orientation: 0`）已绑定至草稿 `V-20261213`（审核单 `1478483`），官方预检零阻塞零提醒通过（`preaudit_status: passed`），已提交审核（状态 `reviewing`）并设置审核通过立即上线（`release_schedule: immediate`）。当前在线版继续可用。[TapTap 公开游戏页](https://www.taptap.cn/app/1146014) 手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。无需客户端的网页试玩继续使用 [8082 主站](https://8.134.14.88:8082/)。
+截至 2026-12-17，新版云朵乐园 H5 包（`h5VersionId: 864487`，版本 `V-20261213` / 审核单 `1478483`）已正式审核通过并上线（`is_releasing: true`）；同日已完成云朵乐园全新商店宣传图、横/竖版封面、无字宣传图、PC 游戏库壁纸、5 张新版实机截图及最新版文案（游戏简介、推荐语、开发者的话）上传与保存，草稿 `V-20261217`（审核单 `1514137`）预检零阻塞零提醒通过（`preaudit_status: passed`）并已提交审核（状态 `reviewing`，设置过审立即上线）。[TapTap 公开游戏页](https://www.taptap.cn/app/1146014) 手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。无需客户端的网页试玩继续使用 [8082 主站](https://8.134.14.88:8082/)。
 
-![新封面：标题与图标在上，3D 猪猪在下](assets/banner-redesign-20261212.jpg)
+![云朵乐园新版宣传图：猪猪ONG! 云端擂台顶撞](assets/banner-cloudpark-20261217.jpg)
 
-[新封面尺寸与提示词](cover-design-20261212.md) · [12 月 12 日互通与对局测试报告](../docs/taptap-qa-20261212.md)
+[新版商店草稿](store-draft.json) · [12 月 12 日互通与对局测试报告](../docs/taptap-qa-20261212.md)
 
-![游戏实机界面](assets/gameplay.png)
+![云朵乐园 2v2 实机界面](assets/screenshot-battle-20261217.png)
 
 ## 当前状态
 
@@ -18,7 +18,7 @@
 - Android 和电脑端已发布分发配置为“正式上线”，iOS 保留“敬请期待”。公开游戏页已核实显示试玩入口。
 - 用户已确认 TapTap 手机端能够进入游戏并正常登录。开发测试入口不是公开发行入口。
 
-![猪猪衣柜](assets/wardrobe.png)
+![新版盲盒 3D 猪猪衣柜](assets/screenshot-wardrobe-20261217.png)
 
 ## 构建和运行
 

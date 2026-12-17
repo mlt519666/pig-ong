@@ -2,146 +2,112 @@
   "changes": [
     {
       "field_id": "description",
-      "value": "捏一只属于你的猪猪，用 Q 弹的屁股把对手 ONG 出擂台！\n\n《猪猪ONG!》是一款 3D 物理顶撞对战游戏。拖动屏幕、拨动轮盘，或使用键盘移动，找准角度顶撞、回弹与击飞，在有厚度的立体擂台上争取胜利。\n\n【Q 弹顶撞】屁股碰撞会压缩、回弹，配合螺旋冲与臭屁技能，抓住机会把对手顶出圈。\n【六种规模】1v1、个人混战、2v2、4v4、2v2v2、3v3v3，既能单挑，也能组队。\n【好友开房】创建房间、输入房间号加入、邀请好友，同一规模可以沿用房号再来一把。\n【自由捏猪】拉捏轮廓、调整颜色，搭配衣装与皇冠，保存自己的猪猪形象。\n【操控随心】轮盘、螺旋冲和臭屁按钮可调整位置、大小与透明度，也可以关闭轮盘直接划屏操作。\n【全站排行】Ong 大赛和好友联机结算后的个人出圈数计入总榜及对应规模榜；练习赛不计分。\n\n当前版本需要联网，支持手机横屏与电脑浏览器操作。",
-      "expected": null
-    },
-    {
-      "field_id": "promotion_material_type",
-      "value": "BANNER_4",
-      "expected": null
+      "value": "欢迎来到云朵乐园！捏一只属于你的 Q 弹小猪，用屁股把对手 ONG 出立体擂台！\n\n《猪猪ONG!》是一款 3D 物理顶撞派对对战游戏。在漂浮于云端摩天轮与热气球之间的立体擂台上，滑动屏幕、拨动轮盘或使用键盘移动，找准角度挤压、回弹、击飞，成为最后留在场上的胜者。\n\n【云朵乐园 3D 焕新】梦幻云朵开场与可戳动弹跳的 3D 猪猪转台大厅，搭配柔和护眼的圆台、方台、六角台、波浪台四款轮换擂台与五彩纸屑结算。\n【Q 弹顶撞与径向技能】屁股命中触发挤压回弹与击飞横幅，配合「螺旋冲」径向冷却环与「臭屁」眩晕技能，精准把对手顶出圈外。\n【六大欢乐派对模式】支持 1v1、10 猪个人混战、2v2、4v4、2v2v2、3v3v3，通过图文模式画廊一键切换练习赛或 Ong 大赛。\n【糖果派对好友房】创建房间、输房号加入、邀请好友分队、同房号再来一把；多人团队自动显示「① 队友」清晰编号，并保留各自保存的定制造型。\n【盲盒衣柜与捏臀工坊】自由拉捏屁股轮廓与肤色，在 3D 盲盒衣柜旋转试穿 8 套衣装与 4 款皇冠，并在能量食堂领每日饲料、喂食恢复与升级体力/重量。\n【全站与分榜排行】Ong 大赛与好友联机房结算后的出圈数计入总榜及各规模分榜（练习赛不计分），支持手机横屏、电脑键盘及自定义控件位置、大小与透明度。\n\n当前版本需联网，TapTap H5 与网页版共用同一套账号、造型、好友与榜单数据。",
+      "expected": "捏一只属于你的猪猪，用 Q 弹的屁股把对手 ONG 出擂台！\n\n《猪猪ONG!》是一款 3D 物理顶撞对战游戏。拖动屏幕、拨动轮盘，或使用键盘移动，找准角度顶撞、回弹与击飞，在有厚度的立体擂台上争取胜利。\n\n【Q 弹顶撞】屁股碰撞会压缩、回弹，配合螺旋冲与臭屁技能，抓住机会把对手顶出圈。\n【六种规模】1v1、个人混战、2v2、4v4、2v2v2、3v3v3，既能单挑，也能组队。\n【好友开房】创建房间、输入房间号加入、邀请好友，同一规模可以沿用房号再来一把。\n【自由捏猪】拉捏轮廓、调整颜色，搭配衣装与皇冠，保存自己的猪猪形象。\n【操控随心】轮盘、螺旋冲和臭屁按钮可调整位置、大小与透明度，也可以关闭轮盘直接划屏操作。\n【全站排行】Ong 大赛和好友联机结算后的个人出圈数计入总榜及对应规模榜；练习赛不计分。\n\n当前版本需要联网，支持手机横屏与电脑浏览器操作。"
     },
     {
       "field_id": "promotion_text",
-      "value": "捏一只猪，ONG 出全场！",
-      "expected": null
-    },
-    {
-      "field_id": "author_name",
-      "value": "M.LMay0的工作室",
-      "expected": null
+      "value": "云朵乐园开撞！捏只 Q 弹小猪把对手 ONG 出圈",
+      "expected": "捏一只猪，ONG 出全场！"
     },
     {
       "field_id": "developer_message",
-      "value": "欢迎来到猪猪擂台！我们希望把捏猪、换装和 Q 弹顶撞结合起来，让大家可以用各自保存的小猪形象一起玩。当前为试玩准备版本，欢迎通过 TapTap 反馈操作、联机和设备兼容问题。隐私与账号删除请求请联系 m.lmay0@qq.com。",
-      "expected": null
-    },
-    {
-      "field_id": "download_site",
-      "value": "https://8.134.14.88:8082/",
-      "expected": null
-    },
-    {
-      "field_id": "icon",
-      "value": {
-        "url": "https://img-tc.tapimg.com/market/images/9af8b06a8ecfddddb80df6b48b23cdea.png",
-        "info": {
-          "format": "png",
-          "height": 512,
-          "image_ave": {
-            "rgb": "0xe0c0e0"
-          },
-          "size": 40131,
-          "width": 512
-        }
-      },
-      "expected": {
-        "info": {
-          "format": "png",
-          "height": 512,
-          "image_ave": {
-            "rgb": "0xace9ed"
-          },
-          "size": 73543,
-          "width": 512
-        },
-        "url": "https://img-tc.tapimg.com/market/images/ef4719159691d7db73760cadfc67eac4.png"
-      }
+      "value": "欢迎来到《猪猪ONG!》云朵乐园新版本！本次更新在完整保留原有账号数据、保存造型、好友战绩和 Q 弹物理顶撞手感的基础上，全面升级了 3D 云朵大厅、柔和擂台视觉、径向技能战斗 HUD、盲盒衣柜、捏臀工坊、能量食堂及派对好友房体验，并同步优化了联机稳定性。欢迎大家通过 TapTap 评论区反馈操作手感、联机体验和设备适配建议。隐私与账号删除请求请联系 m.lmay0@qq.com。",
+      "expected": "欢迎来到猪猪擂台！我们希望把捏猪、换装和 Q 弹顶撞结合起来，让大家可以用各自保存的小猪形象一起玩。当前为试玩准备版本，欢迎通过 TapTap 反馈操作、联机和设备兼容问题。隐私与账号删除请求请联系 m.lmay0@qq.com。"
     },
     {
       "field_id": "banner_4",
       "value": {
-        "url": "https://img-tc.tapimg.com/market/images/50554e6bd938707d738c8a6259079ba5.png",
+        "url": "https://img-tc.tapimg.com/market/images/2810037a1293a6c4ed8909649af847ae.jpg",
         "info": {
-          "format": "png",
+          "format": "jpeg",
           "height": 1080,
           "image_ave": {
-            "rgb": "0xe0c0e0"
+            "rgb": "0xa3c2e0"
           },
-          "size": 190955,
+          "size": 262206,
           "width": 1920
         }
       },
-      "expected": null
-    },
-    {
-      "field_id": "cover",
-      "value": {
-        "url": "https://img-tc.tapimg.com/market/images/3fc2efb1bf670c11e7a61dca53f5e0cb.png",
+      "expected": {
         "info": {
-          "format": "png",
-          "height": 430,
+          "format": "jpeg",
+          "height": 1080,
           "image_ave": {
-            "rgb": "0xe0c0e0"
+            "rgb": "0xc0a1e0"
           },
-          "size": 58084,
-          "width": 920
-        }
-      },
-      "expected": null
-    },
-    {
-      "field_id": "cover_vertical",
-      "value": {
-        "url": "https://img-tc.tapimg.com/market/images/616d808177f4a5dc5b2b8b6f81b84b2c.png",
-        "info": {
-          "format": "png",
-          "height": 900,
-          "image_ave": {
-            "rgb": "0xe0c0e0"
-          },
-          "size": 70398,
-          "width": 600
-        }
-      },
-      "expected": null
-    },
-    {
-      "field_id": "library_hero",
-      "value": {
-        "url": "https://img-tc.tapimg.com/market/images/1f927f59193450829363d2747301378f.png",
-        "info": {
-          "format": "png",
-          "height": 1240,
-          "image_ave": {
-            "rgb": "0xe0c0e0"
-          },
-          "size": 193793,
-          "width": 3840
-        }
-      },
-      "expected": null
-    },
-    {
-      "field_id": "logo",
-      "value": {
-        "url": "https://img-tc.tapimg.com/market/images/f901cb94346037b9262f1d7974d359c7.png",
-        "info": {
-          "format": "png",
-          "height": 400,
-          "image_ave": {
-            "rgb": "0xe0c0c0"
-          },
-          "size": 48169,
-          "width": 1280
-        }
-      },
-      "expected": null
+          "size": 390731,
+          "width": 1920
+        },
+        "url": "https://img-tc.tapimg.com/market/images/189cbed5cc1e4a44028494c12e85978e.jpg"
+      }
     },
     {
       "field_id": "screenshots",
       "value": [
         {
-          "url": "https://img-tc.tapimg.com/market/images/0dcb2549a803a8133207f77deeacdbb4.png",
+          "url": "https://img-tc.tapimg.com/market/images/a2285a2cfb960bc6fbb669700a9ddd8a.png",
+          "info": {
+            "format": "png",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0x84c1e0"
+            },
+            "size": 2128607,
+            "width": 1920
+          }
+        },
+        {
+          "url": "https://img-tc.tapimg.com/market/images/9e48bc851310a43eebb04bcea8d3351f.png",
+          "info": {
+            "format": "png",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0x89c3e0"
+            },
+            "size": 2339463,
+            "width": 1920
+          }
+        },
+        {
+          "url": "https://img-tc.tapimg.com/market/images/091822a85ecfe0a967165eeb947ce81d.png",
+          "info": {
+            "format": "png",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0x80a0c0"
+            },
+            "size": 1770150,
+            "width": 1920
+          }
+        },
+        {
+          "url": "https://img-tc.tapimg.com/market/images/022fc98e7aaa7407055e1a2d758bde14.png",
+          "info": {
+            "format": "png",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0x80a0c0"
+            },
+            "size": 1737352,
+            "width": 1920
+          }
+        },
+        {
+          "url": "https://img-tc.tapimg.com/market/images/20cde61ec906c2ccdfd86bdf233e9ef9.png",
+          "info": {
+            "format": "png",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0x80a0c0"
+            },
+            "size": 1734097,
+            "width": 1920
+          }
+        }
+      ],
+      "expected": [
+        {
           "info": {
             "format": "png",
             "height": 1200,
@@ -150,10 +116,10 @@
             },
             "size": 357727,
             "width": 2000
-          }
+          },
+          "url": "https://img-tc.tapimg.com/market/images/0dcb2549a803a8133207f77deeacdbb4.png"
         },
         {
-          "url": "https://img-tc.tapimg.com/market/images/396db79a6bd16039e028420a259301cc.png",
           "info": {
             "format": "png",
             "height": 1200,
@@ -162,10 +128,10 @@
             },
             "size": 255535,
             "width": 2000
-          }
+          },
+          "url": "https://img-tc.tapimg.com/market/images/396db79a6bd16039e028420a259301cc.png"
         },
         {
-          "url": "https://img-tc.tapimg.com/market/images/82f9520baa7336847e7e2632072b3986.png",
           "info": {
             "format": "png",
             "height": 1200,
@@ -174,10 +140,119 @@
             },
             "size": 525916,
             "width": 2000
-          }
+          },
+          "url": "https://img-tc.tapimg.com/market/images/82f9520baa7336847e7e2632072b3986.png"
+        },
+        {
+          "info": {
+            "format": "jpeg",
+            "height": 1080,
+            "image_ave": {
+              "rgb": "0xe0c0e0"
+            },
+            "size": 97132,
+            "width": 1799
+          },
+          "url": "https://img-tc.tapimg.com/market/images/000e124a4cc7db7cf46c85d9dce99e09.jpg"
         }
-      ],
+      ]
+    },
+    {
+      "field_id": "cover",
+      "value": {
+        "url": "https://img-tc.tapimg.com/market/images/08a1f641f971f339812d454c9d61a018.jpg",
+        "info": {
+          "format": "jpeg",
+          "height": 430,
+          "image_ave": {
+            "rgb": "0xa4c2e0"
+          },
+          "size": 79009,
+          "width": 920
+        }
+      },
+      "expected": {
+        "info": {
+          "format": "jpeg",
+          "height": 430,
+          "image_ave": {
+            "rgb": "0xc0a0e0"
+          },
+          "size": 102687,
+          "width": 920
+        },
+        "url": "https://img-tc.tapimg.com/market/images/fc2d3db9ae8ef1f86ee838249aa5bd36.jpg"
+      }
+    },
+    {
+      "field_id": "cover_vertical",
+      "value": {
+        "url": "https://img-tc.tapimg.com/market/images/acbcf97aaaf9cd762c4d7afe41c6047e.jpg",
+        "info": {
+          "format": "jpeg",
+          "height": 900,
+          "image_ave": {
+            "rgb": "0x89c3e0"
+          },
+          "size": 92248,
+          "width": 600
+        }
+      },
+      "expected": {
+        "info": {
+          "format": "jpeg",
+          "height": 900,
+          "image_ave": {
+            "rgb": "0xbc9ddb"
+          },
+          "size": 148124,
+          "width": 600
+        },
+        "url": "https://img-tc.tapimg.com/market/images/df775006ca14da6ede4827dd2c49c674.jpg"
+      }
+    },
+    {
+      "field_id": "logoless_banner",
+      "value": {
+        "url": "https://img-tc.tapimg.com/market/images/04f6ca2f3f4c5de435036f17d2fb18f0.jpg",
+        "info": {
+          "format": "jpeg",
+          "height": 1080,
+          "image_ave": {
+            "rgb": "0x6ac2e0"
+          },
+          "size": 250462,
+          "width": 1920
+        }
+      },
       "expected": null
+    },
+    {
+      "field_id": "library_hero",
+      "value": {
+        "url": "https://img-tc.tapimg.com/market/images/6bd80ae95c6870863116d86ce93c4ee3.jpg",
+        "info": {
+          "format": "jpeg",
+          "height": 1240,
+          "image_ave": {
+            "rgb": "0xa5c2e0"
+          },
+          "size": 461320,
+          "width": 3840
+        }
+      },
+      "expected": {
+        "info": {
+          "format": "png",
+          "height": 1240,
+          "image_ave": {
+            "rgb": "0xe0c0e0"
+          },
+          "size": 193793,
+          "width": 3840
+        },
+        "url": "https://img-tc.tapimg.com/market/images/1f927f59193450829363d2747301378f.png"
+      }
     }
   ]
 }

@@ -12,7 +12,7 @@
 
 TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。沿用同一套账号与广州实时对战服务；详情见 [TapTap 接入说明](taptap/README.md)。[网页试玩](https://8.134.14.88:8082/) 继续可用。
 
-![新版 TapTap 封面：上方标题与图标，下方猪猪顶撞](taptap/assets/banner-redesign-20261212.jpg)
+![云朵乐园新版 TapTap 宣传图：上方猪鼻与猪猪ONG!标题，下方云端擂台猪猪顶撞](taptap/assets/banner-cloudpark-20261217.jpg)
 
 2026-12-17 已将 `baby` 分支的蛋仔风 3D 视觉与交互设计（云朵乐园开场、可交互 3D 大厅转台、柔和擂台地面、模式画廊、盲盒式衣柜/捏猪工坊/能量食堂、糖果派对房、径向技能冷却环、击飞横幅与五彩纸屑结算，移除注册手机绑定阻断弹窗）无冲突融合至主干；核心物理规则（`dist/engine.js`）与联机协议完全保持不变。同期补齐了云端养成与原子饲料流水（`0009_cloud_progression.sql`）、防客户端伪造等级、高并发数据库索引（`0010_concurrency_indexes.sql`）、`ecs-live.mjs` 房间内存回收、`local.mjs` 本地 WebSocket 与 `ONG_LIVE_UPSTREAM` 线上直连预览、好友房换队/踢人/离房移交房主、排行榜个人精确排名，以及基于 `config.js`（`ONG_CONFIG`）的 TapTap H5 构建方式。已通过连续 3 轮全量回归与 10 房 / 20 路 WebSocket 并发 + 重启持久化压测（`node scripts/verify.mjs`、`node scripts/stress-verify.mjs`）及本地桌面浏览器 120 FPS / 0 报错验证；真机手机与 TapTap 官方客户端联测仍待实机复核。
 
