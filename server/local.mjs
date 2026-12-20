@@ -339,6 +339,8 @@ const staticFiles = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/guide.html': ['guide.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/models/pig_eggy.glb': ['models/pig_eggy.glb', 'model/gltf-binary'],
+  '/models/pig_accessories.glb': ['models/pig_accessories.glb', 'model/gltf-binary'],
   ...Object.fromEntries(['fight', 'victory'].map(id =>
     ['/sounds/' + id + '.mp3', ['sounds/' + id + '.mp3', 'audio/mpeg']])),
   ...Object.fromEntries(['engine', 'view', 'arena3d', 'audio', 'game', 'online', 'tutorial', 'vendor/three.module.min'].map(name =>

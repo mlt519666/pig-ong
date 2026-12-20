@@ -8,18 +8,18 @@
 ## 1. 分支拓扑与总览（TL;DR）
 
 - **基线提交**：`origin/main` = `817dbc7dd344c66d01ed3d481fd7d312fd9ed245`
-- **当前分支**：`baby`（线性 7 个提交，与 `origin/main` **0 冲突**，未新增任何 `dist/` 静态文件）
+- **当前分支**：`baby`（与 `origin/main` **0 冲突**，包含 UI 重构、全栈高并发/同步改造、以及宣传片本命全场景 3D 猪猪与 8 套盲盒 3D 装扮升级）
 - **严格守住的生产护栏**：
-  1. **13 文件静态清单 100% 兼容**：未向 `dist/` 添加任何新文件，完全兼容 `server/build.mjs`、`server/local.mjs` 与 `server/activate-ecs-static.py` 的 13 文件白名单。
-  2. **严格 CSP 100% 兼容**：`default-src 'self'; style-src 'self' 'unsafe-inline'`，零外链 CDN、零 `url(data:...)`、零内联 `onclick=`；所有新图标均采用纯内联 `<svg>` + CSS `@layer`。
-  3. **3D 猪猪模型几何体零改动**：`dist/arena3d.js` 第 1–207 行（`sculptedRump`、`pigMesh`、`poseFeet`）字节级未动。
+  1. **15 文件静态清单三端锁步同步**：在原 13 个静态文件基础上新增 `dist/models/pig_eggy.glb`（`363.7 KB`）与 `dist/models/pig_accessories.glb`（`641.5 KB`），已同步更新 `server/build.mjs`、`server/local.mjs` 与 `server/activate-ecs-static.py` 的白名单与 `model/gltf-binary` MIME 类型（`node server/build.mjs` 打包后 `dist/server/index.js` 约 `2.73 MB`）。
+  2. **严格 CSP 100% 兼容**：`default-src 'self'; style-src 'self' 'unsafe-inline'`，零外链 CDN、零 `url(data:...)`、零 `blob:` URL（GLB 内嵌纹理全部通过原生 `DataView` + `createImageBitmap` 解码，不触发 `img-src blob:` 违例）、零内联 `onclick=`。
+  3. **3D 自定义捏臀混合渲染 + 零回归**：保留并增强玩家自定义捏屁股（含 45 点 `螺旋屁股`）的 3D 混合渲染（未捏泥时由 `.glb` 共享 GPU 顶点着色器驱动长宽比例、四蹄奔跑与撞击弹性抖动；自由捏泥/螺旋屁股时无缝收起默认尾部并用 `THREE.ExtrudeGeometry` 8 段枕形大倒角生成立体非凸软胶屁股）。
   4. **教程与 DOM ID 契约 100% 保留**：全部既有 DOM ID 与 16 个 `<dialog>` 元素均保留，`dist/tutorial.js` 的功能跳转与恢复闭环实测通过。
 
 ---
 
 ## 2. 提交清单（按两大独立改造主线归类）
 
-`baby` 分支包含 **两条逻辑清晰的主线**（6 个 UI 视觉与体验提交 + 1 个全栈高并发/低延时/同步提交）：
+`baby` 分支包含 **三条逻辑清晰的主线**（主线 A：UI 视觉重构；主线 B：全栈高并发/低延时/同步根治；主线 C：宣传片本命全 3D 猪猪 + 8 套 3D 盲盒装扮 + 捏臀 3D 混合渲染）：
 
 ### 主线 A：蛋仔糖果嘉年华 UI 全面重构（纯前端 `dist/*`，共 6 个提交）
 
@@ -38,6 +38,12 @@
 | :--- | :--- | :--- |
 | `a995d13` | **Netcode & Concurrency Overhaul（Phases 1–3 + 自动化压测）**：<br>• **服务端高并发**：`ecs-live.mjs` 启用 `PRAGMA synchronous=NORMAL`、`busy_timeout=2000`、`live_checkpoint_gc` 索引、6s 合批检查点、15s 空房回收与无状态 HMAC 票据；`api.mjs` 统一 `30Hz` 8 槽微批 Tick 轮（替代每房 `setInterval`）、单 socket 异常隔离（杜绝一人断连 `1011` 炸全房）、`lobby()` `UNION ALL` + ETag `304` + 写穿缓存、匹配首领单点建房、`rematch` `WHERE EXISTS` 保护；新增 5 张热路径联合索引 `drizzle/0009_concurrency_indexes.sql`；`ecs-auth-bridge.mjs` 用有界 FIFO 队列替代 `checks >= 4` 硬 `429`；`local.mjs` 补齐本地零依赖 WS `LiveRoom` 与语句缓存。<br>• **回响延时与确定性同步**：引入 `seq`/`ackSeq`/`serverTick`/单次新鲜 `pongAt`（消灭旧 `echo` `+40..120ms` 锯齿）；`dist/engine.js` 新增共享 `1/120` 子步进 `predictPlayerStep` + 整数 `effect.id`；`dist/online.js` 零节流技能边沿直发 + 0-RTT `launch.ticket` 直连 + 紧凑量化帧补全（省流量 51%）+ `document.hidden` 暂停与 `±25%` 抖动退避；`dist/game.js` 真实 `ackSeq` CSP 重放对账 + 纯视觉平滑偏移 + 移除与残影的 `keepApart` 鬼撞墙 + 切屏 `>0.35s` 瞬时对齐。<br>• **压测门禁**：新增 `scripts/bench-netcode.mjs`（11 / 11 门禁实测全绿）。 | `server/api.mjs`, `server/ecs-live.mjs`, `server/ecs-auth-bridge.mjs`, `server/local.mjs`, `drizzle/0009_concurrency_indexes.sql`, `dist/engine.js`, `dist/online.js`, `dist/game.js`, `scripts/bench-netcode.mjs` |
 
+### 主线 C：宣传片本命全 3D 猪猪、8 套 3D 盲盒套装、全 3D 战斗特效与自定义捏臀 3D 化（静态资源 + 前端 3D 引擎 + 三端静态清单，1 个提交）
+
+| Commit | 摘要 | 修改文件 |
+| :--- | :--- | :--- |
+| `HEAD` (`feat(3d): ...`) | **全场景高精度 3D 盲盒化升级**：<br>• **宣传片本命「豆豆眼大屁屁猪」**：新增 `dist/models/pig_eggy.glb`（`363.7 KB`，10,000 面，+X 朝前归一化，哑光嫩粉软胶 + 豆豆眼 + 巧蹄 + 大桃屁屁），全面接管大厅、衣柜、档案卡 (`#portrait`)、教程擂台与所有对战内玩家/AI 猪猪。<br>• **8 套 3D 盲盒套装 + 4 款 3D 王冠**：合批导出至 `dist/models/pig_accessories.glb`（`641.5 KB`，12 个 PBR 多材质节点，含半透明宇航头盔、金属铬/金增亮、防穿模王冠锚点）。<br>• **GPU 顶点着色器 + 自定义捏屁股 3D 混合渲染**：共享着色器驱动四蹄奔跑、`rumpSpring` 双瓣弹性撞击与长宽拉条；自由捏泥 / 螺旋屁股时自动内收原臀并用 `ExtrudeGeometry` 8 段枕形大倒角生成非凸立体软胶屁股 + 动态 `TubeGeometry` 卷尾，并在捏屁股弹窗内嵌实时可拖拽 3D 预览台 (`#sculpt-3d-stage`)。<br>• **全 3D 战斗特效**：撞击金色冲击波环 + 6 枚 3D 飞溅金星、3D 体积臭屁云团、头顶 3 枚公转 3D 眩晕金星、3D 晶莹汗滴、3D 冲刺扬尘与 3D 糖果脚环。<br>• **三端静态白名单锁步更新**：同步更新 `server/build.mjs`、`server/local.mjs`、`server/activate-ecs-static.py` 支持 15 个静态文件（含 2 个 `.glb`）。 | `dist/models/pig_eggy.glb`, `dist/models/pig_accessories.glb`, `dist/arena3d.js`, `dist/game.js`, `dist/index.html`, `dist/style.css`, `server/build.mjs`, `server/local.mjs`, `server/activate-ecs-static.py` |
+
 ---
 
 ## 3. 决策矩阵：哪一部分要合、哪一部分可选、哪一部分不要合
@@ -49,7 +55,8 @@
 | **主线 B-2：联机协议与 CSP 预测同步** (`server/api.mjs`, `dist/engine.js`, `dist/online.js`, `dist/game.js`) | **强烈建议合入（需前后端协同发版）** | 实测将 100ms 弱网回响延时从 `~326ms` 降至 `117.2ms (p95)`、技能送达 `100%`、急转回弹 `0` 次、WS 流量降 `51.1%`、300 客户端 DB QPS 从 `>1300` 降至 `11.3/s`。**注意**：虽然服务端向后兼容旧客户端（`seq=0`），但仍建议在 Review 第 5 节的多实例缓存与 HMAC 票据细节后，按第 4 节发布顺序同步升级 Worker + 广州 ECS + 8082 静态包。 |
 | **压测脚本** (`scripts/bench-netcode.mjs`) | **建议保留（可选合入）** | 零第三方依赖，不被 `server/build.mjs` 或 `activate-ecs-static.py` 打包进生产产物；强烈建议随分支合入作为 CI/发版前压测基线，若团队主仓库希望不含压测脚本可单独剔除。 |
 | **本引导文档** (`README_BABY_CODEX.md`) | **评审期保留，合完可删或移入 `docs/`** | 仅用于组织内 Codex 评审与合并交接，合入 `main` 后可删除或归档。 |
-| **工作区本地未跟踪素材** (`trailer/`, `ip_drama/`, `*.pdf`, `.ong-data/`, `dist/server/`) | **绝对不要合入** | 已确认未在 `baby` 任何提交中追踪，严禁 `git add .` 误提交大体积视频或本地 SQLite 数据库。 |
+| **主线 C：全场景 3D 猪猪 + 8 套 3D 装扮 + 捏臀 3D 化** (`feat(3d): ...`) | **强烈建议合入（同步更新 15 文件静态包）** | 零数据库/联机协议改动；已过 `1280×720` Chrome WebGL 全流程实机验收（`0` 报错、`0` CSP 违例）。合入上线时需同步发布包含 2 个 `.glb` 的 Worker 与 8082 静态包（`activate-ecs-static.py` 已更新为 15 文件校验）。 |
+| **工作区本地未跟踪素材** (`assets_3d/`, `trailer/`, `ip_drama/`, `*.pdf`, `.ong-data/`, `dist/server/`) | **绝对不要合入** | 已确认未在 `baby` 任何提交中追踪，严禁 `git add .` 误提交大体积视频、Blender 工程文件或本地 SQLite 数据库。 |
 
 ---
 
@@ -69,7 +76,7 @@ git merge --no-ff origin/baby -m "merge(baby): Eggy-Party flagship UI overhaul a
 1. **先执行 D1 索引迁移**：将 `drizzle/0009_concurrency_indexes.sql` 应用到 Cloudflare D1（纯 `IF NOT EXISTS` 索引，旧版 Worker 完全无感）。
 2. **升级广州 ECS 服务**：同步 `server/api.mjs`、`server/ecs-live.mjs`、`server/ecs-auth-bridge.mjs` 与 `dist/engine.js` 到广州 `realtime/app` 与认证桥容器，验证 `/health` 返回 `200`（旧客户端发 `seq=0` 仍完全兼容）。
 3. **构建并发布 Cloudflare Worker**：运行 `node server/build.mjs`，核验产物并发布 Worker。
-4. **打包同步 8082 静态界面**：按 `docs/ECS-DEPLOYMENT.md` 将 `dist/` 下 13 个静态文件打 tar 包上传，执行 `server/activate-ecs-static.py <版本号>` 切换。
+4. **打包同步 8082 静态界面**：按 `docs/ECS-DEPLOYMENT.md` 将 `dist/` 下 **15 个静态文件**（含 `dist/models/pig_eggy.glb` 与 `dist/models/pig_accessories.glb`）打 tar 包上传，执行更新后的 `server/activate-ecs-static.py <版本号>` 切换。
 
 ---
 
@@ -118,8 +125,8 @@ git checkout origin/baby -- drizzle/0009_concurrency_indexes.sql server/ecs-live
    - 检查玩家中途重连、新玩家/补位机器人加入、或房间 `rematch` 切入新一局时，静态元数据缓存是否一定会收到 `full: true` 首帧并彻底清空上一局缓存。
 5. **游客直进与账号切换状态机 (`dist/online.js`, `dist/game.js`)**：
    - 核对 `游客 -> 点击好友/联机触发按需登录 -> 登录成功自动续接打开目标弹窗 -> 退出登录回退游客态` 的完整闭环，确认不会出现串档或残留旧账号轮询。
-6. **生产 8082 静态打包与 CSP 验证**：
-   - 核对 `dist/` 文件集合严格等于 `server/activate-ecs-static.py` 中的 13 个文件，且所有 HTML/CSS/JS 不触发 `Content-Security-Policy` 违规。
+6. **生产 8082 静态打包、GLB 体积与 CSP 验证**：
+   - 核对 `dist/` 文件集合严格等于 `server/activate-ecs-static.py` 中的 **15 个文件**（13 基础静态文件 + `models/pig_eggy.glb` + `models/pig_accessories.glb`），确认 Cloudflare Worker 打包体积（`dist/server/index.js` ~2.73 MB）在付费/免费配额内，且 `createImageBitmap` 纹理路径不触发 `Content-Security-Policy` 违规。
 
 ---
 

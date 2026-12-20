@@ -17,7 +17,7 @@ game = base / "pig-ong"
 assets = {
     "index.html", "guide.html", "style.css", "engine.js", "view.js", "arena3d.js",
     "audio.js", "game.js", "online.js", "tutorial.js", "vendor/three.module.min.js",
-    "sounds/fight.mp3", "sounds/victory.mp3"
+    "sounds/fight.mp3", "sounds/victory.mp3", "models/pig_eggy.glb", "models/pig_accessories.glb"
 }
 
 token = sys.argv[1]
@@ -40,7 +40,7 @@ settings = """
         root /srv/ong-static/current;
         gzip on;
         gzip_vary on;
-        gzip_types text/css text/javascript application/javascript;
+        gzip_types text/css text/javascript application/javascript model/gltf-binary;
         add_header Cache-Control "public, max-age=0, must-revalidate";
         add_header X-Content-Type-Options nosniff always;
         add_header Content-Security-Policy "default-src 'self'; connect-src 'self' wss://8.134.14.88:8082; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" always;
@@ -50,7 +50,7 @@ static_locations = r"""
         try_files /index.html @ong_static_fallback;
 """ + settings + """
     }
-    location ~ ^/(?:index\\.html|guide\\.html|style\\.css|(?:engine|view|arena3d|audio|game|online|tutorial)\\.js|vendor/three\\.module\\.min\\.js|sounds/(?:fight|victory)\\.mp3)$ {
+    location ~ ^/(?:index\\.html|guide\\.html|style\\.css|(?:engine|view|arena3d|audio|game|online|tutorial)\\.js|vendor/three\\.module\\.min\\.js|sounds/(?:fight|victory)\\.mp3|models/pig_(?:eggy|accessories)\\.glb)$ {
         try_files $uri @ong_static_fallback;
 """ + settings + """
     }
