@@ -7,11 +7,13 @@ const files = [
   ['/index.html', 'text/html; charset=utf-8'],
   ['/guide.html', 'text/html; charset=utf-8'],
   ['/style.css', 'text/css; charset=utf-8'],
+  ['/models/pig_eggy.glb', 'model/gltf-binary'],
+  ['/models/pig_accessories.glb', 'model/gltf-binary'],
   ...['fight', 'victory'].map(id => ['/sounds/' + id + '.mp3', 'audio/mpeg']),
   ...scripts.map(name => ['/' + name + '.js', 'text/javascript; charset=utf-8'])
 ];
 const assets = Object.fromEntries(await Promise.all(files.map(async ([path, type]) => {
-  const binary = type === 'audio/mpeg';
+  const binary = type === 'audio/mpeg' || type === 'model/gltf-binary';
   const content = binary ? (await readFile(new URL('dist' + path, root))).toString('base64') : await read('dist' + path);
   return [path, { type, content, binary }];
 })));

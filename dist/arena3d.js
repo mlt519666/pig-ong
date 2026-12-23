@@ -12,11 +12,168 @@ function release(group) {
   const materials = new Set();
   group.traverse(node => {
     if (node.isInstancedMesh) node.dispose();
-    if (node.geometry && node.geometry !== sphere) node.geometry.dispose();
-    for (const material of [node.material].flat()) if (material) materials.add(material);
+    if (node.geometry && node.geometry !== sphere && !node.geometry.userData?.shared) node.geometry.dispose();
+    for (const material of [node.material].flat()) if (material && !material.userData?.shared) materials.add(material);
   });
   for (const material of materials) material.dispose();
 }
+
+const SHOWCASE_GLB_URL = './models/pig_eggy.glb';
+const ACCESSORIES_GLB_URL = './models/pig_accessories.glb';
+const DEFAULT_PINK_COATS = new Set(['#f6a1ae', '#f5a6c3', '#f7a6b6', '#f8b1c1', '']);
+let showcaseAsset = null;
+let accessoriesAsset = null;
+let showcaseVersion = 0;
+let showcasePromise = null;
+const showcaseListeners = new Set();
+
+function glbAccessorSlice(json, bin, accessorIndex) {
+  const acc = json.accessors[accessorIndex];
+  const view = json.bufferViews[acc.bufferView];
+  const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+  const offset = (view.byteOffset || 0) + (acc.byteOffset || 0);
+  const count = acc.count * comps;
+  const Ctor = acc.componentType === 5126 ? Float32Array
+    : acc.componentType === 5123 ? Uint16Array
+    : acc.componentType === 5125 ? Uint32Array
+    : Uint8Array;
+  const byteLength = count * Ctor.BYTES_PER_ELEMENT;
+  const copy = bin.buffer.slice(bin.byteOffset + offset, bin.byteOffset + offset + byteLength);
+  return { array: new Ctor(copy), itemSize: comps };
+}
+
+function parseGlbChunks(arrayBuffer) {
+  const header = new DataView(arrayBuffer);
+  if (header.getUint32(0, true) !== 0x46546C67 || header.getUint32(4, true) !== 2) {
+    throw new Error('Invalid GLB header');
+  }
+  let offset = 12, json = null, bin = null;
+  while (offset + 8 <= arrayBuffer.byteLength) {
+    const chunkLen = header.getUint32(offset, true);
+    const chunkType = header.getUint32(offset + 4, true);
+    const start = offset + 8;
+    if (chunkType === 0x4E4F534A) {
+      json = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(arrayBuffer, start, chunkLen)));
+    } else if (chunkType === 0x004E4942) {
+      bin = new Uint8Array(arrayBuffer, start, chunkLen);
+    }
+    offset = start + chunkLen;
+  }
+  if (!json || !bin || !json.meshes?.length) throw new Error('Missing GLB mesh chunks');
+  return { json, bin };
+}
+
+function buildGlbPrimitiveGeometry(json, bin, prim) {
+  const geometry = new T.BufferGeometry();
+  const pos = glbAccessorSlice(json, bin, prim.attributes.POSITION);
+  geometry.setAttribute('position', new T.BufferAttribute(pos.array, pos.itemSize));
+  if (prim.attributes.NORMAL !== undefined) {
+    const norm = glbAccessorSlice(json, bin, prim.attributes.NORMAL);
+    geometry.setAttribute('normal', new T.BufferAttribute(norm.array, norm.itemSize));
+  } else {
+    geometry.computeVertexNormals();
+  }
+  if (prim.attributes.TEXCOORD_0 !== undefined) {
+    const uv = glbAccessorSlice(json, bin, prim.attributes.TEXCOORD_0);
+    geometry.setAttribute('uv', new T.BufferAttribute(uv.array, uv.itemSize));
+  }
+  if (prim.indices !== undefined) {
+    const idx = glbAccessorSlice(json, bin, prim.indices);
+    geometry.setIndex(new T.BufferAttribute(idx.array, 1));
+  }
+  geometry.computeBoundingSphere();
+  geometry.userData.shared = true;
+  return geometry;
+}
+
+async function parseSingleMeshGlb(arrayBuffer) {
+  const { json, bin } = parseGlbChunks(arrayBuffer);
+  const geometry = buildGlbPrimitiveGeometry(json, bin, json.meshes[0].primitives[0]);
+  let texture = null;
+  if (json.images?.length) {
+    const img = json.images[0];
+    const view = json.bufferViews[img.bufferView];
+    const bytes = new Uint8Array(bin.buffer, bin.byteOffset + (view.byteOffset || 0), view.byteLength);
+    const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
+    // Decode directly via createImageBitmap so zero blob: URLs are ever needed under strict CSP.
+    const bitmap = await createImageBitmap(blob);
+    texture = new T.Texture(bitmap);
+    texture.flipY = false;
+    texture.colorSpace = T.SRGBColorSpace;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    texture.userData.shared = true;
+  }
+  return { geometry, texture };
+}
+
+function parseAccessoriesGlb(arrayBuffer) {
+  const { json, bin } = parseGlbChunks(arrayBuffer);
+  const materials = (json.materials || []).map(def => {
+    const pbr = def.pbrMetallicRoughness || {};
+    const base = pbr.baseColorFactor || [1, 1, 1, 1];
+    const alpha = base[3] ?? 1;
+    const isBlend = def.alphaMode === 'BLEND' || alpha < 0.99;
+    const rawMetal = pbr.metallicFactor ?? .04;
+    const mat = new T.MeshStandardMaterial({
+      color: new T.Color().setRGB(base[0], base[1], base[2]),
+      roughness: rawMetal > .5 ? Math.max(pbr.roughnessFactor ?? .26, .24) : (pbr.roughnessFactor ?? .48),
+      // Clamp metalness in non-IBL scenes so chrome/gold gleams bright instead of reflecting black.
+      metalness: Math.min(rawMetal, .32),
+      side: def.doubleSided ? T.DoubleSide : T.FrontSide,
+      transparent: isBlend,
+      opacity: alpha,
+      depthWrite: !isBlend || alpha > .72
+    });
+    if (def.emissiveFactor) {
+      mat.emissive = new T.Color().setRGB(def.emissiveFactor[0], def.emissiveFactor[1], def.emissiveFactor[2]);
+      mat.emissiveIntensity = 1.0;
+    } else if (rawMetal > .5) {
+      mat.emissive = new T.Color().setRGB(base[0] * .15, base[1] * .15, base[2] * .15);
+      mat.emissiveIntensity = 1.0;
+    }
+    mat.userData.shared = true;
+    return mat;
+  });
+  const fallbackMat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .48 });
+  fallbackMat.userData.shared = true;
+
+  const pack = Object.create(null);
+  for (const node of json.nodes || []) {
+    if (node.mesh === undefined || !node.name) continue;
+    const meshDef = json.meshes[node.mesh];
+    pack[node.name] = meshDef.primitives.map(prim => ({
+      geometry: buildGlbPrimitiveGeometry(json, bin, prim),
+      material: prim.material !== undefined ? materials[prim.material] : fallbackMat
+    }));
+  }
+  return pack;
+}
+
+function notifyShowcaseReady() {
+  showcaseVersion++;
+  for (const listener of showcaseListeners) {
+    try { listener(); } catch {}
+  }
+}
+
+function loadShowcasePig() {
+  if (showcasePromise) return showcasePromise;
+  const pigLoad = fetch(SHOWCASE_GLB_URL)
+    .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.arrayBuffer(); })
+    .then(parseSingleMeshGlb)
+    .then(asset => { showcaseAsset = asset; notifyShowcaseReady(); return asset; })
+    .catch(() => null);
+  const accLoad = fetch(ACCESSORIES_GLB_URL)
+    .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.arrayBuffer(); })
+    .then(parseAccessoriesGlb)
+    .then(pack => { accessoriesAsset = pack; notifyShowcaseReady(); return pack; })
+    .catch(() => null);
+  showcasePromise = Promise.all([pigLoad, accLoad]);
+  return showcasePromise;
+}
+
+loadShowcasePig();
 
 function sculptedRump(outline) {
   const bands = 16, vertices = [], indices = [];
@@ -188,12 +345,287 @@ function pigMesh(p) {
     team.position.y = 2.2;
     group.add(team);
   }
-  group.userData = { body, hip, rump, tailMesh, tailTuck: 1, feet, coat, color: coat.color.clone() };
+  group.userData = { body, hip, rump, tailMesh, tailTuck: 1, feet, coat, color: coat.color.clone(), isShowcase: false, showcaseVersion: 0 };
+  group.scale.setScalar(pigScale);
+  return group;
+}
+
+function instantiateAccessory(key, scaleScalar) {
+  const prims = accessoriesAsset?.[key];
+  if (!prims?.length) return null;
+  const holder = new T.Group();
+  for (const { geometry, material } of prims) {
+    holder.add(new T.Mesh(geometry, material));
+  }
+  holder.scale.setScalar(scaleScalar);
+  return holder;
+}
+
+function buildShowcaseCrown(crownKey, outfitKey, heroUnitScale = 74) {
+  const resolved = crownKey === true ? 'gold' : crownKey;
+  const crown = E.CROWNS[resolved];
+  if (!crown) return null;
+  // Smart height offset when paired with outfits that have built-in hats/helmets so nothing clips!
+  const yNorm = outfitKey === 'sailor' ? 1.15
+    : outfitKey === 'explorer' ? 1.14
+    : outfitKey === 'astronaut' ? 1.14
+    : outfitKey === 'star' ? 1.07
+    : .985;
+  const xNorm = outfitKey === 'star' ? .29 : .24;
+  const glbCrown = instantiateAccessory('crown_' + resolved, heroUnitScale);
+  if (glbCrown) {
+    glbCrown.position.set(xNorm * heroUnitScale, yNorm * heroUnitScale + .8, 0);
+    if (outfitKey === 'star') glbCrown.rotation.z = -.24;
+    return glbCrown;
+  }
+  const holder = new T.Group();
+  const band = new T.MeshStandardMaterial({ color: crown.color, metalness: .36, roughness: .32 });
+  const gem = new T.MeshStandardMaterial({ color: crown.gem, emissive: crown.gem, emissiveIntensity: .14, roughness: .24 });
+  const base = new T.Mesh(new T.CylinderGeometry(9.6, 7.8, 4.6, 16), band);
+  holder.add(base);
+  holder.position.set(xNorm * heroUnitScale, (yNorm + .02) * heroUnitScale, 0);
+  holder.rotation.z = -.08;
+  return holder;
+}
+
+function buildShowcaseOutfit(outfitKey, heroUnitScale = 74) {
+  if (!outfitKey || !E.OUTFITS[outfitKey]) return null;
+  const glbOutfit = instantiateAccessory('outfit_' + outfitKey, heroUnitScale);
+  if (glbOutfit) {
+    glbOutfit.position.y = .8;
+    return glbOutfit;
+  }
+  return null;
+}
+
+function smoothOutlinePoints(outline) {
+  const n = outline.length;
+  if (n < 4) return outline;
+  // 2x Catmull-Rom midpoint upsampling for silky blind-box vinyl silhouettes (including spiral butt!)
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = outline[(i - 1 + n) % n];
+    const p1 = outline[i];
+    const p2 = outline[(i + 1) % n];
+    const p3 = outline[(i + 2) % n];
+    out.push(p1);
+    const mx = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * 0.5 + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * 0.25 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * 0.125);
+    const my = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * 0.5 + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * 0.25 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * 0.125);
+    out.push({ x: mx, y: my, a: Math.atan2(my, mx) });
+  }
+  return out;
+}
+
+function sculptedRumpVinyl(rawOutline) {
+  const outline = smoothOutlinePoints(rawOutline);
+  // True non-convex 3D clay extrusion with silky multi-segment rounded pillow bevels:
+  // faithfully renders ANY player-sculpted silhouette (including Spiral Butt!) with zero self-intersection!
+  const shape = new T.Shape();
+  for (let i = 0; i < outline.length; i++) {
+    const pt = outline[i];
+    // Map outline (x, y) to Shape (x, -y) so rotating X by -PI/2 maps Shape +Y -> world -Z -> world +Z = pt.y!
+    shape[i ? 'lineTo' : 'moveTo'](pt.x, -pt.y);
+  }
+  shape.closePath();
+  const depth = 2, bevelT = 19, bevelS = 11;
+  const geometry = new T.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bevelT,
+    bevelSize: bevelS,
+    bevelOffset: -bevelS * .92,
+    bevelSegments: 8,
+    curveSegments: 1
+  });
+  // Center extrusion around Y=0 after rotating horizontal into XZ plane
+  geometry.translate(0, 0, -depth * .5);
+  geometry.rotateX(-Math.PI / 2);
+
+  // Add subtle organic plush dome & twin-cheek peach blush vertex colors
+  const pos = geometry.getAttribute('position');
+  const colors = [];
+  const baseCol = new T.Color('#ffffff');
+  const peachBlush = new T.Color('#f9a494');
+  const tmpCol = new T.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const a = Math.atan2(z, x);
+    const rear = Math.max(0, -Math.cos(a));
+    const center = Math.max(0, 1 - Math.abs(Math.sin(a)) * 4.5);
+    const yNorm = y / (depth * .5 + bevelT);
+    // Gentle rounded vinyl plumpness & smooth center cleft along rear edge
+    const notch = E.cheekNotch(a) * Math.max(0, 1 - yNorm * yNorm * .7) * .65;
+    const domeY = y * (y > 0 ? 1.08 : .86) + rear * (1 - center) * 2.2 * Math.max(0, yNorm);
+    pos.setXYZ(i, x + notch, domeY, z);
+    const blush = rear * (1 - center * .65) * Math.max(0, 1 - Math.abs(yNorm) * .6) * .48;
+    tmpCol.copy(baseCol).lerp(peachBlush, blush);
+    colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+  }
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function hasCustomSculpt(shape) {
+  return Boolean(shape?.outline || shape?.clay?.some(Boolean));
+}
+
+function createEggyVinylMaterial(tint, shape, customRump = false) {
+  const sculptLen = E.clamp(shape?.length || 1, .76, 1.45);
+  const sculptWid = E.clamp(shape?.width || 1, .76, 1.42);
+  const uniforms = {
+    uGait: { value: 0 },
+    uSpeed: { value: 0 },
+    uRumpScale: { value: 1 },
+    uRumpWave: { value: 0 },
+    uRumpAlong: { value: 0 },
+    uRumpSide: { value: 0 },
+    uSculptLen: { value: sculptLen },
+    uSculptWid: { value: sculptWid },
+    uCustomRump: { value: customRump ? 1 : 0 }
+  };
+  const coat = new T.MeshStandardMaterial({
+    color: tint,
+    map: showcaseAsset.texture,
+    roughness: .56,
+    metalness: .01,
+    emissive: new T.Color('#fff1f6'),
+    emissiveIntensity: .06
+  });
+  coat.userData.eggyUniforms = uniforms;
+  coat.customProgramCacheKey = () => 'pig_eggy_vinyl_v3';
+  coat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uGait;
+uniform float uSpeed;
+uniform float uRumpScale;
+uniform float uRumpWave;
+uniform float uRumpAlong;
+uniform float uRumpSide;
+uniform float uSculptLen;
+uniform float uSculptWid;
+uniform float uCustomRump;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+float legMask = smoothstep(0.25, 0.04, transformed.y);
+if (uCustomRump > 0.5) {
+  // Tuck default GLB rear butt & tail cleanly inside torso so custom sculpted 3D vinyl butt fuses seamlessly!
+  float tuckMask = smoothstep(-0.08, -0.32, transformed.x) * (1.0 - legMask * 0.88);
+  transformed.x = mix(transformed.x, -0.14, tuckMask * 0.88);
+  transformed.y = mix(transformed.y, 0.36, tuckMask * 0.50);
+  transformed.z *= mix(1.0, 0.58, tuckMask);
+} else {
+  float rearMask = smoothstep(-0.06, -0.34, transformed.x);
+  float rumpDx = transformed.x + 0.06;
+  transformed.x = -0.06 + rumpDx * mix(1.0, uSculptLen * uRumpScale, rearMask);
+  transformed.z *= mix(1.0, uSculptWid * uRumpScale, rearMask);
+  transformed.y += rearMask * (uRumpWave * 0.14 + uRumpAlong * uRumpWave * 0.12 * (-rumpDx) + uRumpSide * uRumpWave * 0.18 * transformed.z);
+}
+float diagSign = ((transformed.x > 0.0 ? 1.0 : -1.0) * (transformed.z > 0.0 ? 1.0 : -1.0));
+float stepWave = sin(uGait) * diagSign * uSpeed;
+transformed.x += legMask * stepWave * 0.095;
+transformed.y += legMask * max(0.0, stepWave) * 0.072;`);
+  };
+  return coat;
+}
+
+function showcasePigMesh(p, isCombat = false) {
+  if (!showcaseAsset) return pigMesh(p);
+  const group = new T.Group(), body = new T.Group();
+  group.add(body);
+
+  const unitScale = isCombat ? 70 : 74;
+  const customRump = hasCustomSculpt(p.shape);
+  const rawCoat = String(p.coat || p.shape?.color || '').toLowerCase();
+  const tint = new T.Color('#ffffff');
+  if (rawCoat && !DEFAULT_PINK_COATS.has(rawCoat)) {
+    tint.lerp(new T.Color(rawCoat), isCombat ? .68 : .54);
+  }
+  const coat = createEggyVinylMaterial(tint, p.shape, customRump);
+
+  const hero = new T.Mesh(showcaseAsset.geometry, coat);
+  hero.scale.setScalar(unitScale);
+  hero.position.y = .8;
+  body.add(hero);
+
+  // Hybrid Modular 3D Custom Sculpted Butt + Live Curly Tail when user drags clay or picks Spiral Butt!
+  let hip = new T.Group(), rump = new T.Group(), tailMesh = new T.Group(), rumpCoat = null, rumpColor = null;
+  if (customRump) {
+    const outline = E.rearContour(p.shape);
+    const vinylBase = rawCoat && !DEFAULT_PINK_COATS.has(rawCoat)
+      ? new T.Color('#f0adb9').lerp(new T.Color(rawCoat), isCombat ? .78 : .70)
+      : new T.Color('#f0aab8');
+    rumpCoat = new T.MeshStandardMaterial({
+      color: vinylBase,
+      vertexColors: true,
+      roughness: .56,
+      metalness: .01,
+      emissive: new T.Color('#f8dce4'),
+      emissiveIntensity: .04
+    });
+    rumpColor = vinylBase.clone();
+    const hipX = E.rearOffset(p.shape) + 14;
+    hip.position.set(hipX, 24.5, 0);
+    hip.matrixAutoUpdate = false;
+    hip.updateMatrix();
+    rump = new T.Mesh(sculptedRumpVinyl(outline), rumpCoat);
+    rump.position.x = -10;
+    hip.add(rump);
+
+    const tailPts = [];
+    const tailAnchor = outline.reduce((back, pt) => pt.x < back.x ? pt : back);
+    for (let i = 0; i <= 32; i++) {
+      const pt = E.tailPosition(p.shape, tailAnchor, i / 32);
+      tailPts.push(new T.Vector3(pt.x, pt.height, pt.y));
+    }
+    const tailMat = new T.MeshStandardMaterial({
+      color: vinylBase.clone().offsetHSL(0, .06, -.03),
+      roughness: .46,
+      metalness: .02
+    });
+    tailMesh = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(tailPts), 32, 2.5, 8, false), tailMat);
+    hip.add(tailMesh);
+    body.add(hip);
+  }
+
+  const outfitGroup = buildShowcaseOutfit(p.shape?.outfit, unitScale);
+  if (outfitGroup) body.add(outfitGroup);
+
+  const crownGroup = buildShowcaseCrown(p.shape?.crown, p.shape?.outfit, unitScale);
+  if (crownGroup) body.add(crownGroup);
+
+  const shadow = new T.Mesh(new T.CircleGeometry(1, 36), new T.MeshBasicMaterial({
+    color: '#6e3f6e', opacity: .20, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1
+  }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(customRump ? 44 : 36, 26, 1);
+  shadow.position.y = 1.9;
+  group.add(shadow);
+
+  if (p.color) {
+    const team = new T.Mesh(new T.TorusGeometry(35.5, 2.3, 8, 36), new T.MeshStandardMaterial({
+      color: p.color, emissive: p.color, emissiveIntensity: .38, roughness: .28
+    }));
+    team.rotation.x = Math.PI / 2;
+    team.scale.y = .82;
+    team.position.y = 2.6;
+    group.add(team);
+  }
+
+  const stubFeet = new T.Group();
+  group.userData = {
+    body, hip, rump, tailMesh, tailTuck: 1, feet: stubFeet,
+    coat, color: coat.color.clone(), rumpCoat, rumpColor, customRump,
+    uniforms: coat.userData.eggyUniforms,
+    isShowcase: true, isCombat, showcaseVersion
+  };
   group.scale.setScalar(pigScale);
   return group;
 }
 
 function poseFeet(feet, lift, pose) {
+  if (!feet?.isInstancedMesh) return;
   if (feet.userData.lift !== undefined && Math.abs(feet.userData.lift - lift) <= .04) return;
   feet.userData.lift = lift;
   pose.scale.set(6, 8, 6);
@@ -329,17 +761,20 @@ function wardrobePreview(container) {
   scene.add(light, rim, bounce, new T.HemisphereLight('#fff8fd', '#8c70aa', 2.35), turntable);
   const camera = new T.OrthographicCamera(-160, 160, 96, -96, 1, 1000);
   const focus = new T.Vector3();
-  let model, signature;
-  return (shape, angle) => {
+  let model, signature, modelShowcaseVersion = -1, lastShape = null, lastAngle = 0;
+  function renderPreview(shape, angle) {
+    lastShape = shape;
+    lastAngle = angle;
     const next = JSON.stringify(shape);
-    if (next !== signature) {
+    if (next !== signature || modelShowcaseVersion !== showcaseVersion) {
       if (model) release(model);
-      model = pigMesh({ shape });
+      model = showcaseAsset ? showcasePigMesh({ shape }) : pigMesh({ shape });
+      modelShowcaseVersion = showcaseVersion;
       scene.add(model);
       model.updateMatrixWorld();
       const bounds = new T.Box3().setFromObject(model).getBoundingSphere(new T.Sphere());
-      focus.set(bounds.center.x * .32, bounds.center.y - 6.5, 0);
-      camera.zoom = 72 / Math.max(57, bounds.radius);
+      focus.set(bounds.center.x * .18, bounds.center.y - 3.5, 0);
+      camera.zoom = (model.userData.isShowcase ? 86 : 72) / Math.max(57, bounds.radius);
       camera.position.copy(focus).add(new T.Vector3(212, 146, 395));
       camera.lookAt(focus);
       camera.updateProjectionMatrix();
@@ -349,7 +784,11 @@ function wardrobePreview(container) {
     model.rotation.y = rad;
     turntable.rotation.y = rad;
     renderer.render(scene, camera);
-  };
+  }
+  showcaseListeners.add(() => {
+    if (lastShape) renderPreview(lastShape, lastAngle);
+  });
+  return renderPreview;
 }
 
 const previews = new WeakMap();
@@ -982,13 +1421,39 @@ function layer(canvas) {
   const park = canvas.id === 'arena' ? createCloudPark() : null;
   if (park) scene.add(park.group);
   const pigs = new Map();
-  const trailMaterial = new T.MeshBasicMaterial({ color: '#9d61c6', transparent: true, opacity: .38, depthWrite: false });
-  const trailGeometry = new T.CircleGeometry(1, 18);
-  const trail = new T.InstancedMesh(trailGeometry, trailMaterial, 130);
+  // Full-3D volumetric sprint dust puffs (replacing flat 2D purple trail circles)
+  const trailMaterial = new T.MeshStandardMaterial({
+    color: '#ebd4ff', emissive: '#ffdff6', emissiveIntensity: .35, roughness: .72, transparent: true, opacity: .68, depthWrite: false
+  });
+  const trail = new T.InstancedMesh(sphere, trailMaterial, 140);
   const trailPose = new T.Object3D();
-  trailPose.rotation.x = -Math.PI / 2;
   trail.frustumCulled = false;
   scene.add(trail);
+
+  // Full-3D Combat VFX & Status Pools (volumetric fart clouds, golden shockwave rings, flying 3D star sparks, orbiting stun stars, glossy sweat drops!)
+  const fxPose = new T.Object3D();
+  const fartPool = new T.InstancedMesh(sphere, new T.MeshStandardMaterial({
+    color: '#bee460', emissive: '#dcff85', emissiveIntensity: .32, roughness: .78, transparent: true, opacity: .82, depthWrite: false
+  }), 96);
+  const hitRingPool = new T.InstancedMesh(new T.TorusGeometry(1, .11, 10, 28), new T.MeshStandardMaterial({
+    color: '#ffdf5c', emissive: '#ffba24', emissiveIntensity: .85, roughness: .18, metalness: .35, transparent: true, opacity: .92, depthWrite: false
+  }), 24);
+  const starGeo = new T.OctahedronGeometry(1, 0);
+  const hitSparkPool = new T.InstancedMesh(starGeo, new T.MeshStandardMaterial({
+    color: '#fff08a', emissive: '#ffc42e', emissiveIntensity: .88, roughness: .16, metalness: .45
+  }), 96);
+  const stunStarPool = new T.InstancedMesh(starGeo, new T.MeshStandardMaterial({
+    color: '#ffd942', emissive: '#ffad14', emissiveIntensity: .75, roughness: .18, metalness: .55
+  }), 48);
+  const sweatPool = new T.InstancedMesh(sphere, new T.MeshStandardMaterial({
+    color: '#7cd8ff', emissive: '#5ac8ff', emissiveIntensity: .35, roughness: .12, metalness: .10, transparent: true, opacity: .88
+  }), 32);
+  for (const pool of [fartPool, hitRingPool, hitSparkPool, stunStarPool, sweatPool]) {
+    pool.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    pool.frustumCulled = false;
+    pool.count = 0;
+    scene.add(pool);
+  }
   let ring, width, height, ratio, sceneRatio;
   let arenaName, arenaSize, arenaStretch, edgeRx = 264, edgeRz = 264, wasLobbyHero = null;
   let viewWidth = 0, viewHeight = 0;
@@ -1214,7 +1679,7 @@ function layer(canvas) {
     visible.clear();
     const heroId = game.self || game.player?.id || game.fighters[0]?.id || 'player';
     const tucked = isLobbyHero ? new Set() : E.tailsToTuck(game.fighters.filter(p => !p.demoHidden && !p.demoScale));
-    let trailCount = 0;
+    let trailCount = 0, fartCount = 0, hitRingCount = 0, hitSparkCount = 0, stunCount = 0, sweatCount = 0;
     for (const p of game.fighters) {
       if (p.demoHidden) continue;
       if (isLobbyHero && p.id !== heroId) continue;
@@ -1222,12 +1687,17 @@ function layer(canvas) {
       if (age > .9) continue;
       visible.add(p.id);
       let model = pigs.get(p.id);
+      // Phase 2: Use high-precision Eggy 3D pig EVERYWHERE (Lobby, Combat, Tutorial!) once loaded!
+      const wantShowcase = Boolean(showcaseAsset);
+      const wantCombat = !isLobbyHero;
       if (!model || model.userData.shape !== p.shape || model.userData.coatValue !== p.coat ||
-        model.userData.teamColor !== p.color) {
-        const signature = JSON.stringify([p.shape, p.coat, p.color]);
+        model.userData.teamColor !== p.color || Boolean(model.userData.isShowcase) !== wantShowcase ||
+        Boolean(model.userData.isCombat) !== wantCombat ||
+        (wantShowcase && model.userData.showcaseVersion !== showcaseVersion)) {
+        const signature = JSON.stringify([p.shape, p.coat, p.color, wantCombat ? 1 : 0, wantShowcase ? showcaseVersion : 0]);
         if (model?.userData.signature !== signature) {
           if (model) release(model);
-          model = pigMesh(p);
+          model = wantShowcase ? showcasePigMesh(p, wantCombat) : pigMesh(p);
           model.userData.signature = signature;
           pigs.set(p.id, model);
           scene.add(model);
@@ -1236,9 +1706,9 @@ function layer(canvas) {
         model.userData.coatValue = p.coat;
         model.userData.teamColor = p.color;
       }
-      const { body, hip, rump, tailMesh, feet, coat, color } = model.userData;
+      const { body, hip, rump, tailMesh, feet, coat, color, rumpCoat, rumpColor, uniforms } = model.userData;
       if (isLobbyHero) {
-        const heroScale = pigScale * 1.34;
+        const heroScale = pigScale * (model.userData.isShowcase ? 1.24 : 1.34);
         const breathe = Math.sin(time * 2.6);
         const idleBob = Math.abs(breathe) * 4.2;
         const spinEase = poking ? 1 - Math.pow(1 - pokeProgress, 2.4) : 0;
@@ -1264,6 +1734,14 @@ function layer(canvas) {
         tailMesh.position.x = 0;
         tailMesh.scale.set(1, 1, 1);
         poseFeet(feet, Math.sin(time * 2.6) * 2.2 + (poking ? 4.5 : 0), footPose);
+        if (uniforms) {
+          uniforms.uGait.value = time * 4.5;
+          uniforms.uSpeed.value = poking ? .85 : .14;
+          uniforms.uRumpScale.value = 1 + (poking ? Math.abs(jelly) * .65 : breathe * .025);
+          uniforms.uRumpWave.value = poking ? jelly * .8 : breathe * .05;
+          uniforms.uRumpAlong.value = 0;
+          uniforms.uRumpSide.value = 0;
+        }
         coat.color.copy(color);
         if (poking) {
           ctx.save();
@@ -1278,8 +1756,12 @@ function layer(canvas) {
       const hop = (p.boost ? 15 : 1.5) * Math.abs(Math.sin(time * 9)) + speed * 12 * Math.abs(Math.sin(stride));
       const impact = E.clamp(p.impact || 0, 0, 1);
       if (!idle) for (const [i, point] of p.trail.entries()) {
-        trailPose.position.set(point.x, 2.3, point.y);
-        trailPose.scale.setScalar(6 + i * .65);
+        if (trailCount >= 140) break;
+        const frac = (i + 1) / Math.max(1, p.trail.length);
+        const puff = (4.8 + frac * 6.5) * (p.boost ? 1.25 : 1);
+        trailPose.position.set(point.x, 4.5 + (1 - frac) * 7.5, point.y);
+        trailPose.rotation.set(0, time + i, 0);
+        trailPose.scale.set(puff, puff * .74, puff);
         trailPose.updateMatrix();
         trail.setMatrixAt(trailCount++, trailPose.matrix);
       }
@@ -1299,13 +1781,12 @@ function layer(canvas) {
       body.position.y = hop + rebound * 9 + (p.demoLift || 0);
       body.rotation.z = age * 7.5 + (p.demoRoll || 0);
       body.rotation.x = p.out ? age * 2.5 : 0;
-      body.scale.set(1, 1 + .18 * impact, 1);
+      body.scale.set(1 - .08 * impact, 1 + .18 * impact, 1 + .08 * impact);
       const rumpScale = spring?.scale ?? 1;
       rump.scale.set(rumpScale, 1, rumpScale);
       hip.position.y = 30 + wave * 15 + rebound * 10;
       hip.scale.y = 1 + wave * .56;
       hip.updateMatrix();
-      // Give the near and far cheeks different lift without spreading the solid footprint.
       hip.matrix.elements[1] = (spring?.along || 0) * wave * .50;
       hip.matrix.elements[9] = (spring?.side || 0) * wave * .65;
       const tuck = tucked.has(p.id) ? .1 : Math.min(1, model.userData.tailTuck + .16);
@@ -1313,8 +1794,21 @@ function layer(canvas) {
       tailMesh.position.x = (rumpScale - 1) * 10;
       tailMesh.scale.set(tuck * rumpScale, 1, tuck * rumpScale);
       poseFeet(feet, Math.sin(stride) * speed * 6, footPose);
+      if (uniforms) {
+        uniforms.uGait.value = stride;
+        uniforms.uSpeed.value = p.boost ? 1 : speed;
+        uniforms.uRumpScale.value = rumpScale;
+        uniforms.uRumpWave.value = wave + rebound * .5;
+        uniforms.uRumpAlong.value = spring?.along || 0;
+        uniforms.uRumpSide.value = spring?.side || 0;
+      }
       coat.color.copy(color);
-      if (!game.keepCoat && E.frenzyActive(game, p)) coat.color.lerp(red, .22 + .13 * Math.sin(time * 21));
+      if (rumpCoat && rumpColor) rumpCoat.color.copy(rumpColor);
+      if (!game.keepCoat && E.frenzyActive(game, p)) {
+        const pulse = .24 + .14 * Math.sin(time * 21);
+        coat.color.lerp(red, pulse);
+        if (rumpCoat) rumpCoat.color.lerp(red, pulse);
+      }
       const teamLabel = !idle && !p.out && E.teamLabel(game, p);
       if (!p.out && Number.isFinite(p.demoScore)) paintLabel(ctx, String(p.demoScore),
         model.position.x, model.position.z, (73 + hop + (p.demoLift || 0)) * pigScale * p.demoScale, '#623292', 18);
@@ -1322,8 +1816,36 @@ function layer(canvas) {
         model.position.x, model.position.z, (64 + hop) * pigScale, '#533661', 12);
       if (teamLabel) paintLabel(ctx, teamLabel, model.position.x, model.position.z,
         (teamLabel === '你' ? 64 + hop : 87 + hop) * pigScale, '#22745d', 15);
-      if (p.stun) paintLabel(ctx, '✦', p.x, p.y, (83 + hop) * pigScale + Math.sin(time * 9) * 4, '#c28712', 17);
-      else if (p.exhausted && !p.out) paintLabel(ctx, '💧', p.x, p.y, (77 + hop) * pigScale, '#368baa', 13);
+      // 3D Orbiting Golden Stun Halo (replaces 2D '✦' text!)
+      if (p.stun && !p.out) {
+        for (let k = 0; k < 3 && stunCount < 48; k++) {
+          const sa = time * 6.4 + k * (Math.PI * 2 / 3);
+          fxPose.position.set(
+            model.position.x + Math.cos(sa) * 32,
+            (86 + hop) * pigScale + Math.sin(sa * 2) * 3.5,
+            model.position.z + Math.sin(sa) * 24
+          );
+          fxPose.rotation.set(time * 3 + k, sa, time * 4);
+          fxPose.scale.set(6.5, 9.2, 6.5);
+          fxPose.updateMatrix();
+          stunStarPool.setMatrixAt(stunCount++, fxPose.matrix);
+        }
+      } else if (p.exhausted && !p.out && sweatCount < 32) {
+        // 3D Glossy Translucent Sweat Teardrops (replaces 2D '💧' emoji!)
+        for (let k = 0; k < 2 && sweatCount < 32; k++) {
+          const bob = (time * 3.6 + k * .5) % 1;
+          fxPose.position.set(
+            model.position.x + Math.cos(p.a) * 18 + (k ? 18 : -16),
+            (72 + hop) * pigScale + (1 - bob) * 18,
+            model.position.z + Math.sin(p.a) * 18 + (k ? -10 : 12)
+          );
+          fxPose.rotation.set(0, 0, k ? -.25 : .25);
+          const sc = (1 - bob * .35) * (k ? 4.4 : 5.4);
+          fxPose.scale.set(sc * .72, sc * 1.28, sc * .72);
+          fxPose.updateMatrix();
+          sweatPool.setMatrixAt(sweatCount++, fxPose.matrix);
+        }
+      }
     }
     for (const [id, model] of pigs) {
       if (!visible.has(id)) { release(model); pigs.delete(id); }
@@ -1334,25 +1856,59 @@ function layer(canvas) {
       const age = 1 - effect.life / effect.max;
       ctx.globalAlpha = 1 - age * .8;
       if (effect.kind === 'fart') {
-        for (const offset of [-.48, -.22, 0, .22, .48]) {
-          const radius = 25 + 107 * age;
-          const [x, y] = project(effect.x + Math.cos(effect.a + offset) * radius, 12 + age * 22,
-            effect.y + Math.sin(effect.a + offset) * radius);
-          ctx.fillStyle = '#a7c45d';
-          ctx.beginPath();
-          ctx.ellipse(x, y, 7 + age * 10, 3 + age * 7, 0, 0, Math.PI * 2);
-          ctx.fill();
+        // 3D Volumetric Expanding Pastel-Lime Fart Cloud Plume!
+        const offsets = [-.52, -.28, -.08, .08, .28, .52, 0];
+        for (let i = 0; i < offsets.length && fartCount < 96; i++) {
+          const off = offsets[i];
+          const rad = (22 + 115 * age) * (i === 6 ? .68 : 1);
+          const puff = (10 + age * 18) * (1 - age * .35) * (i % 2 ? .86 : 1.12);
+          fxPose.position.set(
+            effect.x + Math.cos(effect.a + off) * rad,
+            16 + age * 34 + (i % 3) * 5,
+            effect.y + Math.sin(effect.a + off) * rad
+          );
+          fxPose.rotation.set(time * 2 + i, effect.a + off, time + i);
+          fxPose.scale.set(puff * 1.15, puff * .88, puff * 1.15);
+          fxPose.updateMatrix();
+          fartPool.setMatrixAt(fartCount++, fxPose.matrix);
         }
-      } else if (effect.kind === 'hit' && age < .76) {
-        const [x, y] = project(effect.x, 20 + age * 18, effect.y);
-        ctx.strokeStyle = '#fff1c9';
-        ctx.lineWidth = 1 + (1 - age) * 3;
-        ctx.beginPath();
-        ctx.ellipse(x, y, 6 + age * 25, 4 + age * 15, 0, 0, Math.PI * 2);
-        ctx.stroke();
+      } else if (effect.kind === 'hit' && age < .82) {
+        // 3D Glowing Golden Ong! Shockwave Ring + 6 Bursting 3D Star Sparks!
+        if (hitRingCount < 24) {
+          const ringR = 12 + age * 46;
+          fxPose.position.set(effect.x, 30 + age * 14, effect.y);
+          fxPose.rotation.set(Math.PI / 2 * .35, time * 3, 0);
+          fxPose.scale.set(ringR, ringR, ringR * (1 - age * .65));
+          fxPose.updateMatrix();
+          hitRingPool.setMatrixAt(hitRingCount++, fxPose.matrix);
+        }
+        for (let s = 0; s < 6 && hitSparkCount < 96; s++) {
+          const sa = s * (Math.PI * 2 / 6) + age * 1.8;
+          const dist = 16 + age * 68;
+          const sz = (1 - age) * 9.5;
+          fxPose.position.set(
+            effect.x + Math.cos(sa) * dist,
+            26 + Math.sin(age * Math.PI) * 32 + (s % 2) * 10,
+            effect.y + Math.sin(sa) * dist
+          );
+          fxPose.rotation.set(sa, time * 8 + s, sa * .5);
+          fxPose.scale.set(sz * .75, sz * 1.35, sz * .75);
+          fxPose.updateMatrix();
+          hitSparkPool.setMatrixAt(hitSparkCount++, fxPose.matrix);
+        }
       }
-      paintLabel(ctx, effect.kind === 'fart' ? '噗～' : 'ONG!', effect.x, effect.y, 50 + age * 45, '#784465', 19);
+      paintLabel(ctx, effect.kind === 'fart' ? '噗～' : 'ONG!', effect.x, effect.y, 58 + age * 45, '#784465', 19);
     }
+    fartPool.count = fartCount;
+    if (fartCount) fartPool.instanceMatrix.needsUpdate = true;
+    hitRingPool.count = hitRingCount;
+    if (hitRingCount) hitRingPool.instanceMatrix.needsUpdate = true;
+    hitSparkPool.count = hitSparkCount;
+    if (hitSparkCount) hitSparkPool.instanceMatrix.needsUpdate = true;
+    stunStarPool.count = stunCount;
+    if (stunCount) stunStarPool.instanceMatrix.needsUpdate = true;
+    sweatPool.count = sweatCount;
+    if (sweatCount) sweatPool.instanceMatrix.needsUpdate = true;
     ctx.globalAlpha = 1;
     renderer.render(scene, camera);
   };

@@ -613,7 +613,12 @@
       nameInput.readOnly = Boolean(onlineAccount);
     }
     renderModePill();
-    if ($('portrait')) OngView.portrait($('portrait'), profile.shape);
+    const portraitCanvas = $('portrait');
+    if (portraitCanvas) {
+      const is3D = window.OngWardrobe3D?.(portraitCanvas.parentElement, profile.shape, -32);
+      portraitCanvas.hidden = Boolean(is3D);
+      if (!is3D) OngView.portrait(portraitCanvas, profile.shape);
+    }
   }
 
   function resetInput() {
@@ -1764,8 +1769,28 @@
       swatch.setAttribute('aria-pressed', String(active));
     }
   }
+  let sculptPreviewAngle = -142;
+  let sculptOrbit = null;
   function paintSculpt() {
     sculptView = OngView.portrait(sculpt, draft, true);
+    const stage3d = $('sculpt-3d-stage');
+    if (stage3d) window.OngWardrobe3D?.(stage3d, draft, sculptPreviewAngle);
+  }
+  const sculptStage3d = $('sculpt-3d-stage');
+  if (sculptStage3d) {
+    sculptStage3d.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      sculptOrbit = { id: e.pointerId, x: e.clientX, angle: sculptPreviewAngle };
+      sculptStage3d.setPointerCapture?.(e.pointerId);
+    });
+    sculptStage3d.addEventListener('pointermove', e => {
+      if (sculptOrbit?.id !== e.pointerId) return;
+      sculptPreviewAngle = ((sculptOrbit.angle + (e.clientX - sculptOrbit.x) * 1.15) % 360 + 360) % 360;
+      if (draft) window.OngWardrobe3D?.(sculptStage3d, draft, sculptPreviewAngle);
+    });
+    const endOrbit = e => { if (sculptOrbit?.id === e.pointerId) sculptOrbit = null; };
+    sculptStage3d.addEventListener('pointerup', endOrbit);
+    sculptStage3d.addEventListener('pointercancel', endOrbit);
   }
   function renderDraft() {
     fields.forEach(field => { if ($(field)) $(field).value = draft[field]; });

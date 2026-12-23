@@ -10,7 +10,8 @@ const apiBase = (process.env.ONG_TAPTAP_API_BASE || 'https://8.134.14.88:8082/ta
 const assets = [
   'index.html', 'guide.html', 'style.css', 'engine.js', 'view.js', 'arena3d.js',
   'audio.js', 'game.js', 'online.js', 'tutorial.js', 'vendor/three.module.min.js',
-  'sounds/fight.mp3', 'sounds/victory.mp3'
+  'sounds/fight.mp3', 'sounds/victory.mp3',
+  'models/pig_eggy.glb', 'models/pig_accessories.glb'
 ];
 
 const configJs = `globalThis.ONG_CONFIG = ${JSON.stringify({

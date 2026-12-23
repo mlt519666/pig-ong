@@ -2,6 +2,18 @@
 
 ## Architecture & Playbook
 
+### 合并版预览
+
+云朵乐园加入 `baby` 分支的 3D 猪猪、立体套装、捏形预览和战斗特效。好友对战沿用主线的账号、云养成、排行榜与结算流程，保留同房重开、队友标识与现有对战规则。
+
+![合并版云朵乐园大厅](docs/merged-3d-lobby.jpg)
+
+![合并版练习擂台与技能按钮](docs/merged-3d-practice.jpg)
+
+本机测试覆盖六种规模的双轮结算，以及 10 房、20 客户端 WebSocket 并发与重连。回响中位数 31.7 毫秒，P95 为 104.9 毫秒。快照间隔中位数 45.6 毫秒，P95 为 49.2 毫秒。指标来自本机测试，分别记录网络回响和快照间隔。
+
+[合并验证与服务器迁移记录](docs/merged-release-validation.md)
+
 核心架构：原生 JS/DOM 与 Three.js 分担界面和场景；共享模拟用于练习与 Node/ws 权威实时房间；广州 ECS 承载实时链路，Workers/D1 保存账号、好友与战绩，SQLite/WAL 保存实时检查点，Nginx 区分静态、控制与实时路由。
 
 [工程经验库](https://github.com/mlt519666/engineering-playbook) · [需求三维路由](https://github.com/mlt519666/engineering-playbook/blob/main/prd-trigger-matrix.md) · [选型 ADR](https://github.com/mlt519666/engineering-playbook/blob/main/adr/0003-realtime-web.md) · [本项目案例与证据](https://github.com/mlt519666/engineering-playbook/blob/main/cases/pig-ong.md) · [历史实时专项快照](https://github.com/mlt519666/realtime-web-playbook)。
