@@ -1301,12 +1301,13 @@
     <p id="feed-note" class="canteen-note"></p>
     <article id="reward-feed-card" class="canteen-card tone-daily" hidden>
       <strong class="canteen-title">看视频领饲料</strong>
-      <small class="canteen-desc">完整观看激励广告后可领 1 袋饲料，保存在当前 TapTap 设备。</small>
-      <button id="reward-feed" class="secondary full" type="button">看视频 · +1 袋</button>
+      <small class="canteen-desc">完整观看激励广告后领取饲料，保存在当前 TapTap 设备。</small>
+      <button id="reward-feed" class="secondary full" type="button" aria-describedby="reward-feed-availability">看视频领饲料</button>
+      <small id="reward-feed-availability" class="canteen-desc"></small>
       <small id="reward-feed-status" class="canteen-desc" role="status"></small>
     </article>
     <div class="feed-actions canteen-card-grid">
-      <article class="canteen-card tone-daily">
+      <article id="daily-feed-card" class="canteen-card tone-daily">
         <div class="canteen-card-top">
           <span class="canteen-art" aria-hidden="true">
             <svg viewBox="0 0 52 44" width="42" height="36">

@@ -2113,20 +2113,33 @@
   };
 
   const initialDailyLabel = getButtonLabel($('daily'), '领取每日饲料 · 2 袋');
+  const videoFeedReward = 6;
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',
     month: '2-digit', day: '2-digit' }).format(new Date());
   let adPending = false;
-  function rewardFeedAvailable() {
-    return Boolean(phase !== 'active' && onlineAccount && window.OngOnline?.isLoggedIn?.() &&
-      !window.OngOnline.hasCloudEconomy?.() && globalThis.OngRewardedVideo?.available());
+  function rewardFeedAccountIssue() {
+    if (!onlineAccount || !window.OngOnline?.isLoggedIn?.()) return '请先登录猪猪账号。';
+    if (window.OngOnline.hasCloudEconomy?.()) return '当前账号使用云端粮仓，视频奖励暂不可领取。';
+    return '';
+  }
+  function rewardFeedIssue() {
+    if (phase === 'active') return '请在对局结束后观看。';
+    return rewardFeedAccountIssue() || (globalThis.OngRewardedVideo?.available()
+      ? '' : '当前未检测到 TapTap 视频服务，请在最新版 TapTap App 内扫码打开此测试包。');
   }
   function renderFeed() {
     setText('feed-note', '库存 ' + profile.feed + ' 袋。喂食恢复重量与大赛磨损。每局开场自动补满体力。');
     setText('feed-bag-count', profile.feed + ' 袋');
     setText('feed-stamina-lv', 'Lv.' + profile.stamina);
     setText('feed-mass-lv', 'Lv.' + profile.mass);
-    setHidden('reward-feed-card', !rewardFeedAvailable());
-    if ($('reward-feed')) $('reward-feed').disabled = adPending;
+    const video = globalThis.OngRewardedVideo;
+    setHidden('reward-feed-card', !video);
+    setHidden('daily-feed-card', Boolean(video));
+    if (video) {
+      setText('reward-feed', '看视频 · +' + videoFeedReward + ' 袋');
+      setText('reward-feed-availability', adPending ? '' : rewardFeedIssue());
+      $('reward-feed').disabled = adPending;
+    }
     const claimedToday = profile.daily === today();
     if ($('daily')) {
       $('daily').disabled = claimedToday;
@@ -2142,14 +2155,19 @@
   }
   $('feed').onclick = () => openFeedStudio();
   $('reward-feed')?.addEventListener('click', async () => {
-    if (adPending || !rewardFeedAvailable()) return;
+    if (adPending || !globalThis.OngRewardedVideo) return;
+    if (rewardFeedIssue()) {
+      setText('reward-feed-status', '');
+      renderFeed();
+      return;
+    }
     const session = profileSession;
     adPending = true;
     renderFeed();
     setText('reward-feed-status', '正在加载激励视频…');
     try {
       const result = await globalThis.OngRewardedVideo.watch();
-      if (session !== profileSession || !rewardFeedAvailable()) {
+      if (session !== profileSession || rewardFeedAccountIssue()) {
         setText('reward-feed-status', '');
         return;
       }
@@ -2160,7 +2178,7 @@
         return;
       }
       const previous = profile.feed;
-      profile.feed++;
+      profile.feed += videoFeedReward;
       try {
         localStorage.setItem(KEY, JSON.stringify(data));
       } catch {
@@ -2169,7 +2187,7 @@
         return;
       }
       renderProfile();
-      setText('reward-feed-status', '已领取 1 袋饲料。');
+      setText('reward-feed-status', '已领取 ' + videoFeedReward + ' 袋饲料。');
     } finally {
       adPending = false;
       renderFeed();
@@ -2202,7 +2220,7 @@
     }
   }
   $('daily').onclick = () => {
-    if (profile.daily === today()) return;
+    if (globalThis.OngRewardedVideo || profile.daily === today()) return;
     void runFeedAction('claim', {}, () => { profile.daily = today(); profile.feed += 2; });
   };
   $('restore').onclick = () => void runFeedAction('restore', {}, () => {

@@ -4048,6 +4048,10 @@
     margin-block-end: 12px;
   }
 
+  #reward-feed-card small:empty {
+    display: none;
+  }
+
   .canteen-card.tone-restore {
     background: linear-gradient(180deg, #ffffff 0%, #ffe9f3 100%);
     outline-color: #f7bed9;
