@@ -2171,10 +2171,21 @@
         setText('reward-feed-status', '');
         return;
       }
-      if (result !== 'completed') {
-        setText('reward-feed-status', result === 'skipped'
+      if (result.status !== 'completed') {
+        const known = {
+          1002: 'TapTap 暂未识别这个广告位。',
+          1004: 'TapTap 当前没有可播放的视频，请稍后再试。',
+          1005: 'TapTap 视频广告仍在审核中。',
+          1006: 'TapTap 视频广告尚未通过审核。',
+          1008: 'TapTap 视频广告位暂未开启。',
+          2004: 'TapTap 正在处理广告请求，请稍后再试。',
+          2005: '观看间隔太短，请稍后再试。'
+        };
+        const label = { create: '初始化', load: '加载', show: '播放', close: '结算' };
+        const detail = [label[result.stage], result.code].filter(Boolean).join(' ');
+        setText('reward-feed-status', result.status === 'skipped'
           ? '完整观看后才能领取饲料。'
-          : '视频暂时无法播放，请稍后再试。');
+          : (known[result.code] || '视频暂时无法播放，请稍后再试。') + (detail ? '（' + detail + '）' : ''));
         return;
       }
       const previous = profile.feed;

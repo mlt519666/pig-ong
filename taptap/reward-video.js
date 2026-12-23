@@ -3,8 +3,14 @@
   let inFlight = false;
 
   const available = () => typeof getHost()?.createRewardedVideoAd === 'function';
+  const errorCode = error => {
+    const code = Number(error?.errCode ?? error?.errno ?? error?.code);
+    return Number.isInteger(code) && code > 0 ? code : undefined;
+  };
+  const noRetry = new Set([1001, 1002, 1004, 1005, 1006, 1007, 1008, 1009, 2004, 2005]);
+  const unavailable = (stage, error) => ({ status: 'unavailable', stage, code: errorCode(error) });
   async function watch() {
-    if (inFlight || !available()) return 'unavailable';
+    if (inFlight || !available()) return unavailable('create');
     inFlight = true;
     let ad;
     let timer;
@@ -14,29 +20,47 @@
       ad = getHost().createRewardedVideoAd({ orientation: 'landscape' });
       return await new Promise(resolve => {
         let finished = false;
-        let showing = false;
+        let stage = 'show';
         const finish = result => {
           if (finished) return;
           finished = true;
           resolve(result);
         };
         onClose = result => {
-          if (showing) finish(result?.isEnded === true ? 'completed' : 'skipped');
+          if (stage === 'show' || stage === 'close') {
+            finish({ status: result?.isEnded === true ? 'completed' : 'skipped' });
+          }
         };
-        onError = () => finish('unavailable');
+        onError = error => finish(unavailable(stage, error));
+        const deadline = ms => {
+          clearTimeout(timer);
+          timer = setTimeout(() => onError(), ms);
+        };
+        const show = async () => {
+          stage = 'show';
+          deadline(15000);
+          await ad.show();
+          if (finished) return;
+          stage = 'close';
+          deadline(180000);
+        };
         ad.onClose(onClose);
         ad.onError(onError);
-        timer = setTimeout(onError, 15000);
-        void Promise.resolve().then(() => finished ? undefined : ad.load()).then(async () => {
-          if (finished) return;
-          clearTimeout(timer);
-          timer = setTimeout(onError, 180000);
-          showing = true;
-          await ad.show();
+        // The host starts loading on creation. Use its ready video before requesting a reload.
+        if (finished) return;
+        void show().catch(async error => {
+          if (finished || noRetry.has(errorCode(error))) {
+            onError(error);
+            return;
+          }
+          stage = 'load';
+          deadline(15000);
+          await ad.load();
+          if (!finished) await show();
         }).catch(onError);
       });
-    } catch {
-      return 'unavailable';
+    } catch (error) {
+      return unavailable('create', error);
     } finally {
       clearTimeout(timer);
       try { if (onClose) ad?.offClose?.(onClose); } catch { /* Older host. */ }

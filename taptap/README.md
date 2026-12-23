@@ -14,6 +14,8 @@
 
 TapTap 广告变现已开通。模拟宿主回归覆盖完整观看、取消、错误、并发点击和旧回调。Chrome 使用同一构建验证了宿主能力未就绪时的入口提示、宿主之后可用时的播放、防重复发奖、切换账号和重载后存量。仍需通过 TapTap 自测码验证实际播放和发奖。正式提审逐项核对广告开关、包体与隐私说明。[TapTap 广告变现指南](https://developer.taptap.cn/minigameapidoc/quick-start/monetization/IAA-game/)
 
+视频优先播放宿主已经加载的素材，未就绪时补加载一次。播放失败时，食堂会显示失败阶段和 TapTap 错误码。常见状态包括 `1004`（没有可用素材）、`1005`（广告审核中）和 `1008`（广告位关闭）。[TapTap 激励视频错误码](https://developer.taptap.cn/minigameapidoc/dev/api/ad/RewardedVideoAd.onError/)
+
 ![云朵乐园 2v2 实机界面](assets/screenshot-battle-20261217.png)
 
 ## 当前状态
