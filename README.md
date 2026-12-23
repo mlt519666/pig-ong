@@ -1,5 +1,9 @@
 # 猪猪 ONG！
 
+**新试玩地址** · [打开云朵乐园](https://8.163.63.117:8082/) · [玩家说明书](https://8.163.63.117:8082/guide.html)
+
+合并版网页和实时对战已迁到新的广州 ECS。账号、好友和榜单继续使用原有数据，[旧入口](https://8.134.14.88:8082/)也能加入同一个对局。公网两局实测输入往返 P50 为 15 毫秒，P95 为 22 毫秒。两端快照间隔 P50 为 40 毫秒，P95 为 42 毫秒。 [迁移与验证记录](docs/merged-release-validation.md)
+
 ## Architecture & Playbook
 
 ### 合并版预览
@@ -22,7 +26,7 @@
 
 [原始 v0.1 PRD 的 Skill 试跑](https://github.com/mlt519666/engineering-playbook/blob/main/examples/pig-ong-prd-replay.md)：35条需求逐项核对选型、阶段、模板与验收；仅修正知识资产，不回改当前游戏规则或手感。
 
-TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」进入 TapTap 客户端。沿用同一套账号与广州实时对战服务；详情见 [TapTap 接入说明](taptap/README.md)。[网页试玩](https://8.134.14.88:8082/) 继续可用。
+TapTap H5 版已公开上线。[TapTap 分享与试玩](https://www.taptap.cn/app/1146014)。手机端点「打开 APP 试玩」，电脑端点「试玩 DEMO」。已有 H5 包继续使用兼容 API。 [TapTap 接入说明](taptap/README.md)
 
 ![云朵乐园新版 TapTap 宣传图：上方猪鼻与猪猪ONG!标题，下方云端擂台猪猪顶撞](taptap/assets/banner-cloudpark-20261217.jpg)
 
@@ -40,7 +44,7 @@ TapTap H5 版已通过审核并公开上线：[TapTap 分享与试玩](https://w
 - **物理碰撞与音画同步**：包含挤压、回弹、防穿模与半身出界判定，碰撞特效与音效按同一时间线播放，支持网络波动状态补播与断线重连。
 - **全站排行与跨端适配**：总榜及 6 模式分榜计入 Ong 大赛与好友房出圈数并展示个人当前排名；支持电脑键盘、手机横屏与自定义控件布局，TapTap H5 与网页版共用账号数据。
 
-  用屁股把对手顶出擂台，最后留在场上的一方获胜。[TapTap 公开页](https://www.taptap.cn/app/1146014) · [打开 HTTPS 试玩](https://8.134.14.88:8082/) · [玩家说明书](https://8.134.14.88:8082/guide.html)
+  用屁股把对手顶出擂台，最后留在场上的一方获胜。[TapTap 公开页](https://www.taptap.cn/app/1146014) · [打开 HTTPS 试玩](https://8.163.63.117:8082/) · [玩家说明书](https://8.163.63.117:8082/guide.html)
 
 ![云朵乐园 3D 交互大厅：可戳动弹跳的猪猪转台与摩天轮云海](taptap/assets/screenshot-lobby-20261217.png)
 

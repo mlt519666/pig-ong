@@ -91,4 +91,4 @@ createServer(async (req, res) => {
   req.on('error', () => stream.close());
   res.on('close', () => { if (!res.writableFinished) stream.close(); });
   req.pipe(stream);
-}).listen(Number(process.env.ONG_ACCOUNT_PORT || 8771), '0.0.0.0', () => console.log('Persistent account relay ready'));
+}).listen(Number(process.env.ONG_ACCOUNT_PORT || 8771), process.env.ONG_ACCOUNT_HOST || '0.0.0.0', () => console.log('Persistent account relay ready'));
