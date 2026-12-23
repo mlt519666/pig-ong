@@ -53,6 +53,8 @@ if (!testOnly) {
 
 if (checkOnly) process.exit(0);
 
+await runNode(['--test', 'taptap/reward-video.test.mjs'], 'TapTap rewarded video mock');
+
 const testEntries = (await readdir(resolve(root, 'server')))
   .filter(name => /^test-.*\.mjs$/.test(name))
   .sort();
@@ -91,7 +93,7 @@ if (!testOnly) {
     zipNames.push(name);
     offset += 46 + nameLen + extraLen + commentLen;
   }
-  for (const required of ['game/index.html', 'game/config.js', 'game/privacy.html', 'game/vendor/three.module.min.js', 'game/sounds/fight.mp3', 'game/models/pig_eggy.glb', 'game/models/pig_accessories.glb']) {
+  for (const required of ['game/index.html', 'game/config.js', 'game/reward-video.js', 'game/privacy.html', 'game/vendor/three.module.min.js', 'game/sounds/fight.mp3', 'game/models/pig_eggy.glb', 'game/models/pig_accessories.glb']) {
     assert.ok(zipNames.includes(required), 'TapTap ZIP missing required file: ' + required);
   }
   console.log(`[PASS] Built artifacts & POSIX TapTap ZIP verified (${zipNames.length} entries, top-level=game/, 0 backslashes)`);

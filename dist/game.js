@@ -16,6 +16,7 @@
   }
   const data = read();
   let onlineAccount = null;
+  let profileSession = 0;
   let hasEnteredLobby = false;
   function ensureGuestProfile() {
     let found = data.profiles.find(p => p.id === guest);
@@ -1561,6 +1562,8 @@
   }
 
   function useAccount(account, cloud = false) {
+    profileSession++;
+    setText('reward-feed-status', '');
     if (!account) {
       onlineAccount = null;
       profile = ensureGuestProfile();
@@ -1572,6 +1575,7 @@
         nextRender = 0;
       }
       renderProfile();
+      if ($('feed-dialog')?.open) renderFeed();
       return;
     }
     onlineAccount = account;
@@ -2111,11 +2115,18 @@
   const initialDailyLabel = getButtonLabel($('daily'), '领取每日饲料 · 2 袋');
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric',
     month: '2-digit', day: '2-digit' }).format(new Date());
+  let adPending = false;
+  function rewardFeedAvailable() {
+    return Boolean(phase !== 'active' && onlineAccount && window.OngOnline?.isLoggedIn?.() &&
+      !window.OngOnline.hasCloudEconomy?.() && globalThis.OngRewardedVideo?.available());
+  }
   function renderFeed() {
     setText('feed-note', '库存 ' + profile.feed + ' 袋。喂食恢复重量与大赛磨损。每局开场自动补满体力。');
     setText('feed-bag-count', profile.feed + ' 袋');
     setText('feed-stamina-lv', 'Lv.' + profile.stamina);
     setText('feed-mass-lv', 'Lv.' + profile.mass);
+    setHidden('reward-feed-card', !rewardFeedAvailable());
+    if ($('reward-feed')) $('reward-feed').disabled = adPending;
     const claimedToday = profile.daily === today();
     if ($('daily')) {
       $('daily').disabled = claimedToday;
@@ -2130,6 +2141,40 @@
     showStudioModal('feed', renderFeed);
   }
   $('feed').onclick = () => openFeedStudio();
+  $('reward-feed')?.addEventListener('click', async () => {
+    if (adPending || !rewardFeedAvailable()) return;
+    const session = profileSession;
+    adPending = true;
+    renderFeed();
+    setText('reward-feed-status', '正在加载激励视频…');
+    try {
+      const result = await globalThis.OngRewardedVideo.watch();
+      if (session !== profileSession || !rewardFeedAvailable()) {
+        setText('reward-feed-status', '');
+        return;
+      }
+      if (result !== 'completed') {
+        setText('reward-feed-status', result === 'skipped'
+          ? '完整观看后才能领取饲料。'
+          : '视频暂时无法播放，请稍后再试。');
+        return;
+      }
+      const previous = profile.feed;
+      profile.feed++;
+      try {
+        localStorage.setItem(KEY, JSON.stringify(data));
+      } catch {
+        profile.feed = previous;
+        setText('reward-feed-status', '设备存储不可用，饲料未保存。');
+        return;
+      }
+      renderProfile();
+      setText('reward-feed-status', '已领取 1 袋饲料。');
+    } finally {
+      adPending = false;
+      renderFeed();
+    }
+  });
   function changeFeed(change) {
     change();
     save();

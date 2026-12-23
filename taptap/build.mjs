@@ -101,9 +101,10 @@ for (const name of assets) {
   let data = await readFile(new URL('dist/' + name, root));
   if (name === 'index.html') {
     const html = data.toString('utf8');
-    const anchor = '<script defer src="online.js"></script>';
+    const anchor = '<script defer src="game.js"></script>';
     if (!html.includes(anchor)) throw new Error('Build anchor missing in dist/index.html: ' + anchor);
-    data = Buffer.from(html.replace(anchor, '<script defer src="config.js"></script>\n  ' + anchor));
+    data = Buffer.from(html.replace(anchor,
+      '<script defer src="config.js"></script>\n  <script defer src="reward-video.js"></script>\n  ' + anchor));
   }
   await mkdir(new URL('.', new URL(name, out)), { recursive: true });
   await writeFile(new URL(name, out), data);
@@ -116,6 +117,10 @@ zipEntries.push({ name: 'game/config.js', data: configBuf });
 const privacyBuf = await readFile(new URL('privacy.html', import.meta.url));
 await writeFile(new URL('privacy.html', out), privacyBuf);
 zipEntries.push({ name: 'game/privacy.html', data: privacyBuf });
+
+const rewardVideoBuf = await readFile(new URL('reward-video.js', import.meta.url));
+await writeFile(new URL('reward-video.js', out), rewardVideoBuf);
+zipEntries.push({ name: 'game/reward-video.js', data: rewardVideoBuf });
 
 zipEntries.sort((a, b) => a.name.localeCompare(b.name));
 const zipBuffer = buildPosixZip(zipEntries);
